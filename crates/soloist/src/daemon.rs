@@ -19,8 +19,8 @@ const GRACE: Duration = Duration::from_secs(2);
 /// Marker for verbose Soloist logs.
 const INTERNAL: &str = " [f:";
 
-/// PID file for the last Soloist process Sonora launched.
-const PID: &str = "sonora.pid";
+/// PID file for the last Soloist process Music launched.
+const PID: &str = "music.pid";
 
 /// Deadline for a stale process to release the data folder.
 const RELEASE: Duration = Duration::from_secs(2);
@@ -32,7 +32,7 @@ const RELEASE_POLL: Duration = Duration::from_millis(100);
 /// resume, so Soloist is pointed here and falls back to its PulseAudio output, which cuts and
 /// starts cleanly and reaches PipeWire through its PulseAudio server.
 #[cfg(target_os = "linux")]
-const NO_PIPEWIRE: &str = "sonora-soloist-uses-pulseaudio";
+const NO_PIPEWIRE: &str = "music-soloist-uses-pulseaudio";
 
 /// Allows only one Soloist launch or pairing to use the data folder at a time.
 pub(super) static RUNNING: Mutex<()> = Mutex::const_new(());

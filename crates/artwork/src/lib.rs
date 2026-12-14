@@ -23,7 +23,7 @@ const MUSICBRAINZ_RESULTS: &str = "5";
 /// The lowest score MusicBrainz may give a release group for its art to be trusted.
 const MUSICBRAINZ_SCORE: u32 = 90;
 const COVER_ART: &str = "https://coverartarchive.org/release-group";
-/// Sonora's own cover server, which keeps an upload for three hours and takes it the way Uguu
+/// Music's own cover server, which keeps an upload for three hours and takes it the way Uguu
 /// does, so any Uguu instance can stand in for it.
 const OFFICIAL_SERVER: &str = "https://covers.sonorahq.org/upload";
 /// The scheme the local provider gives its covers, folder art and pictures extracted from tags.
@@ -38,9 +38,9 @@ const UPLOAD_LIMITS: CoverLimits = CoverLimits {
 };
 /// MusicBrainz refuses a client that does not say who it is.
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora)"
+    " (https://github.com/sonorahq/music)"
 );
 
 /// Finds cover art by name in public catalogues that need no account and serve every image from
@@ -361,7 +361,7 @@ impl ArtworkSearch {
         };
         let jpeg = square_jpeg(&picture, UPLOAD_LIMITS)?;
 
-        let boundary = format!("sonora{:016x}", fastrand::u64(..));
+        let boundary = format!("music{:016x}", fastrand::u64(..));
         let mut body = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"files[]\"; filename=\"cover.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
         )

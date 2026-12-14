@@ -7,7 +7,7 @@ exclude = ["vendor"]
 version = "0.53.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/sonorahq/sonora"
+repository = "https://github.com/sonorahq/music"
 
 [workspace.dependencies]
 num-bigint = "0.5"
@@ -246,8 +246,8 @@ prost = "0.14"
 prost-types = "0.14"
 pulseaudio = "0.3.2"
 # Without a provider of its own, so reqwest stops compiling aws-lc-rs beside the ring every client
-# uses. The fork's sonora branch adds the feature, which upstream PR #12 (branch tls-features)
-# proposes, and several music folders per request (sonorahq/opensubsonic-rs, branch sonora).
+# uses. The fork's feature branch adds the feature, which upstream PR #12 (branch tls-features)
+# proposes, and several music folders per request.
 opensubsonic = { version = "0.7", default-features = false, features = ["rustls-no-provider"] }
 tokio = { version = "1.54", features = [
     "rt-multi-thread",
@@ -270,7 +270,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
 
 [patch.crates-io]
 # Symphonia 0.6.1 plus a fix that decodes the 33-bit side channel of 32-bit stereo FLAC. Every
-# Symphonia crate comes from the fork, so the codec traits rodio and Sonora share stay one type.
+# Symphonia crate comes from the fork, so the codec traits rodio and Music share stay one type.
 symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
 symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
 symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }

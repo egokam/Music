@@ -6,7 +6,7 @@ use music::{MusicApi, MusicProvider, ProviderSession};
 use spotify::SpotifyProvider;
 use youtube::YouTubeProvider;
 
-const NAME: &str = "Sonora live privacy test — safe to delete";
+const NAME: &str = "Music live privacy test — safe to delete";
 const VERIFY_ATTEMPTS: usize = 30;
 
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn connected(provider: &dyn MusicProvider) -> Result<ProviderSession> {
     let session = provider
         .restore()
         .await?
-        .with_context(|| format!("{} has no stored Sonora session", provider.name()))?;
+        .with_context(|| format!("{} has no stored Music session", provider.name()))?;
     if !session.authenticated {
         bail!(
             "{} restored a guest session, not an account",

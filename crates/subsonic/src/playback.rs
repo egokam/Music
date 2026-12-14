@@ -50,9 +50,9 @@ pub fn factory(client: SubsonicClient) -> Arc<dyn PlaybackFactory> {
 
 struct Subsonic {
     client: SubsonicClient,
-    /// What a track Sonora asks for unconverted and a seek's download are fetched with, which
+    /// What a track Music asks for unconverted and a seek's download are fetched with, which
     /// gives up on a stalled request sooner than the api client. That includes a track the
-    /// server converts on its own. A conversion Sonora asks for keeps the api client.
+    /// server converts on its own. A conversion Music asks for keeps the api client.
     media: reqwest::Client,
     /// Where played tracks are kept, so playing one again needs nothing from the server.
     shelf: Option<Shelf>,

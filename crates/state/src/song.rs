@@ -8,7 +8,7 @@ use music::{AlbumDetail, ArtistProfile, Comment, Contributor, Fans, Track, Track
 use tokio::task::AbortHandle;
 
 use crate::catalog::SongPage;
-use crate::{Io, LyricsState, Session, SessionEvent, Shelf, Sonora, Tally, join};
+use crate::{Io, LyricsState, Music, Session, SessionEvent, Shelf, Tally, join};
 
 /// How many songs the page offers to play after the open one.
 const SIMILAR_LIMIT: usize = 15;
@@ -61,7 +61,7 @@ impl EventEmitter<SongPageChanged> for SongDetail {}
 impl SongDetail {
     pub fn new(session: Entity<Session>, io: Io, cx: &mut Context<Self>) -> Self {
         // counts that landed before every repost was read learn the listener's own once it is
-        cx.observe(&Sonora::global(cx).reposts.clone(), |this, reposts, cx| {
+        cx.observe(&Music::global(cx).reposts.clone(), |this, reposts, cx| {
             let Some(track) = this.track().and_then(|track| track.id.clone()) else {
                 return;
             };
@@ -234,19 +234,19 @@ impl SongDetail {
         done: impl FnOnce(Result<music::Lyrics, LyricsState>, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let sonora = Sonora::global(cx);
-        if self.lyrics_loading() || !sonora.settings.read(cx).lyrics_enabled() {
+        let music = Music::global(cx);
+        if self.lyrics_loading() || !music.settings.read(cx).lyrics_enabled() {
             return;
         }
         let (Some(id), Some(track)) = (self.id(), self.track()) else {
             return;
         };
-        let lookup = sonora.lyrics.read(cx).for_song(id, track, cx);
+        let lookup = music.lyrics.read(cx).for_song(id, track, cx);
         self.lyrics_task = Some(cx.spawn(async move |this, cx| {
             let result = lookup.await;
             this.update(cx, |this, cx| {
                 this.lyrics_task = None;
-                if Sonora::global(cx).settings.read(cx).lyrics_enabled() {
+                if Music::global(cx).settings.read(cx).lyrics_enabled() {
                     done(result, cx);
                 }
                 cx.notify();
@@ -404,7 +404,7 @@ impl SongDetail {
         let Some(radio) = features.get::<dyn Radio>() else {
             return;
         };
-        let marks = Sonora::global(cx)
+        let marks = Music::global(cx)
             .settings
             .read(cx)
             .skip_ai_music()

@@ -4,7 +4,7 @@ use gpui::{App, Context, Entity, EventEmitter, Task};
 
 use crate::library::Shelf;
 use crate::session::Session;
-use crate::{AppSettings, Io, Sonora};
+use crate::{AppSettings, Io, Music};
 
 /// How long to wait before each check of whether the network is back. The last one repeats
 /// for as long as the network stays gone.
@@ -50,15 +50,15 @@ impl Network {
     }
 
     pub fn global(cx: &App) -> Entity<Self> {
-        Sonora::global(cx).network.clone()
+        Music::global(cx).network.clone()
     }
 
     /// Whether the network is gone, or offline mode is on. Every screen that needs one asks this
     /// rather than waiting for its own load to fail.
     pub fn lost(cx: &App) -> bool {
-        match cx.try_global::<Sonora>() {
-            Some(sonora) => {
-                let network = sonora.network.read(cx);
+        match cx.try_global::<Music>() {
+            Some(music) => {
+                let network = music.network.read(cx);
                 network.lost || network.offline
             }
             None => false,
@@ -68,8 +68,8 @@ impl Network {
     /// Whether the listener turned offline mode on, which a screen tells apart from a lost
     /// connection by offering to go online rather than to try again.
     pub fn offline(cx: &App) -> bool {
-        cx.try_global::<Sonora>()
-            .is_some_and(|sonora| sonora.network.read(cx).offline)
+        cx.try_global::<Music>()
+            .is_some_and(|music| music.network.read(cx).offline)
     }
 
     /// Whether offline mode keeps the lists of `shelf` to what was downloaded. Local files need
@@ -112,10 +112,7 @@ impl Network {
         if !music::trouble::offline(reason) {
             return;
         }
-        let Some(network) = cx
-            .try_global::<Sonora>()
-            .map(|sonora| sonora.network.clone())
-        else {
+        let Some(network) = cx.try_global::<Music>().map(|music| music.network.clone()) else {
             return;
         };
         network.update(cx, |this, cx| {
@@ -132,10 +129,7 @@ impl Network {
 
     /// Notes that something reached the network, which is the quickest way back online.
     pub fn reached(cx: &mut App) {
-        let Some(network) = cx
-            .try_global::<Sonora>()
-            .map(|sonora| sonora.network.clone())
-        else {
+        let Some(network) = cx.try_global::<Music>().map(|music| music.network.clone()) else {
             return;
         };
         network.update(cx, |this, cx| this.found(cx));

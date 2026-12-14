@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
     let session = auth::restore(&AuthConfig::from_env())
         .await
         .context("cannot restore the cached session")?
-        .context("no cached credentials; sign in with sonora first")?;
+        .context("no cached credentials; sign in with music first")?;
     let client = Arc::new(SpotifyClient::new(session));
     let providers = providers();
 

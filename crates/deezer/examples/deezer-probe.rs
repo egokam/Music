@@ -2,7 +2,7 @@
 //! resolution, and the first decrypted bytes read through the same `Stream` playback uses —
 //! they must open with a known audio magic (`ID3`, an MP3 frame sync, or `fLaC`).
 //!
-//! Run with `DEEZER_ARL=<cookie> cargo run --example deezer-probe --package music`. Set
+//! Run with `DEEZER_ARL=<cookie> cargo run --example deezer-probe --package deezer`. Set
 //! `DEEZER_PROFILE=<user id>` to switch to one of the family profiles it lists first.
 use std::io::Read as _;
 

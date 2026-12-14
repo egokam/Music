@@ -10,7 +10,7 @@ use gpui::{
 use i18n::t;
 use music::{AccountChoices, ScanDepth, SignIn, SignInPrompt};
 use router::{Destination, SettingsPage, navigate};
-use state::{Failure, Outcome, Scan, SessionState, Sonora, Source, Toast, Toasts};
+use state::{Failure, Music, Outcome, Scan, SessionState, Source, Toast, Toasts};
 use ui::{
     ActiveTheme as _, Avatar, Button, Checkbox, ClippedText, HoverFade, Initials, LEADING, Label,
     MenuItem, Modal, Picker, Radio, Room, Skeleton, Text, Theme, mix,
@@ -770,19 +770,16 @@ impl SettingsView {
     /// page reports.
     pub(super) fn rescan_local_folder(&mut self, depth: ScanDepth, cx: &mut Context<Self>) {
         Scan::global(cx).update(cx, |scan, _| scan.asked());
-        Sonora::global(cx)
+        Music::global(cx)
             .library
             .clone()
             .update(cx, |library, cx| library.rescan_local(depth, cx));
     }
 
     pub(super) fn remove_local_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        Sonora::global(cx)
-            .library
-            .clone()
-            .update(cx, |library, cx| {
-                library.remove_local_folder(PathBuf::from(path), cx)
-            });
+        Music::global(cx).library.clone().update(cx, |library, cx| {
+            library.remove_local_folder(PathBuf::from(path), cx)
+        });
     }
 
     /// The cards as plain data, shared by the row, its height and its search entry, so the three

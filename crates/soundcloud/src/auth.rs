@@ -42,7 +42,7 @@ pub(crate) const DATADOME_RENEWED: HeaderName = HeaderName::from_static("x-set-c
 
 /// A `client_id` supplied by hand, which skips reading one off the site. Useful when SoundCloud
 /// changes its bundle and the scrape below stops finding it.
-pub const CLIENT_ID_ENV: &str = "SONORA_SOUNDCLOUD_CLIENT_ID";
+pub const CLIENT_ID_ENV: &str = "MUSIC_SOUNDCLOUD_CLIENT_ID";
 
 /// What Safari 17.5 says about itself on this system. The sign-in and check windows present it,
 /// and so do the api calls, so DataDome sees one browser behind all of them. A Mac names its own

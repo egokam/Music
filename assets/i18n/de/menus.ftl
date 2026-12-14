@@ -108,7 +108,7 @@ playlist-create-shelf = Speichern in
 playlist-edit-title = Playlist bearbeiten
 playlist-cover-choose = Bild auswählen
 playlist-cover-remove = Cover entfernen
-playlist-cover-unopenable = Sonora kann diese Datei nicht öffnen
+playlist-cover-unopenable = Music kann diese Datei nicht öffnen
 playlist-cover-too-large = Dieses Bild ist größer als 40 MB
 playlist-cover-not-a-picture = Diese Datei ist kein JPEG-, PNG- oder WebP-Bild
 
@@ -133,9 +133,9 @@ confirm-delete-track-files = { $count ->
    *[other] Die { $count } Dateien werden endgültig von der Festplatte gelöscht. Das lässt sich nicht rückgängig machen.
     }
 confirm-uninstall-widevine-title = Widevine-Modul deinstallieren?
-confirm-uninstall-widevine = Sonora löscht die Kopie, die es von Google geladen hat. Apple-Music-Titel spielen erst wieder, wenn es erneut heruntergeladen ist.
+confirm-uninstall-widevine = Music löscht die Kopie, die es von Google geladen hat. Apple-Music-Titel spielen erst wieder, wenn es erneut heruntergeladen ist.
 confirm-remove-soloist-title = Soloist entfernen?
-confirm-remove-soloist = Sonora löscht das Programm Soloist, deinen API-Schlüssel und seine Anmeldung. Spotify nutzt wieder den eingebauten Player.
+confirm-remove-soloist = Music löscht das Programm Soloist, deinen API-Schlüssel und seine Anmeldung. Spotify nutzt wieder den eingebauten Player.
 confirm-remove-downloads-title = Alle Downloads entfernen?
 confirm-remove-downloads = Alle heruntergeladenen Songs aller Dienste werden von diesem Computer gelöscht. Sie werden wieder gestreamt, bis du sie erneut herunterlädst.
 confirm-delete-named = „{ $name }“ löschen? Das lässt sich nicht rückgängig machen.

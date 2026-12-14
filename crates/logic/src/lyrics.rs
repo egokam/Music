@@ -59,6 +59,7 @@ pub fn awaits_better(
     worded_first: bool,
 ) -> bool {
     let place = match lyrics::best_kind(query, &shown.lyrics, worded_first) {
+        true if shown.fallback => usize::MAX,
         true => rank_in(priority, shown.source),
         false => usize::MAX,
     };

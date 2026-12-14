@@ -1161,7 +1161,7 @@ impl<O: Clone + PartialEq> Order<O> {
             .map(|entry| entry.track.as_ref())
     }
 
-    /// What a Sonora Session sees of the upcoming tracks, in play order: every one queued by hand
+    /// What a Music Session sees of the upcoming tracks, in play order: every one queued by hand
     /// and the next `window` of the collection's, each with whether it was queued by hand. Local
     /// files and suggestions are never shared.
     pub fn shared_upcoming(&self, window: usize) -> impl Iterator<Item = (&Track, bool)> {
@@ -1180,7 +1180,7 @@ impl<O: Clone + PartialEq> Order<O> {
             .map(|entry| (entry.track.as_ref(), entry.kind == QueueKind::Queued))
     }
 
-    /// Makes `tracks` what plays after the current track, as a Sonora Session shares it, each
+    /// Makes `tracks` what plays after the current track, as a Music Session shares it, each
     /// with whether it was queued by hand. The session only sees the start of the collection, so
     /// the songs here past the last one it names play on after them. Local files and suggestions
     /// are never shared, so the ones here stay last.
@@ -1217,7 +1217,7 @@ impl<O: Clone + PartialEq> Order<O> {
         self.changed();
     }
 
-    /// Where the first upcoming occurrence of the track `id` sits, for a Sonora Session moving on
+    /// Where the first upcoming occurrence of the track `id` sits, for a Music Session moving on
     /// to a track this queue already has.
     pub fn upcoming_index(&self, id: &TrackId) -> Option<usize> {
         self.upcoming
@@ -1588,7 +1588,7 @@ fn named<'a, O>(entries: &[Entry<O>], window: impl Iterator<Item = &'a Track>) -
 
 /// Makes a fresh identity for a newly queued occurrence, never for a change of position.
 fn queue_uid() -> String {
-    format!("sonora-{:016x}", fastrand::u64(..))
+    format!("music-{:016x}", fastrand::u64(..))
 }
 
 /// Excludes local files and stations from the provider's queue report while retaining

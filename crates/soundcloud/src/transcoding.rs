@@ -5,7 +5,7 @@
 //! of a media playlist, and for a protected protocol with the `licenseAuthToken` the license
 //! server wants. Uploads come as clear `hls`; label releases only as `ctr-encrypted-hls`, CENC
 //! under Widevine, and `cbc-encrypted-hls`, which is FairPlay's `cbcs` and is passed over. A
-//! Go+ track comes to a free account only as a thirty second `snipped` preview, and Sonora
+//! Go+ track comes to a free account only as a thirty second `snipped` preview, and Music
 //! refuses that rather than play a preview as if it were the track.
 
 use std::time::Duration;
@@ -38,7 +38,7 @@ pub(crate) enum Format {
     Mp3,
 }
 
-/// One way SoundCloud streams a track that Sonora can play.
+/// One way SoundCloud streams a track that Music can play.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Transcoding {
     /// The api-v2 url that resolves to the media playlist.
@@ -162,10 +162,10 @@ fn choose(track: &Value, quality: Quality) -> Result<Transcoding> {
         bail!("soundcloud streams nothing for this track here (policy {policy})");
     }
     let protocols: Vec<&str> = listed.iter().map(|(protocol, _, _)| *protocol).collect();
-    bail!("soundcloud streams this track only as {protocols:?}, which sonora cannot open");
+    bail!("soundcloud streams this track only as {protocols:?}, which music cannot open");
 }
 
-/// Every transcoding of `track` Sonora can play: a whole track, not a preview, as one media
+/// Every transcoding of `track` Music can play: a whole track, not a preview, as one media
 /// playlist rather than the adaptive master, in a protocol and a format it reads.
 fn playable(track: &Value) -> Vec<Transcoding> {
     let Some(transcodings) = track

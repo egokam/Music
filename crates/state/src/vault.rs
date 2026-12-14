@@ -2,7 +2,7 @@
 //!
 //! The key lives in the OS keychain, so a kept track opens only for this user on this machine.
 //! A desktop with no keychain service, such as a bare Wayland compositor with no Secret Service
-//! running, gets a key file readable by the owner alone instead. That file sits in Sonora's data
+//! running, gets a key file readable by the owner alone instead. That file sits in Music's data
 //! folder beside the downloads, so anyone who can read that folder as the owner can open them.
 //!
 //! Every entry's name and contents depend on the key, so it must never change once a download is
@@ -18,8 +18,9 @@ use gpui::{App, AppContext as _, AsyncApp, Task};
 use music::vault::{MASTER, Vault};
 
 /// The keychain entry the master key is stored under.
-const KEYCHAIN_URL: &str = "sonora://kept-tracks";
-const KEYCHAIN_USER: &str = "sonora";
+const KEYCHAIN_URL: &str = "music://kept-tracks";
+const LEGACY_KEYCHAIN_URL: &str = "sonora://kept-tracks";
+const KEYCHAIN_USER: &str = "music";
 /// How many gigabytes the cache of played tracks may take until the listener says otherwise.
 pub(crate) const CACHE_GB: u32 = 2;
 /// The bounds of that setting.
@@ -65,6 +66,21 @@ pub(crate) fn unlock(vault: Arc<Vault>, cx: &mut App) -> Task<()> {
 /// the vault stays locked rather than sealing tracks under a key the next launch will not find.
 async fn master(vault: &Arc<Vault>, cx: &mut AsyncApp) -> Result<Vec<u8>> {
     let read = cx.update(|cx| cx.read_credentials(KEYCHAIN_URL)).await;
+    let read = match read {
+        Ok(None) => match cx
+            .update(|cx| cx.read_credentials(LEGACY_KEYCHAIN_URL))
+            .await
+        {
+            Ok(Some((_, master))) if master.len() == MASTER => {
+                into_keychain(&master, cx).await;
+                return Ok(master);
+            }
+            Ok(Some(_)) => bail!("the previous keychain entry holds a key of the wrong length"),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        },
+        read => read,
+    };
     match read {
         Ok(Some((_, master))) if master.len() == MASTER => Ok(master),
         Ok(Some(_)) => bail!("the keychain holds a key of the wrong length"),
@@ -187,5 +203,5 @@ fn write_file(master: &[u8]) -> Result<()> {
 /// The key file sits in the data folder rather than in the cache folder, so clearing or copying
 /// the cache alone never carries the key with it. The downloads share the data folder.
 fn key_file() -> Option<PathBuf> {
-    Some(dirs::data_local_dir()?.join("sonora").join("vault.key"))
+    Some(dirs::data_local_dir()?.join("music").join("vault.key"))
 }

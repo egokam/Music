@@ -175,8 +175,15 @@ pub(crate) fn verse(
     let karaoke = look.karaoke && effects();
     let ended = line_has_passed(line, position);
     let worded = karaoke && line.worded() && line.words.is_some();
+    let line_karaoke = look.line_wave
+        && effects()
+        && !line.worded()
+        && line.end.is_some()
+        && primary_karaoke_visible(line, look.active, position);
+    let primary_karaoke =
+        (worded && primary_karaoke_visible(line, look.active, position)) || line_karaoke;
     let tint = match (look.active, ended) {
-        (true, _) if worded => quiet(theme),
+        (true, _) if worded || line_karaoke => quiet(theme),
         (true, _) => theme.foreground,
         (false, true) => quiet(theme).opacity(PAST),
         (false, false) => quiet(theme).opacity(AHEAD),
@@ -199,20 +206,26 @@ pub(crate) fn verse(
         pace: f32::INFINITY,
         mirrored,
     };
-    let primary = match (
-        worded && primary_karaoke_visible(line, look.active, position),
-        line.words.as_deref(),
-    ) {
-        (true, Some(words)) => karaoke_lane(
-            &loose_plan(&line.text, words),
-            line.start,
-            words,
-            position,
-            line.voice,
-            &sung,
-            None,
-        ),
-        _ => div()
+    let primary = match primary_karaoke {
+        true => {
+            let line_words = line.words.as_deref().filter(|words| !words.is_empty());
+            let synthetic = LyricsWord {
+                start: line.start,
+                end: own_sung_end(line).unwrap_or(line.start),
+                text: line.text.clone(),
+            };
+            let words = line_words.unwrap_or_else(|| std::slice::from_ref(&synthetic));
+            karaoke_lane(
+                &loose_plan(&line.text, words),
+                line.start,
+                words,
+                position,
+                line.voice,
+                &sung,
+                None,
+            )
+        }
+        false => div()
             .w_full()
             .when(hugs_end(line.voice, mirrored), |this| this.text_right())
             .child(SharedString::from(line.text.clone())),
@@ -1273,13 +1286,13 @@ pub(super) fn active_verse_size(verse: Pixels) -> Pixels {
     verse + ACTIVE_VERSE_GROWTH
 }
 
+/// Untimed fragments share one synthetic word, letting line-level timing sweep continuously.
 pub(super) fn lyrics_parts(line: &str, words: Option<&[LyricsWord]>) -> Vec<(String, usize)> {
     match words {
         Some(words) if !words.is_empty() => karaoke_parts(line, words),
         _ => plain_lyrics_fragments(line)
             .into_iter()
-            .enumerate()
-            .map(|(index, piece)| (piece, index))
+            .map(|piece| (piece, 0))
             .collect(),
     }
 }

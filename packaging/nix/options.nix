@@ -1,7 +1,7 @@
 { lib, pkgs, ... }:
 {
-  options.programs.sonora = {
-    enable = lib.mkEnableOption "Sonora, a native, familiar music streaming client";
+  options.programs.music = {
+    enable = lib.mkEnableOption "Music, a native, familiar music streaming client";
 
     package = lib.mkOption {
       type = lib.types.package;
@@ -18,10 +18,10 @@
         };
       };
       description = ''
-        Configuration written to {file}`$XDG_CONFIG_HOME/sonora/settings.toml`.
+        Configuration written to {file}`$XDG_CONFIG_HOME/music/settings.toml`.
         Same tables and keys as the app's file. Set keys are merged on switch and
         each launch, and omitted keys are kept. A {file}`settings.json` an older
-        Sonora left is moved over by the app first, and the settings apply from
+        Music left is moved over by the app first, and the settings apply from
         the launch after that.
       '';
     };

@@ -12,9 +12,9 @@ const SEARCH: &str = "https://music.163.com/api/search/get";
 const LYRIC: &str = "https://music.163.com/api/song/lyric/v1";
 const CANDIDATES: usize = 3;
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora)"
+    " (https://github.com/sonorahq/music)"
 );
 
 pub struct NetEase {
@@ -220,6 +220,7 @@ fn hit(song: &Song, sheet: &Sheet) -> Option<LyricsHit> {
     Some(LyricsHit {
         source: SOURCE,
         trust: 0,
+        fallback: false,
         lyrics,
         instrumental: quiet,
         title: song.name.clone(),

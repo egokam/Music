@@ -27,7 +27,7 @@ common-server-address = Endereço do servidor
 common-api-key = Chave de API
 common-not-now = Agora não
 common-not-connected = Não ligado
-common-sonora = Sonora
+common-music = Music
 common-more-count = +{ $count }
 option-variants = Variantes de { $name }
 table-sorted-ascending = Ordem crescente
@@ -110,7 +110,7 @@ downloads-cancel-all = Cancelar todas as transferências
 app-sign-out = Terminar sessão
 app-quit = Sair da aplicação
 app-settings = Definições…
-app-hide = Ocultar Sonora
+app-hide = Ocultar Music
 app-hide-others = Ocultar outros
 app-show-all = Mostrar tudo
 app-edit = Editar
@@ -123,7 +123,7 @@ window-maximize = Maximizar
 window-restore = Restaurar
 
 # tray menu
-tray-show = Mostrar Sonora
+tray-show = Mostrar Music
 tray-play = Tocar
 tray-pause = Pausar
 

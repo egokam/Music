@@ -20,6 +20,7 @@ use music::{Encoding, Lyrics, LyricsLine, LyricsWord, TrackTags, Voice};
 use super::wire;
 
 const BREAKS: [char; 2] = ['\n', '\r'];
+const MUSIQAPP_LYRICS: &str = "MUSIQAPP_LYRICS_V1";
 
 /// The tags the editor and the lyrics read. Pictures are left in the file, since a cover of
 /// several megabytes is none of theirs.
@@ -110,11 +111,17 @@ pub fn loudness(tagged: &TaggedFile) -> Option<Loudness> {
 }
 
 /// A timed `SYLT` frame wins over the lyrics text, which is timed when it parses as TTML or LRC.
-pub fn lyrics(path: &Path) -> Result<Option<Lyrics>> {
+pub fn lyrics(path: &Path) -> Result<Option<(Lyrics, bool)>> {
     if let Some(lines) = synchronized(path) {
-        return Ok(Some(Lyrics::Synced {
-            lines: lines.into(),
-        }));
+        return Ok(Some((
+            Lyrics::Synced {
+                lines: lines.into(),
+            },
+            false,
+        )));
+    }
+    if let Some(lyrics) = musiqapp_ttml(path) {
+        return Ok(Some((lyrics, true)));
     }
     let text = read(path)?.lyrics;
     let text = text.trim();
@@ -122,15 +129,44 @@ pub fn lyrics(path: &Path) -> Result<Option<Lyrics>> {
         return Ok(None);
     }
     if let Some(lyrics) = ttml_lyrics(path, text) {
-        return Ok(Some(lyrics));
+        return Ok(Some((lyrics, false)));
     }
     let lines = lrc::parse(text);
-    Ok(Some(match lines.is_empty() {
-        true => lyrics::plain(text),
-        false => Lyrics::Synced {
-            lines: lines.into(),
+    Ok(Some((
+        match lines.is_empty() {
+            true => lyrics::plain(text),
+            false => Lyrics::Synced {
+                lines: lines.into(),
+            },
         },
-    }))
+        false,
+    )))
+}
+
+/// Reads the app's versioned TTML payload from its custom ID3v2 `TXXX` frame.
+fn musiqapp_ttml(path: &Path) -> Option<Lyrics> {
+    let probe = Probe::open(path).ok()?.guess_file_type().ok()?;
+    if probe.file_type() != Some(FileType::Mpeg) {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let mpeg = MpegFile::read_from(&mut file, ParseOptions::new().read_cover_art(false)).ok()?;
+    mpeg.id3v2()?.into_iter().find_map(|frame| {
+        let Frame::UserText(frame) = frame else {
+            return None;
+        };
+        if frame.description != MUSIQAPP_LYRICS {
+            return None;
+        }
+        let payload: serde_json::Value = serde_json::from_str(&frame.content).ok()?;
+        if payload.get("version").and_then(serde_json::Value::as_u64) != Some(1)
+            || payload.get("format").and_then(serde_json::Value::as_str) != Some("ttml")
+        {
+            return None;
+        }
+        let xml = payload.get("text").and_then(serde_json::Value::as_str)?;
+        ttml_lyrics(path, xml)
+    })
 }
 
 /// Decodes text that looks like a TTML document, as Apple Music downloaders store in the tags and
@@ -384,7 +420,7 @@ impl Draft {
     fn beside(path: &Path) -> Option<Self> {
         let target = std::fs::canonicalize(path).ok()?;
         let name = target.file_name()?.to_string_lossy();
-        let draft = target.with_file_name(format!(".sonora-{name}"));
+        let draft = target.with_file_name(format!(".music-{name}"));
         let mut copy = File::options()
             .write(true)
             .create_new(true)
@@ -647,7 +683,7 @@ pub(super) mod tests {
         info.extend_from_slice(&packed.to_be_bytes());
         info.extend_from_slice(&[0; 16]);
 
-        let vendor = b"sonora";
+        let vendor = b"music";
         let mut block = Vec::new();
         block.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
         block.extend_from_slice(vendor);
@@ -759,7 +795,7 @@ pub(super) mod tests {
     fn saving_leaves_a_file_named_like_the_copy_alone() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("song.flac");
-        let other = root.path().join(".sonora-song.flac");
+        let other = root.path().join(".music-song.flac");
         flac(&path, &["TITLE=Song"]);
         std::fs::write(&other, b"not ours").unwrap();
 

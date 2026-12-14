@@ -86,9 +86,9 @@ pub fn rank(query: &LyricsQuery, hits: Vec<LyricsHit>) -> Vec<LyricsHit> {
 
 /// Ranks hits best first and removes duplicates. Synced lyrics beat plain ones, which beat
 /// cut-short ones, and with `worded_first` lyrics timed word by word beat every other kind.
-/// Within one of those kinds the source earlier in `priority` wins, and the match score, which
-/// favours word-by-word timing, settles the rest. Sources missing from `priority` come after
-/// the rest.
+/// Within one of those kinds, fallback sheets come after other sheets, then the source earlier
+/// in `priority` wins, and the match score, which favours word-by-word timing, settles the rest.
+/// Sources missing from `priority` come after the rest.
 pub fn rank_with_priority(
     query: &LyricsQuery,
     hits: Vec<LyricsHit>,
@@ -101,12 +101,13 @@ pub fn rank_with_priority(
             .position(|name| name == source)
             .unwrap_or(priority.len())
     };
-    let mut scored: Vec<(u8, usize, i64, LyricsHit)> = hits
+    let mut scored: Vec<(u8, bool, usize, i64, LyricsHit)> = hits
         .into_iter()
         .filter(|hit| eligible(query, hit))
         .map(|hit| {
             (
                 grade(query, &hit.lyrics, worded_first),
+                hit.fallback,
                 position(hit.source),
                 score(query, &hit),
                 hit,
@@ -114,10 +115,11 @@ pub fn rank_with_priority(
         })
         .collect();
     scored.sort_by(
-        |(left_grade, left_place, left_score, left),
-         (right_grade, right_place, right_score, right)| {
+        |(left_grade, left_fallback, left_place, left_score, left),
+         (right_grade, right_fallback, right_place, right_score, right)| {
             right_grade
                 .cmp(left_grade)
+                .then_with(|| left_fallback.cmp(right_fallback))
                 .then_with(|| left_place.cmp(right_place))
                 .then_with(|| right_score.cmp(left_score))
                 .then_with(|| left.source.cmp(right.source))
@@ -128,7 +130,7 @@ pub fn rank_with_priority(
     let mut seen = HashSet::new();
     scored
         .into_iter()
-        .map(|(_, _, _, hit)| hit)
+        .map(|(_, _, _, _, hit)| hit)
         .filter(|hit| seen.insert(fingerprint(&hit.lyrics)))
         .collect()
 }
@@ -423,6 +425,7 @@ mod tests {
         LyricsHit {
             source: "test",
             trust: 0,
+            fallback: false,
             lyrics: match synced {
                 true => Lyrics::Synced {
                     lines: vec![line(0, seconds.saturating_sub(2), title)].into(),

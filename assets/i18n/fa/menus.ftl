@@ -110,7 +110,7 @@ playlist-create-shelf = ذخیره در
 playlist-edit-title = ویرایش لیست پخش
 playlist-cover-choose = انتخاب تصویر
 playlist-cover-remove = حذف تصویر جلد
-playlist-cover-unopenable = Sonora نمی‌تواند این فایل را باز کند
+playlist-cover-unopenable = Music نمی‌تواند این فایل را باز کند
 playlist-cover-too-large = این تصویر بزرگ‌تر از ۴۰ مگابایت است
 playlist-cover-not-a-picture = این فایل تصویر JPEG، PNG یا WebP نیست
 
@@ -161,9 +161,9 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } فایل برای همیشه از روی دیسک حذف می‌شوند. این کار قابل بازگشت نیست.
     }
 confirm-uninstall-widevine-title = حذف ماژول Widevine؟
-confirm-uninstall-widevine = Sonora نسخه‌ای را که از Google دانلود کرده بود حذف می‌کند. آهنگ‌های Apple Music تا زمانی که دوباره دانلود شود پخش نمی‌شوند.
+confirm-uninstall-widevine = Music نسخه‌ای را که از Google دانلود کرده بود حذف می‌کند. آهنگ‌های Apple Music تا زمانی که دوباره دانلود شود پخش نمی‌شوند.
 confirm-remove-soloist-title = Soloist حذف شود؟
-confirm-remove-soloist = Sonora برنامهٔ Soloist، کلید API و ورود آن را حذف می‌کند. Spotify به پخش‌کنندهٔ داخلی برمی‌گردد.
+confirm-remove-soloist = Music برنامهٔ Soloist، کلید API و ورود آن را حذف می‌کند. Spotify به پخش‌کنندهٔ داخلی برمی‌گردد.
 confirm-remove-downloads-title = همه دانلودها حذف شوند؟
 confirm-remove-downloads = همه آهنگ‌هایی که دانلود کرده‌اید از این رایانه حذف می‌شوند، از همه سرویس‌ها. تا زمانی که دوباره دانلودشان کنید، فقط به‌صورت آنلاین پخش می‌شوند.
 confirm-delete-named = «{ $name }» حذف شود؟ این کار قابل بازگشت نیست.

@@ -7,7 +7,7 @@
 let
   toml = pkgs.formats.toml { };
 
-  # The map from each key of the settings.json an older Sonora kept to its place in
+  # The map from each key of the settings.json an older Music kept to its place in
   # settings.toml, shared with the app's own import of that file.
   moved = lib.importJSON ../../crates/state/src/settings/legacy-keys.json;
   split = lib.splitString ".";
@@ -28,11 +28,11 @@ let
   );
   warnings =
     lib.optional (renamed != [ ]) ''
-      programs.sonora.settings uses the key names of the settings.json an older Sonora kept.
+      programs.music.settings uses the key names of the settings.json an older Music kept.
       They are applied under their new names for now, but rename them in your configuration:
       ${lib.concatMapStringsSep "\n" (from: "  ${from} -> ${moved.${from}}") renamed}''
     ++ lib.optional (dropped != [ ]) ''
-      programs.sonora.settings holds keys settings.toml no longer has, so they are left out:
+      programs.music.settings holds keys settings.toml no longer has, so they are left out:
       ${lib.concatStringsSep ", " dropped}'';
 
   without =
@@ -55,22 +55,22 @@ let
     lib.foldl' (acc: from: without (split from) acc) settings renamed
   );
   # A key already spelt the new way wins over its old spelling.
-  generated = toml.generate "sonora-settings.toml" (lib.recursiveUpdate fromOld rest);
+  generated = toml.generate "music-settings.toml" (lib.recursiveUpdate fromOld rest);
 
   apply = pkgs.writeShellApplication {
-    name = "sonora-apply-settings";
+    name = "music-apply-settings";
     runtimeInputs = [
       pkgs.jq
       pkgs.yj
     ];
     text = ''
       generated=$1
-      dir="''${XDG_CONFIG_HOME:-$HOME/.config}/sonora"
+      dir="''${XDG_CONFIG_HOME:-$HOME/.config}/music"
       dest="$dir/settings.toml"
       mkdir -p "$dir"
       if [[ -f "$dest" ]]; then
         if ! current=$(yj -tj < "$dest" | jq -S .); then
-          echo "sonora: $dest is not valid TOML, so the Nix settings were not applied" >&2
+          echo "music: $dest is not valid TOML, so the Nix settings were not applied" >&2
           exit 0
         fi
         merged=$(jq -S -s '.[0] * .[1]' <(printf '%s' "$current") <(yj -tj < "$generated"))
@@ -88,20 +88,20 @@ let
   };
   merge = "${lib.getExe apply} ${generated}";
   alsaPluginDir = pkgs.symlinkJoin {
-    name = "sonora-alsa-plugins";
+    name = "music-alsa-plugins";
     paths = [
       "${pkgs.pipewire}/lib/alsa-lib"
       "${pkgs.alsa-plugins}/lib/alsa-lib"
     ];
   };
-  # The wrapper runs under `bash -e`, so a settings merge that fails still lets Sonora start.
+  # The wrapper runs under `bash -e`, so a settings merge that fails still lets Music start.
   wrapped = pkgs.symlinkJoin {
-    name = "sonora";
+    name = "music";
     paths = [ package ];
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
-      rm -f $out/bin/sonora
-      makeWrapper ${lib.getExe package} $out/bin/sonora \
+      rm -f $out/bin/music
+      makeWrapper ${lib.getExe package} $out/bin/music \
         ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--set ALSA_PLUGIN_DIR ${alsaPluginDir}"} \
         ${lib.optionalString (settings != { }) "--run ${lib.escapeShellArg "${merge} || true"}"}
     '';

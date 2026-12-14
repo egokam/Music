@@ -14,7 +14,7 @@ use music::{AccountChoices, SignIn, SignInPrompt};
 
 use crate::shared::row_button::RowButton as _;
 use crate::shared::sign_in::SignInChoice as _;
-use state::{ProviderInfo, Session, SessionState, Sonora, Usage};
+use state::{Music, ProviderInfo, Session, SessionState, Usage};
 use ui::ActiveTheme as _;
 use ui::Label;
 use ui::{
@@ -27,7 +27,7 @@ const CARD: Pixels = px(400.);
 /// The app icon over the welcome.
 const ICON: Pixels = px(64.);
 /// The app icon as this platform shows it, registered by the binary's asset source.
-const APP_ICON: &str = "brand/sonora.svg";
+const APP_ICON: &str = "brand/musiqapp.svg";
 /// A provider's mark in its row.
 const MARK: Pixels = px(22.);
 /// The space between two provider rows.
@@ -83,7 +83,7 @@ pub struct LoginView {
 impl LoginView {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        let usage = Sonora::global(cx).usage.clone();
+        let usage = Music::global(cx).usage.clone();
         cx.observe(&usage, |_, _, cx| cx.notify()).detach();
         Self {
             session,
@@ -285,7 +285,7 @@ impl LoginView {
         }));
     }
 
-    /// The Sonora icon, the welcome and the line under it saying what the screen is waiting on.
+    /// The Music icon, the welcome and the line under it saying what the screen is waiting on.
     fn welcome(&self, status: SharedString, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let title = t!("login-welcome-title");
@@ -681,7 +681,7 @@ impl Render for LoginView {
         };
 
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        let radius = crate::chrome::window_radius(Sonora::global(cx).settings.read(cx), cx, window);
+        let radius = crate::chrome::window_radius(Music::global(cx).settings.read(cx), cx, window);
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let radius: Option<Pixels> = None;
 

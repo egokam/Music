@@ -90,6 +90,7 @@ impl LyricsProvider for JellyfinLyrics {
         Ok(vec![LyricsHit {
             source: NAME,
             trust: TRUST,
+            fallback: false,
             lyrics,
             instrumental: false,
             title: query.title.clone(),

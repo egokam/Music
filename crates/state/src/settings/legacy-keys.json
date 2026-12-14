@@ -90,7 +90,7 @@
   "discord_without_details": "discord.without_details",
   "discord_show_album": "discord.show_album",
   "discord_hide_on_connect": "discord.hide_on_connect",
-  "discord_sonora_button": "discord.sonora_button",
+  "discord_music_button": "discord.music_button",
   "discord_provider_button": "discord.provider_button",
   "artwork_for_local_files": "discord.local_artwork",
   "discord_upload_covers": "discord.upload_covers",

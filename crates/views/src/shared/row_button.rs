@@ -15,7 +15,7 @@ pub(crate) trait RowButton: Sized {
     /// is the button, and a `detail` stands in muted text before the chevron.
     fn drill(self, cx: &App) -> Self;
 
-    /// Makes the button a row that opens something outside Sonora, a page in the browser or a
+    /// Makes the button a row that opens something outside Music, a page in the browser or a
     /// file, marked so.
     fn outward(self, cx: &App) -> Self;
 

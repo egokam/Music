@@ -17,7 +17,7 @@ use input::{
 };
 use router::{Destination, navigate};
 use state::{
-    AppSettings, Cover, FullscreenControlsAutohide, Playback, PlaybackState, Queue, SideTab, Sonora,
+    AppSettings, Cover, FullscreenControlsAutohide, Music, Playback, PlaybackState, Queue, SideTab,
 };
 use ui::{
     ActiveTheme as _, Artwork, Badge, Button, Flight, Label, Motion, Motioned as _, Popup, Room,
@@ -215,33 +215,33 @@ impl FullscreenView {
     pub fn new(playback: Entity<Playback>, queue: Entity<Queue>, cx: &mut Context<Self>) -> Self {
         cx.observe(&playback, |this, _, cx| this.redraw(cx))
             .detach();
-        let sponsorblock = Sonora::global(cx).sponsorblock.clone();
+        let sponsorblock = Music::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |this, _, cx| this.redraw(cx))
             .detach();
         // the seek bar and the lyrics follow the position as it moves
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.redraw(cx)).detach();
-        let cover = Sonora::global(cx).cover.clone();
+        let cover = Music::global(cx).cover.clone();
         cx.observe(&cover, |this, _, cx| this.redraw(cx)).detach();
-        let library = Sonora::global(cx).library.clone();
+        let library = Music::global(cx).library.clone();
         cx.observe(&library, |this, _, cx| this.redraw(cx)).detach();
         // Another device steering playback, a Jam and its members, and the Sessions button.
-        let devices = Sonora::global(cx).devices.clone();
+        let devices = Music::global(cx).devices.clone();
         cx.observe(&devices, |this, _, cx| this.redraw(cx)).detach();
-        let listening = Sonora::global(cx).listening.clone();
+        let listening = Music::global(cx).listening.clone();
         cx.observe(&listening, |this, _, cx| this.redraw(cx))
             .detach();
         // Shuffle, repeat and who queued the playing song.
         cx.observe(&queue, |this, _, cx| this.redraw(cx)).detach();
         // The track menu over the title shows download progress and pins.
-        let downloads = Sonora::global(cx).downloads.clone();
+        let downloads = Music::global(cx).downloads.clone();
         cx.observe(&downloads, |this, _, cx| {
             if this.context_menu.is_some() {
                 this.redraw(cx);
             }
         })
         .detach();
-        let pins = Sonora::global(cx).pins.clone();
+        let pins = Music::global(cx).pins.clone();
         cx.observe(&pins, |this, _, cx| {
             if this.context_menu.is_some() {
                 this.redraw(cx);
@@ -251,7 +251,7 @@ impl FullscreenView {
         // The meta drops its text shadows while the player opens or closes.
         cx.observe_global::<ShellSwap>(|this, cx| this.redraw(cx))
             .detach();
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         cx.observe(&settings, |this, settings, cx| {
             if this.panel == Some(SideTab::Lyrics) && !settings.read(cx).lyrics_enabled() {
                 this.panel = None;
@@ -501,7 +501,7 @@ impl FullscreenView {
             || CardMenu::open(cx)
             || self.sessions.read(cx).open()
             || (self.panel.is_some() && self.aside.read(cx).menu_open(cx))
-            || Sonora::global(cx).devices.read(cx).invite().is_some()
+            || Music::global(cx).devices.read(cx).invite().is_some()
     }
 
     /// Clears hover state when the fullscreen view opens or closes. Its elements report their
@@ -1119,7 +1119,7 @@ impl FullscreenView {
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
         // a Session holding playback for a song this service lacks seeks nowhere either
-        let held = Sonora::global(cx).listening.read(cx).held().is_some();
+        let held = Music::global(cx).listening.read(cx).held().is_some();
         let seekable = playback.has_shown_track(cx) && !streaming && !held;
         let (elapsed, total) = playback.shown_time(cx);
         let time_left = self.settings.read(cx).player_bar_time_left();
@@ -1160,7 +1160,7 @@ impl FullscreenView {
                         .value(clock(elapsed))
                         .colors(theme.progress_bar, empty, theme.foreground)
                         .ranges(
-                            Sonora::global(cx).sponsorblock.read(cx).ranges(cx),
+                            Music::global(cx).sponsorblock.read(cx).ranges(cx),
                             theme.foreground.opacity(0.4),
                         )
                         .enabled(seekable)

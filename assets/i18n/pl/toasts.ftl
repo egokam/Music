@@ -69,7 +69,7 @@ toast-sleep-ended = Wyłącznik czasowy zadziałał
 toast-radio-failed = Nie udało się uruchomić radia dla { $name }
 toast-similar-failed = Nie znaleziono utworów podobnych do { $name }
 toast-open-failed = Nie udało się otworzyć { $name }
-toast-open-unsupported = { $name } to nie plik audio, który Sonora potrafi odtworzyć
+toast-open-unsupported = { $name } to nie plik audio, który Music potrafi odtworzyć
 toast-open-all-failed = { $count ->
     [one] Nie udało się otworzyć { $count } pliku
     [few] Nie udało się otworzyć { $count } plików
@@ -83,7 +83,7 @@ toast-soloist-refused = Soloist nie może się już zalogować
 toast-soloist-ready = Spotify gra teraz przez Soloist
 toast-soloist-remove-failed = Nie udało się usunąć Soloist
 toast-sign-in-to-play = { $name } udostępnia muzykę tylko po zalogowaniu
-toast-restore-failed = Nie udało się ponownie zalogować do { $name }, więc Sonora działa dalej bez tego serwisu
+toast-restore-failed = Nie udało się ponownie zalogować do { $name }, więc Music działa dalej bez tego serwisu
 toast-session-invalidated = Twoja sesja { $name } została unieważniona
 toast-sign-in = Zaloguj się
 toast-track-unplayable = Nie udało się odtworzyć { $name }
@@ -161,7 +161,7 @@ toast-session-provider = Ta Sesja odtwarza z { $name }. Zaloguj się do { $name 
 toast-session-full = Ta Sesja jest pełna.
 toast-session-rate-limited = Zbyt wiele błędnych kodów. Spróbuj ponownie za kilka minut.
 toast-session-too-many = Twoja sieć prowadzi już maksymalną liczbę Sesji. Zakończ jedną, aby rozpocząć kolejną.
-toast-session-unreachable = Nie udało się połączyć z Sonora Session. Spróbuj ponownie później.
+toast-session-unreachable = Nie udało się połączyć z Music Session. Spróbuj ponownie później.
 toast-session-failed = Nie udało się rozpocząć Sesji ani do niej dołączyć.
 toast-session-lost = Utracono połączenie z Sesją
 toast-session-ended = Sesja zakończona
@@ -170,7 +170,7 @@ toast-session-kicked = Gospodarz usunął cię z Sesji
 toast-sessions-server-saved = Zapisano serwer Sesji
 toast-sessions-server-empty = Najpierw wpisz adres swojego serwera
 toast-sessions-server-malformed = To nie wygląda na adres serwera
-toast-sessions-server-silent = Pod tym adresem nie odpowiada żaden serwer Sonora Sessions, więc nie został zapisany
+toast-sessions-server-silent = Pod tym adresem nie odpowiada żaden serwer Music Sessions, więc nie został zapisany
 
 # trouble
 trouble-offline = Brak połączenia
@@ -207,7 +207,7 @@ toast-link-copied = Skopiowano link
 toast-lyrics-copied = Skopiowano tekst
 toast-link-sign-in = Zaloguj się do { $name }, aby otworzyć ten link
 toast-keybind-taken = { $name } nie ma już tego skrótu
-toast-link-unreadable = Ten link nie prowadzi do niczego, co Sonora potrafi otworzyć
+toast-link-unreadable = Ten link nie prowadzi do niczego, co Music potrafi otworzyć
 toast-theme-link-unreadable = Ten link do motywu jest uszkodzony lub zawiera coś innego niż motyw
 toast-theme-install-failed = Nie można zainstalować { $name }
 toast-theme-delete-failed = Nie można usunąć { $name }

@@ -1,4 +1,4 @@
-//! Plex's smart playlists, spelled in Sonora's rule model. Plex keeps a smart playlist's rules
+//! Plex's smart playlists, spelled in Music's rule model. Plex keeps a smart playlist's rules
 //! as a library filter url such as `/library/sections/1/all?type=10&push=1&artist.title=a&or=1&
 //! artist.title=b&pop=1`, so this reads that url into a rule tree and writes a tree back.
 //!
@@ -12,7 +12,7 @@ use music::{Condition, Operand, Operator, Rule, RuleGroup, RuleVocabulary, Smart
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Number, Value};
 
-/// The rules Plex takes: its music fields under Sonora's names, and only rules on smart
+/// The rules Plex takes: its music fields under Music's names, and only rules on smart
 /// playlists, since an ordinary Plex playlist never becomes one.
 pub const VOCABULARY: RuleVocabulary = RuleVocabulary {
     fields: NAMES,
@@ -49,7 +49,7 @@ const NAMES: &[&str] = &[
     "size",
 ];
 
-/// Each field Sonora offers and the Plex filter it stands for. Genres, moods and styles are
+/// Each field Music offers and the Plex filter it stands for. Genres, moods and styles are
 /// the album's, which is where Plex puts a scanned file's genre tag.
 const FIELDS: &[Field] = &[
     Field::new("title", "track.title", Kind::Text),
@@ -90,7 +90,7 @@ const DATE_OPERATORS: &[Operator] = &[
     Operator::After,
 ];
 
-/// Sonora's sort names and the Plex sort keys they stand for. Any other sort goes to Plex as
+/// Music's sort names and the Plex sort keys they stand for. Any other sort goes to Plex as
 /// written.
 const SORTS: &[(&str, &str)] = &[
     ("title", "titleSort"),
@@ -107,7 +107,7 @@ const SORTS: &[(&str, &str)] = &[
 enum Kind {
     Text,
     Number,
-    /// A rating Plex keeps out of ten, which Sonora's rules count in stars out of five.
+    /// A rating Plex keeps out of ten, which Music's rules count in stars out of five.
     Rating,
     /// A tag such as a genre, matched whole by its name or its id.
     Tag,
@@ -139,7 +139,7 @@ struct Open {
 
 impl Open {
     /// Records how the group joins two of its rules. One group never mixes `and` with `or`,
-    /// since Sonora's groups cannot spell that.
+    /// since Music's groups cannot spell that.
     fn join(&mut self, any: bool) -> Result<()> {
         anyhow::ensure!(
             self.any.is_none_or(|joined| joined == any),
@@ -293,7 +293,7 @@ fn rules_of(query: &str) -> Result<SmartRules> {
     Ok(rules)
 }
 
-/// One filter as a condition, or `None` for a field or an operator Sonora has no row for.
+/// One filter as a condition, or `None` for a field or an operator Music has no row for.
 fn condition_of(key: &str, value: &str) -> Option<Condition> {
     let field = FIELDS
         .iter()
@@ -413,7 +413,7 @@ fn filter_of(condition: &Condition) -> Result<(String, String)> {
     Ok((format!("{}{suffix}", field.key), value))
 }
 
-/// Reads a sort such as `titleSort:desc` into Sonora's sort name and order. A sort on several
+/// Reads a sort such as `titleSort:desc` into Music's sort name and order. A sort on several
 /// keys, or one with another modifier such as `nullsLast`, stays as Plex wrote it, since one
 /// order cannot describe it.
 fn sort_of(value: &str) -> (String, Option<String>) {

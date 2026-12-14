@@ -11,9 +11,9 @@ const SOURCE: &str = lyrics::LRC_RED;
 const SEARCH: &str = "https://lrc.red/api/v1";
 const TRUST: u32 = 180;
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora; team@sonorahq.org)"
+    " (https://github.com/sonorahq/music; team@sonorahq.org)"
 );
 
 /// The lrc.red catalogue of Apple Music lyrics. Its terms ask every client to name itself with a
@@ -156,6 +156,7 @@ impl LyricsProvider for LrcRed {
         Ok(vec![LyricsHit {
             source: SOURCE,
             trust: TRUST,
+            fallback: false,
             lyrics: sheet.lyrics,
             instrumental: false,
             title: best.track_name.clone(),

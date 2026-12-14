@@ -3,7 +3,7 @@ use gpui::{App, Context, Entity, Global, Render, SharedString, Window, div};
 use i18n::t;
 use music::TrackId;
 use music::features::FileDeletion;
-use state::{Io, Outcome, Shelf, Sonora, Toasts, equalizer_profile_label};
+use state::{Io, Music, Outcome, Shelf, Toasts, equalizer_profile_label};
 use ui::{Button, Modal, ModalFocus};
 
 use crate::shared::overlay::Overlay;
@@ -127,8 +127,8 @@ impl Confirm {
         Self::ask(
             Kind::DeleteTrackFiles(ids.len()),
             move |cx| {
-                let sonora = Sonora::global(cx);
-                let Some(files) = sonora
+                let music = Music::global(cx);
+                let Some(files) = music
                     .session
                     .read(cx)
                     .features_of(Shelf::Local)
@@ -136,8 +136,8 @@ impl Confirm {
                 else {
                     return;
                 };
-                let library = sonora.library.clone();
-                let playback = sonora.playback.clone();
+                let library = music.library.clone();
+                let playback = music.playback.clone();
                 let io = Io::global(cx);
                 cx.spawn(async move |cx| {
                     let result = io

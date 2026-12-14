@@ -1,5 +1,5 @@
 //! Links handed to the app from outside, by the system or on the command line, opened on the
-//! provider they belong to. Sonora's own `sonora:` links offer a theme to install, or name nothing
+//! provider they belong to. Music's own `music:` links offer a theme to install, or name nothing
 //! and only bring the window forward. Links going out are here too, when the provider's server
 //! has to make one before it can be copied.
 
@@ -60,13 +60,13 @@ impl Links {
         }
     }
 
-    /// Recognizes provider links and Sonora links without opening them or fetching short links.
+    /// Recognizes provider links and Music links without opening them or fetching short links.
     pub fn recognizes(&self, text: &str, cx: &App) -> bool {
         is_own_link(text) || self.session.read(cx).read_link(text).is_some()
     }
 
     /// Opens provider links, browser handoffs and theme offers, returning whether the link was handled.
-    /// A bare Sonora link opens nothing and leaves a pending link alone, since the caller raises the
+    /// A bare Music link opens nothing and leaves a pending link alone, since the caller raises the
     /// window. Any other recognized link cancels the previous resolution and waiting destination.
     pub fn open(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         if !self.recognizes(text, cx) {
@@ -79,7 +79,7 @@ impl Links {
         self.following = None;
         self.waiting = None;
         if let Some(address) = link::address(text).filter(|address| {
-            address.scheme() == "sonora"
+            address.scheme() == "music"
                 && address
                     .host_str()
                     .is_some_and(|host| host.eq_ignore_ascii_case("open"))
@@ -272,7 +272,7 @@ impl Links {
     }
 }
 
-/// Whether a Sonora link names nothing to open: the bare scheme, or `sonora://open` without a `url`.
+/// Whether a Music link names nothing to open: the bare scheme, or `music://open` without a `url`.
 fn is_bare_own_link(text: &str) -> bool {
     if !is_own_link(text) {
         return false;
@@ -296,24 +296,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_sonora_link_with_nothing_to_open_is_bare() {
+    fn only_a_music_link_with_nothing_to_open_is_bare() {
         for link in [
-            "sonora:",
-            "sonora://",
-            "sonora:///",
-            "SONORA://",
-            "sonora://open",
-            "sonora://open?url=",
-            "SONORA://OPEN?url=",
+            "music:",
+            "music://",
+            "music:///",
+            "MUSIC://",
+            "music://open",
+            "music://open?url=",
+            "MUSIC://OPEN?url=",
         ] {
             assert!(is_bare_own_link(link), "{link}");
             // `recognizes` must accept these, or `follow` treats them as files.
             assert!(is_own_link(link), "{link}");
         }
         for link in [
-            "sonora://open?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2Fabc",
-            "sonora://theme/abc",
-            "sonora:open",
+            "music://open?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2Fabc",
+            "music://theme/abc",
+            "music:open",
         ] {
             assert!(!is_bare_own_link(link), "{link}");
         }

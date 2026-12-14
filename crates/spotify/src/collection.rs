@@ -479,7 +479,7 @@ pub(super) async fn set_saved(session: &Session, set: &str, uri: &str, saved: bo
             is_removed: !saved,
         }],
         update_id: format!(
-            "sonora-{}-{}-{}-{sequence}",
+            "music-{}-{}-{}-{sequence}",
             now.as_secs(),
             now.subsec_nanos(),
             std::process::id()

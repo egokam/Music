@@ -114,9 +114,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$NIGHTLY" ]; then
-            export SONORA_VERSION="$NIGHTLY" SONORA_CHANNEL=nightly SONORA_COMMIT="$GITHUB_SHA"
+            export MUSIC_VERSION="$NIGHTLY" MUSIC_CHANNEL=nightly MUSIC_COMMIT="$GITHUB_SHA"
           fi
-          cargo build --release --locked --package sonora --target "$TARGET"
+          cargo build --release --locked --package music-app --target "$TARGET"
 
       - name: reuse the released executable
         if: inputs.reuse && runner.os != 'macOS'
@@ -129,8 +129,8 @@ jobs:
           set -euo pipefail
           suffix=""
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
-          bash scripts/download-release-asset.sh "$TAG" "sonora-$TAG-$TARGET$suffix" \
-            "target/$TARGET/release/sonora$suffix"
+          bash scripts/download-release-asset.sh "$TAG" "music-$TAG-$TARGET$suffix" \
+            "target/$TARGET/release/music$suffix"
 
       - name: stage the executable
         if: ${{ !inputs.reuse || runner.os != 'macOS' }}
@@ -144,20 +144,20 @@ jobs:
           case "$RUNNER_OS" in
             macOS)
               cp \
-                "target/$TARGET/release/sonora" \
-                "dist/sonora-$TARGET"
+                "target/$TARGET/release/music" \
+                "dist/music-$TARGET"
               ;;
 
             Windows)
               cp \
-                "target/$TARGET/release/sonora.exe" \
-                "dist/sonora-$VERSION-$TARGET.exe"
+                "target/$TARGET/release/music.exe" \
+                "dist/music-$VERSION-$TARGET.exe"
               ;;
 
             *)
               cp \
-                "target/$TARGET/release/sonora" \
-                "dist/sonora-$VERSION-$TARGET"
+                "target/$TARGET/release/music" \
+                "dist/music-$VERSION-$TARGET"
               ;;
           esac
 
@@ -182,11 +182,11 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             arch: x64compatible
-            setup: Sonora-Setup
+            setup: Music-Setup
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
             arch: arm64
-            setup: Sonora-Setup-arm64
+            setup: Music-Setup-arm64
     steps:
       - uses: actions/checkout@v7
 
@@ -236,7 +236,7 @@ jobs:
         if: steps.signing.outputs.policy != ''
         uses: ./.github/actions/sign
         with:
-          file: dist/sonora-${{ steps.meta.outputs.version }}-${{ matrix.target }}.exe
+          file: dist/music-${{ steps.meta.outputs.version }}-${{ matrix.target }}.exe
           artifact: unsigned-exe-${{ matrix.target }}
           policy: ${{ steps.signing.outputs.policy }}
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -251,20 +251,20 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           NIGHTLY: ${{ inputs.nightly }}
           TARGET: ${{ matrix.target }}
-          SONORA_ARCH: ${{ matrix.arch }}
-          SONORA_SETUP: ${{ matrix.setup }}
+          MUSIC_ARCH: ${{ matrix.arch }}
+          MUSIC_SETUP: ${{ matrix.setup }}
         run: |
           $number = if ($env:NIGHTLY) { $env:NIGHTLY } else { $env:VERSION.TrimStart("v") }
           if ($number -notmatch '^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$') {
             $number = "0.0.0"
           }
-          $env:SONORA_VERSION = $number
+          $env:MUSIC_VERSION = $number
           $channel = if ($env:NIGHTLY) { "nightly" } else { "stable" }
           @{ version = $number; channel = $channel; commit = $env:GITHUB_SHA } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM build.json
-          $env:SONORA_BUILD_METADATA = (Resolve-Path build.json).Path
-          $env:SONORA_EXE = (Resolve-Path "dist/sonora-$env:VERSION-$env:TARGET.exe").Path
-          $env:SONORA_DIST = (Resolve-Path "dist").Path
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/sonora.iss"
+          $env:MUSIC_BUILD_METADATA = (Resolve-Path build.json).Path
+          $env:MUSIC_EXE = (Resolve-Path "dist/music-$env:VERSION-$env:TARGET.exe").Path
+          $env:MUSIC_DIST = (Resolve-Path "dist").Path
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "packaging/windows/music.iss"
 
       - name: sign the installer
         if: steps.signing.outputs.policy != ''
@@ -329,56 +329,56 @@ jobs:
           set -euo pipefail
 
           mkdir -p \
-            Sonora.app/Contents/MacOS \
-            Sonora.app/Contents/Resources
+            Music.app/Contents/MacOS \
+            Music.app/Contents/Resources
 
           lipo -create \
-            -output Sonora.app/Contents/MacOS/sonora \
-            darwin/sonora-aarch64-apple-darwin \
-            darwin/sonora-x86_64-apple-darwin
-          chmod +x Sonora.app/Contents/MacOS/sonora
-          lipo -info Sonora.app/Contents/MacOS/sonora
+            -output Music.app/Contents/MacOS/music \
+            darwin/music-aarch64-apple-darwin \
+            darwin/music-x86_64-apple-darwin
+          chmod +x Music.app/Contents/MacOS/music
+          lipo -info Music.app/Contents/MacOS/music
 
           # The Homebrew casks link these into the shell completion folders.
-          completions=Sonora.app/Contents/Resources/completions
+          completions=Music.app/Contents/Resources/completions
           mkdir -p "$completions"
-          Sonora.app/Contents/MacOS/sonora completions bash > "$completions/sonora.bash"
-          Sonora.app/Contents/MacOS/sonora completions zsh > "$completions/_sonora"
-          Sonora.app/Contents/MacOS/sonora completions fish > "$completions/sonora.fish"
-          test -s "$completions/sonora.bash"
-          test -s "$completions/_sonora"
-          test -s "$completions/sonora.fish"
+          Music.app/Contents/MacOS/music completions bash > "$completions/music.bash"
+          Music.app/Contents/MacOS/music completions zsh > "$completions/_music"
+          Music.app/Contents/MacOS/music completions fish > "$completions/music.fish"
+          test -s "$completions/music.bash"
+          test -s "$completions/_music"
+          test -s "$completions/music.fish"
 
           cp \
-            assets/macos/sonora.icns \
+            assets/macos/music.icns \
             assets/macos/Assets.car \
-            Sonora.app/Contents/Resources/
+            Music.app/Contents/Resources/
 
           cp \
             COPYING \
-            Sonora.app/Contents/Resources/LICENSE
+            Music.app/Contents/Resources/LICENSE
 
           cp \
             docs/THIRD-PARTY.md \
-            Sonora.app/Contents/Resources/
+            Music.app/Contents/Resources/
 
           cp \
             assets/fonts/LICENSE.txt \
-            Sonora.app/Contents/Resources/LICENSE.Inter
+            Music.app/Contents/Resources/LICENSE.Inter
 
-          mkdir -p Sonora.app/Contents/Resources/icons
-          cp assets/icons/LICENSE Sonora.app/Contents/Resources/icons/LICENSE
+          mkdir -p Music.app/Contents/Resources/icons
+          cp assets/icons/LICENSE Music.app/Contents/Resources/icons/LICENSE
           for licence in assets/icons/*/LICENSE; do
             pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "Sonora.app/Contents/Resources/icons/LICENSE.$pack"
+            cp "$licence" "Music.app/Contents/Resources/icons/LICENSE.$pack"
           done
 
           sed \
             "s/@VERSION@/$NUMBER/g" \
             assets/macos/Info.plist \
-            > Sonora.app/Contents/Info.plist
+            > Music.app/Contents/Info.plist
 
-          plutil -lint Sonora.app/Contents/Info.plist
+          plutil -lint Music.app/Contents/Info.plist
 
       - name: reuse the released bundle
         if: inputs.reuse
@@ -387,10 +387,10 @@ jobs:
           TAG: ${{ inputs.reuse }}
         run: |
           set -euo pipefail
-          bash scripts/download-release-asset.sh "$TAG" "sonora-$TAG-macos.dmg" release.dmg
+          bash scripts/download-release-asset.sh "$TAG" "music-$TAG-macos.dmg" release.dmg
           mkdir mounted
           hdiutil attach -readonly -nobrowse -mountpoint "$PWD/mounted" release.dmg
-          cp -R mounted/Sonora.app .
+          cp -R mounted/Music.app .
           hdiutil detach "$PWD/mounted"
 
       - name: record the bundle's channel
@@ -402,7 +402,7 @@ jobs:
           channel=stable
           if [ -n "$NIGHTLY" ]; then channel=nightly; fi
           jq -n --arg version "$version" --arg channel "$channel" --arg commit "$GITHUB_SHA" \
-            '{version: $version, channel: $channel, commit: $commit}' > Sonora.app/Contents/Resources/sonora-build.json
+            '{version: $version, channel: $channel, commit: $commit}' > Music.app/Contents/Resources/music-build.json
 
       # MACOS_CERTIFICATE is the base64 of a .p12 holding the Developer ID Application certificate
       # and its key, and APPLE_API_KEY the .p8 of an App Store Connect API key with the Developer
@@ -460,26 +460,26 @@ jobs:
           set -euo pipefail
 
           # A bundle reused from a release still carries that release's stapled ticket.
-          rm -f Sonora.app/Contents/CodeResources
+          rm -f Music.app/Contents/CodeResources
 
           if [ "$IDENTITY" = - ]; then
-            codesign --force --sign - Sonora.app
+            codesign --force --sign - Music.app
           else
             codesign \
               --force \
               --options runtime \
               --timestamp \
-              --entitlements assets/macos/sonora.entitlements \
+              --entitlements assets/macos/music.entitlements \
               --sign "$IDENTITY" \
-              Sonora.app
+              Music.app
           fi
 
           codesign \
             --verify \
             --strict \
             --verbose=2 \
-            Sonora.app
-          codesign --display --entitlements - --verbose=2 Sonora.app
+            Music.app
+          codesign --display --entitlements - --verbose=2 Music.app
 
       # The app gets its own ticket stapled before it goes on the disk image, so a copy Homebrew or
       # the updater takes off the image opens offline too.
@@ -492,11 +492,11 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          ditto -c -k --keepParent Sonora.app "$RUNNER_TEMP/Sonora.zip"
-          bash scripts/notarize-macos.sh "$RUNNER_TEMP/Sonora.zip"
-          rm "$RUNNER_TEMP/Sonora.zip"
-          xcrun stapler staple Sonora.app
-          spctl --assess --type execute --verbose=2 Sonora.app
+          ditto -c -k --keepParent Music.app "$RUNNER_TEMP/Music.zip"
+          bash scripts/notarize-macos.sh "$RUNNER_TEMP/Music.zip"
+          rm "$RUNNER_TEMP/Music.zip"
+          xcrun stapler staple Music.app
+          spctl --assess --type execute --verbose=2 Music.app
 
       - name: create the disk image
         shell: bash
@@ -506,12 +506,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist staging
-          cp -R Sonora.app staging/
+          cp -R Music.app staging/
           ln -s /Applications staging/Applications
           megabytes=$(du -ms staging | cut -f1)
-          image="dist/sonora-$VERSION-macos.dmg"
+          image="dist/music-$VERSION-macos.dmg"
           hdiutil create \
-            -volname Sonora \
+            -volname Music \
             -srcfolder staging \
             -size "$((megabytes + 128))m" \
             -ov \
@@ -533,7 +533,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          image="dist/sonora-$VERSION-macos.dmg"
+          image="dist/music-$VERSION-macos.dmg"
           bash scripts/notarize-macos.sh "$image"
           xcrun stapler staple "$image"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$image"
@@ -603,12 +603,12 @@ jobs:
           update=""
           case "$number" in
             "" | *-*) ;;
-            *) update="$zsync|latest|sonora-*-$ARCH.AppImage.zsync" ;;
+            *) update="$zsync|latest|music-*-$ARCH.AppImage.zsync" ;;
           esac
           if [ -n "$NIGHTLY" ]; then
             version=nightly
             number="$NIGHTLY"
-            update="$zsync|nightly|sonora-*-$ARCH.AppImage.zsync"
+            update="$zsync|nightly|music-*-$ARCH.AppImage.zsync"
           fi
 
           {
@@ -655,12 +655,12 @@ jobs:
           set -euo pipefail
 
           mkdir -p AppDir/usr/bin
-          cp "staged/sonora-$VERSION-$TARGET" AppDir/usr/bin/sonora
-          chmod +x AppDir/usr/bin/sonora
+          cp "staged/music-$VERSION-$TARGET" AppDir/usr/bin/music
+          chmod +x AppDir/usr/bin/music
           channel=stable
           if [ -n "$NIGHTLY" ]; then channel=nightly; fi
           jq -n --arg version "$NUMBER" --arg channel "$channel" --arg commit "$GITHUB_SHA" \
-            '{version: $version, channel: $channel, commit: $commit}' > AppDir/usr/bin/sonora-build.json
+            '{version: $version, channel: $channel, commit: $commit}' > AppDir/usr/bin/music-build.json
 
           # Artwork is compiled into the executable. The AppDir supplies launcher integration.
           mkdir -p AppDir/usr/share/icons
@@ -670,38 +670,38 @@ jobs:
           # entry the Flatpak and the distribution packages install stays as it is.
           homepage="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           mkdir -p desktop
-          cp assets/linux/sonora.desktop desktop/sonora.desktop
+          cp assets/linux/music.desktop desktop/music.desktop
           {
-            echo "X-AppImage-Name=Sonora"
+            echo "X-AppImage-Name=Music"
             echo "X-AppImage-Arch=$ARCH"
             echo "X-AppImage-Homepage=$homepage"
             if [ -n "$NUMBER" ]; then echo "X-AppImage-Version=$NUMBER"; fi
             if [ -n "$UPDATE" ]; then echo "X-AppImage-UpdateURL=$homepage"; fi
-          } >> desktop/sonora.desktop
-          desktop-file-validate desktop/sonora.desktop
+          } >> desktop/music.desktop
+          desktop-file-validate desktop/music.desktop
 
           ./linuxdeploy \
             --appdir AppDir \
-            --executable AppDir/usr/bin/sonora \
-            --desktop-file desktop/sonora.desktop \
-            --icon-file assets/linux/sonora.svg
+            --executable AppDir/usr/bin/music \
+            --desktop-file desktop/music.desktop \
+            --icon-file assets/linux/music.svg
 
           # appimagetool makes the image's own icon only from a PNG or XPM in the top level of the
           # AppDir, and linuxdeploy puts the SVG there.
-          cp assets/linux/icons/hicolor/256x256/apps/sonora.png AppDir/sonora.png
+          cp assets/linux/icons/hicolor/256x256/apps/music.png AppDir/music.png
 
           # The Vulkan loader has to be the host's: it is what finds the host's ICD, and a loader
           # this old paired with a current driver is how an AppImage stops starting.
           rm -f AppDir/usr/lib/libvulkan.so.1*
 
-          mkdir -p AppDir/usr/share/doc/sonora/icons
-          cp COPYING AppDir/usr/share/doc/sonora/LICENSE
-          cp docs/THIRD-PARTY.md AppDir/usr/share/doc/sonora/
-          cp assets/fonts/LICENSE.txt AppDir/usr/share/doc/sonora/LICENSE.Inter
-          cp assets/icons/LICENSE AppDir/usr/share/doc/sonora/icons/LICENSE
+          mkdir -p AppDir/usr/share/doc/music/icons
+          cp COPYING AppDir/usr/share/doc/music/LICENSE
+          cp docs/THIRD-PARTY.md AppDir/usr/share/doc/music/
+          cp assets/fonts/LICENSE.txt AppDir/usr/share/doc/music/LICENSE.Inter
+          cp assets/icons/LICENSE AppDir/usr/share/doc/music/icons/LICENSE
           for licence in assets/icons/*/LICENSE; do
             pack="$(basename "$(dirname "$licence")")"
-            cp "$licence" "AppDir/usr/share/doc/sonora/icons/LICENSE.$pack"
+            cp "$licence" "AppDir/usr/share/doc/music/icons/LICENSE.$pack"
           done
 
       - name: build the AppImage
@@ -711,7 +711,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          image="sonora-$VERSION-$ARCH.AppImage"
+          image="music-$VERSION-$ARCH.AppImage"
 
           # Given update information, appimagetool embeds it and writes the .zsync that
           # AppImageUpdate diffs against beside the image, with a zsyncmake of its own.
@@ -730,13 +730,13 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          image="sonora-$VERSION-$ARCH.AppImage"
+          image="music-$VERSION-$ARCH.AppImage"
           "./$image" --appimage-extract > /dev/null
-          test -x squashfs-root/usr/bin/sonora
-          test -f squashfs-root/sonora.desktop
-          grep -qx "X-AppImage-Arch=$ARCH" squashfs-root/sonora.desktop
+          test -x squashfs-root/usr/bin/music
+          test -f squashfs-root/music.desktop
+          grep -qx "X-AppImage-Arch=$ARCH" squashfs-root/music.desktop
           if [ -n "$NUMBER" ]; then
-            grep -qx "X-AppImage-Version=$NUMBER" squashfs-root/sonora.desktop
+            grep -qx "X-AppImage-Version=$NUMBER" squashfs-root/music.desktop
           fi
           if [ -n "$UPDATE" ]; then
             test -f "$image.zsync"
@@ -745,9 +745,9 @@ jobs:
           else
             test ! -e "$image.zsync"
           fi
-          test -f squashfs-root/usr/share/doc/sonora/THIRD-PARTY.md
+          test -f squashfs-root/usr/share/doc/music/THIRD-PARTY.md
           test ! -e squashfs-root/usr/lib/libvulkan.so.1
-          ldd squashfs-root/usr/bin/sonora
+          ldd squashfs-root/usr/bin/music
           rm -rf squashfs-root
 
       - uses: actions/upload-artifact@v7
@@ -805,7 +805,7 @@ jobs:
         uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: packaging/flatpak/flatpak-builder.yaml
-          bundle: sonora-${{ steps.meta.outputs.version }}-${{ matrix.variant.arch }}.flatpak
+          bundle: music-${{ steps.meta.outputs.version }}-${{ matrix.variant.arch }}.flatpak
           arch: ${{ matrix.variant.arch }}
           upload-artifact: true
           artifact-name: flatpak-${{ matrix.variant.arch }}
@@ -869,7 +869,7 @@ jobs:
               site/repo "$bundle"
           done
           flatpak build-update-repo \
-            --title=Sonora \
+            --title=Music \
             --generate-static-deltas \
             --prune \
             --prune-depth=3 \
@@ -923,7 +923,7 @@ jobs:
       - name: stage the licenses
         env:
           VERSION: ${{ github.ref_name }}
-        run: ./scripts/licenses-tarball.sh "dist/sonora-$VERSION-licenses.tar.gz"
+        run: ./scripts/licenses-tarball.sh "dist/music-$VERSION-licenses.tar.gz"
 
       - name: checksums
         run: cd dist && shasum -a 256 * > SHA256SUMS
@@ -966,14 +966,14 @@ jobs:
           merge-multiple: true
 
       - name: stage the licenses
-        run: ./scripts/licenses-tarball.sh dist/sonora-nightly-licenses.tar.gz
+        run: ./scripts/licenses-tarball.sh dist/music-nightly-licenses.tar.gz
 
       - name: record portable build metadata
         env:
           NIGHTLY: ${{ inputs.nightly }}
         run: |
           jq -n --arg version "$NIGHTLY" --arg commit "$GITHUB_SHA" \
-            '{version: $version, channel: "nightly", commit: $commit}' > dist/sonora-build.json
+            '{version: $version, channel: "nightly", commit: $commit}' > dist/music-build.json
 
       - name: checksums
         run: cd dist && shasum -a 256 * > SHA256SUMS
@@ -1008,14 +1008,14 @@ jobs:
           set -euo pipefail
           commit="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
           {
-            printf 'Sonora %s, built from [`%s`](%s) on `main`.\n\n' "$NIGHTLY" "${GITHUB_SHA:0:7}" "$commit"
+            printf 'Music %s, built from [`%s`](%s) on `main`.\n\n' "$NIGHTLY" "${GITHUB_SHA:0:7}" "$commit"
             if [ -n "$REUSED" ]; then
               printf 'This nightly uses the executables from stable release %s.\n' "$REUSED"
             else
               printf 'A nightly build has not been through the testing a release gets. '
               printf 'Report what breaks in the issues and mention that it is the nightly.\n'
             fi
-            printf '\nFor a portable executable, keep sonora-build.json beside it to preserve its nightly version and update channel.\n'
+            printf '\nFor a portable executable, keep music-build.json beside it to preserve its nightly version and update channel.\n'
           } > notes.md
           if gh release view nightly-build > /dev/null 2>&1; then
             gh release upload nightly-build dist/* --clobber
@@ -1082,9 +1082,9 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
 
-  # sonora-bin is rendered from packaging/aur/sonora-bin/PKGBUILD on every stable release, so the AUR
+  # music-bin is rendered from packaging/aur/music-bin/PKGBUILD on every stable release, so the AUR
   # repository only ever holds what this job pushed. It needs AUR_SSH_KEY, the key nightly.yml
-  # pushes sonora-nightly-bin with, since one AUR account maintains both.
+  # pushes music-nightly-bin with, since one AUR account maintains both.
   aur:
     needs: release
     if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
@@ -1108,8 +1108,8 @@ jobs:
           curl -fsSL "$base/releases/download/$TAG/SHA256SUMS" > sums
           sum() { awk -v file="$1" '$2 == file { print $1 }' sums; }
           source="$(curl -fsSL "$base/archive/refs/tags/$TAG.tar.gz" | sha256sum | cut -d ' ' -f 1)"
-          x86_64="$(sum "sonora-$TAG-x86_64-unknown-linux-gnu")"
-          aarch64="$(sum "sonora-$TAG-aarch64-unknown-linux-gnu")"
+          x86_64="$(sum "music-$TAG-x86_64-unknown-linux-gnu")"
+          aarch64="$(sum "music-$TAG-aarch64-unknown-linux-gnu")"
           test -n "$x86_64"
           test -n "$aarch64"
 
@@ -1119,7 +1119,7 @@ jobs:
             -e "s/@SHA256_SOURCE@/$source/" \
             -e "s/@SHA256_X86_64@/$x86_64/" \
             -e "s/@SHA256_AARCH64@/$aarch64/" \
-            packaging/aur/sonora-bin/PKGBUILD > package/PKGBUILD
+            packaging/aur/music-bin/PKGBUILD > package/PKGBUILD
           if grep -n '@[A-Z0-9_]*@' package/PKGBUILD; then exit 1; fi
 
           # A package build downloads every source and checks it against its sum, so a PKGBUILD
@@ -1147,7 +1147,7 @@ jobs:
             > ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/aur -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
 
-          git clone -q ssh://aur@aur.archlinux.org/sonora-bin.git aur-repo
+          git clone -q ssh://aur@aur.archlinux.org/music-bin.git aur-repo
           cp package/PKGBUILD package/.SRCINFO aur-repo/
           cd aur-repo
           git add PKGBUILD .SRCINFO
@@ -1158,5 +1158,5 @@ jobs:
           git \
             -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "upgpkg: sonora-bin ${TAG#v}-1"
+            commit -q -m "upgpkg: music-bin ${TAG#v}-1"
           git push origin HEAD:master

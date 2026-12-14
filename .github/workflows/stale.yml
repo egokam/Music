@@ -23,10 +23,10 @@ jobs:
     steps:
       - uses: actions/create-github-app-token@v3
         id: buddy
-        if: vars.SONORA_BUDDY_APP_ID != ''
+        if: vars.MUSIC_BUDDY_APP_ID != ''
         with:
-          app-id: ${{ vars.SONORA_BUDDY_APP_ID }}
-          private-key: ${{ secrets.SONORA_BUDDY_KEY }}
+          app-id: ${{ vars.MUSIC_BUDDY_APP_ID }}
+          private-key: ${{ secrets.MUSIC_BUDDY_KEY }}
 
       - uses: actions/stale@v11
         with:
@@ -52,10 +52,10 @@ jobs:
     steps:
       - uses: actions/create-github-app-token@v3
         id: buddy
-        if: vars.SONORA_BUDDY_APP_ID != ''
+        if: vars.MUSIC_BUDDY_APP_ID != ''
         with:
-          app-id: ${{ vars.SONORA_BUDDY_APP_ID }}
-          private-key: ${{ secrets.SONORA_BUDDY_KEY }}
+          app-id: ${{ vars.MUSIC_BUDDY_APP_ID }}
+          private-key: ${{ secrets.MUSIC_BUDDY_KEY }}
 
       - uses: actions/stale@v11
         with:
@@ -88,10 +88,10 @@ jobs:
     steps:
       - uses: actions/create-github-app-token@v3
         id: buddy
-        if: vars.SONORA_BUDDY_APP_ID != ''
+        if: vars.MUSIC_BUDDY_APP_ID != ''
         with:
-          app-id: ${{ vars.SONORA_BUDDY_APP_ID }}
-          private-key: ${{ secrets.SONORA_BUDDY_KEY }}
+          app-id: ${{ vars.MUSIC_BUDDY_APP_ID }}
+          private-key: ${{ secrets.MUSIC_BUDDY_KEY }}
 
       - name: close pull requests open for more than a month
         env:

@@ -1,4 +1,4 @@
-//! Publishes Sonora playback and handles Spotify Connect commands and device state.
+//! Publishes Music playback and handles Spotify Connect commands and device state.
 
 mod jam;
 pub(super) mod sequence;
@@ -40,7 +40,7 @@ use music::connect::{
     UPCOMING_QUEUE_LIMIT as UPCOMING,
 };
 
-const DEVICE_NAME: &str = "Sonora";
+const DEVICE_NAME: &str = "Music";
 const SEMVER: &str = env!("CARGO_PKG_VERSION");
 const SPIRC_VERSION: &str = "3.2.6";
 const CONNECT_STATE_MEMBER: i32 = 2;
@@ -281,7 +281,7 @@ impl Worker {
         }
     }
 
-    /// Moves playback between Sonora and another Connect device.
+    /// Moves playback between Music and another Connect device.
     async fn transfer(&mut self, to: String) {
         if self.playback.device == to {
             return;
@@ -1127,7 +1127,7 @@ impl Worker {
         ));
     }
 
-    /// Maps Spotify's published occurrence back to Sonora's local queue identity.
+    /// Maps Spotify's published occurrence back to Music's local queue identity.
     fn select_queue(&self, target: &ProvidedTrack, forward: bool) -> Option<Command> {
         let now = self.now.as_ref()?;
         let current = now.track.as_ref()?;
@@ -1527,7 +1527,7 @@ fn device_info(session: &Session, name: &str, observer: bool) -> DeviceInfo {
     info
 }
 
-/// Starts playback on another device from Sonora’s selected context. A queue in Sonora's own
+/// Starts playback on another device from Music’s selected context. A queue in Music's own
 /// order goes as a list of songs under the context uri `list`.
 async fn play_from(
     device: &ConnectDevice<'_>,
@@ -1578,7 +1578,7 @@ async fn play_from(
             },
             repeat_context: start.repeat.map(|repeat| repeat == Repeat::All),
             repeat_track: start.repeat.map(|repeat| repeat == Repeat::One),
-            origin: ("sonora", SEMVER),
+            origin: ("music", SEMVER),
             tracks: &tracks,
         })
         .await
@@ -1619,7 +1619,7 @@ async fn play_history(
             shuffle: options.map(|options| options.shuffling_context),
             repeat_context: options.map(|options| options.repeating_context),
             repeat_track: options.map(|options| options.repeating_track),
-            origin: ("sonora", SEMVER),
+            origin: ("music", SEMVER),
             tracks: &[],
         })
         .await
@@ -1807,7 +1807,7 @@ impl Uids {
             .and_then(|rows| {
                 let mut key = Occurrence::from_queue(track);
                 // Local queue identities have no corresponding UID in Spotify's context.
-                key.uid = key.uid.filter(|uid| !uid.starts_with("sonora-"));
+                key.uid = key.uid.filter(|uid| !uid.starts_with("music-"));
                 sequence_position(rows, key, index).map(|index| &rows.tracks[index])
             })
             .map(|row| {

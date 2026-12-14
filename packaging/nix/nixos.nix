@@ -5,7 +5,7 @@
   ...
 }:
 let
-  cfg = config.programs.sonora;
+  cfg = config.programs.music;
   settings = import ./settings.nix {
     inherit pkgs lib;
     package = cfg.package;

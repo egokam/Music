@@ -1,4 +1,4 @@
-//! Pairs Soloist with the account Sonora uses, or through Spotify Connect on the local network
+//! Pairs Soloist with the account Music uses, or through Spotify Connect on the local network
 //! when that cannot be done.
 
 use std::ffi::OsStr;
@@ -35,7 +35,7 @@ const STORED: &str = "pairing complete, credentials stored";
 enum Ended {
     /// It exited, or reported a refused key and gave no status.
     Exited(std::io::Result<Option<ExitStatus>>),
-    /// It stored the sign-in Sonora offered.
+    /// It stored the sign-in Music offered.
     Stored,
 }
 
@@ -83,11 +83,11 @@ pub async fn pair(
     let own = async {
         let signed = match (port.await, account.as_deref(), signer) {
             (Ok(port), Some(account), Some(signer)) => zeroconf::offer(port, account, signer).await,
-            _ => Err(anyhow::anyhow!("sonora has no spotify sign-in to offer")),
+            _ => Err(anyhow::anyhow!("music has no spotify sign-in to offer")),
         };
         match signed {
             Ok(()) => {
-                log::info!("soloist: signed in as the account sonora uses");
+                log::info!("soloist: signed in as the account music uses");
                 stored.notified().await;
                 Ended::Stored
             }

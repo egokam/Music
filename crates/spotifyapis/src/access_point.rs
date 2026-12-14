@@ -312,9 +312,9 @@ async fn login(host: &str, port: u16, token: &str, device: &str) -> Result<(Sock
             cpu_family: cpu as i32,
             os: os as i32,
             device_id: Some(device.to_owned()),
-            system_information_string: Some("Sonora".to_owned()),
+            system_information_string: Some("Music".to_owned()),
         },
-        version_string: Some(concat!("Sonora ", env!("CARGO_PKG_VERSION")).to_owned()),
+        version_string: Some(concat!("Music ", env!("CARGO_PKG_VERSION")).to_owned()),
     };
     socket.send((LOGIN, packet.encode_to_vec())).await?;
     let (command, body) = socket

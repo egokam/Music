@@ -10,7 +10,7 @@ use plex::PlexProvider;
 use tidal::TidalProvider;
 use youtube::YouTubeProvider;
 
-const NAME: &str = "Sonora live reorder test — safe to delete";
+const NAME: &str = "Music live reorder test — safe to delete";
 const TRACKS: usize = 6;
 const MOVES: usize = 10;
 /// Shorter than the pause the library waits before it writes an order, so every move lands
@@ -63,7 +63,7 @@ async fn exercise(provider: &dyn MusicProvider, query: &str) -> Result<()> {
     let session = provider
         .restore()
         .await?
-        .with_context(|| format!("{} has no stored Sonora session", provider.name()))?;
+        .with_context(|| format!("{} has no stored Music session", provider.name()))?;
     if !session.authenticated {
         bail!(
             "{} restored a guest session, not an account",

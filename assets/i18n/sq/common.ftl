@@ -27,7 +27,7 @@ common-server-address = Adresa e serverit
 common-api-key = Çelësi API
 common-not-now = Jo tani
 common-not-connected = E palidhur
-common-sonora = Sonora
+common-music = Music
 common-more-count = +{ $count }
 option-variants = Variantet e { $name }
 table-sorted-ascending = Renditur në rritje
@@ -110,7 +110,7 @@ downloads-cancel-all = Anulo të gjitha shkarkimet
 app-sign-out = Dil
 app-quit = Dil nga aplikacioni
 app-settings = Cilësimet…
-app-hide = Fshih Sonora
+app-hide = Fshih Music
 app-hide-others = Fshih të tjerat
 app-show-all = Shfaq të gjitha
 app-edit = Ndrysho
@@ -123,7 +123,7 @@ window-maximize = Maksimizo
 window-restore = Rikthe
 
 # tray menu
-tray-show = Shfaq Sonora
+tray-show = Shfaq Music
 tray-play = Luaj
 tray-pause = Pauzë
 

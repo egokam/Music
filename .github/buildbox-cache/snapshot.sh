@@ -34,7 +34,7 @@ cd "$snap/src"
 rustup toolchain install
 # The JSON messages name every unit the build used, which the pruning below keeps. A plain check
 # resolves other features than the --all-targets runs, so its units are built too.
-for build in "build --locked -p sonora" "check --locked --workspace" \
+for build in "build --locked -p music" "check --locked --workspace" \
   "clippy --locked --workspace --all-targets" "test --locked --workspace --no-run"; do
   cargo $build --message-format=json-render-diagnostics >> /tmp/units.jsonl
 done

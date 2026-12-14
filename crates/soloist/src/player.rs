@@ -1,4 +1,4 @@
-//! Runs the paired Soloist daemon and plays through its local WebSocket. Sonora's queue picks
+//! Runs the paired Soloist daemon and plays through its local WebSocket. Music's queue picks
 //! every song. [`super::desk`] decides what Soloist hears, and this module keeps the daemon, the
 //! connection and the Connect starts going.
 
@@ -362,7 +362,7 @@ fn level(gain: f32) -> u8 {
     (gain.clamp(0.0, 1.0).cbrt() * 100.0).round() as u8
 }
 
-/// The player Sonora drives. Each call becomes an order for the Soloist thread, and dropping it
+/// The player Music drives. Each call becomes an order for the Soloist thread, and dropping it
 /// stops the daemon.
 struct Remote {
     orders: mpsc::UnboundedSender<Order>,

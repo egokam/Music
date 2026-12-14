@@ -13,7 +13,7 @@ use crate::session::{Session, SessionEvent};
 use crate::settings::AppSettings;
 use crate::{Outcome, Target, Toast, Toasts};
 
-/// The slug radio station pins are kept under. Sonora keeps its own stations whichever account
+/// The slug radio station pins are kept under. Music keeps its own stations whichever account
 /// is signed in, and a station plays from its address alone, so its pin never leaves with one.
 const STATIONS: &str = "radio";
 /// How many pins that left with their playlist are held for an Undo. The toast that offers it
@@ -604,19 +604,19 @@ fn listed_station(pin: Pin, cx: &App) -> Pin {
     if pin.kind != PinKind::Station {
         return pin;
     }
-    let sonora = crate::Sonora::global(cx);
+    let music = crate::Music::global(cx);
     let id = pinned_track(&pin);
     let track = Track {
         id: Some(id.clone()),
         ..Track::default()
     };
-    let listed = sonora
+    let listed = music
         .radio_stations
         .read(cx)
         .of(&track)
         .map(|listed| listed.station.track());
     listed
-        .or_else(|| sonora.playback.read(cx).bare_station(&id))
+        .or_else(|| music.playback.read(cx).bare_station(&id))
         .and_then(|station| station_pin(&station))
         .map(|bare| bare.origin(pin.origin.clone()))
         .unwrap_or(pin)
@@ -673,7 +673,7 @@ fn rank(kind: PinKind) -> u8 {
     }
 }
 
-/// The pin a provider's pin target stands for, or `None` for a row Sonora cannot open on its own,
+/// The pin a provider's pin target stands for, or `None` for a row Music cannot open on its own,
 /// such as a folder or a podcast.
 fn pin_of(item: &PinTarget) -> Option<Pin> {
     let kind = match item.kind {

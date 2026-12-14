@@ -1,74 +1,74 @@
 # cli
 
-Sonora's command line: control a running Sonora from a terminal or a script. 
-It is the same `sonora` binary the app starts from, so there is nothing else to install.
+Music's command line: control a running Music from a terminal or a script.
+It is the same `music` binary the app starts from, so there is nothing else to install.
 
 ```sh
-sonora toggle
-sonora current | jq .track.title
-sonora search crescent shaped depression | fzf | awk '{print $NF}' | xargs sonora play-next
+music toggle
+music current | jq .track.title
+music search crescent shaped depression | fzf | awk '{print $NF}' | xargs music play-next
 ```
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `sonora` | Start Sonora, or bring the running one to the front |
-| `sonora <file\|link>...` | Play files, or open a provider's link, as a file manager's "Open With" does |
-| `sonora play` / `pause` / `toggle` | Resume, pause, or switch between the two |
-| `sonora play <file\|link>...` | Play now; the rest of the queue carries on after |
-| `sonora play -s <query> [-t TYPE]` | Find the best hit of a search and play it now |
-| `sonora next` / `prev` | Skip to the next track, or go back to the previous one |
-| `sonora seek <0-100\|TIME\|±STEP>` | Jump to a percent of the current track, a time such as `1:30`, or a step such as `+10` |
-| `sonora current` | Print what plays now as JSON, or `null` when nothing is loaded |
-| `sonora queue` | Print the queue: what played, what plays and what follows, without changing it |
-| `sonora queue remove <uid>` | Remove the upcoming queue row with that id |
-| `sonora queue move <uid> <gap>` | Move an upcoming row to a gap, counting from 0 |
-| `sonora queue clear` | Drop everything queued after the current track |
-| `sonora lyrics` | Print the lyrics of the current track, without looking any up |
-| `sonora like [on\|off\|toggle]` | Print or change whether the current track is a favorite |
-| `sonora playlist list` | List your playlists |
-| `sonora playlist create <name> [--tracks ID...] [--local]` | Create a playlist, optionally with tracks |
-| `sonora playlist rename <id> <name>` | Rename a playlist |
-| `sonora playlist public <id> on\|off` | Change a playlist's visibility |
-| `sonora playlist add <id> <track>...` | Add tracks to a playlist |
-| `sonora playlist remove <id> <track>...` | Remove tracks from a playlist |
-| `sonora playlist delete <id>` | Delete a playlist |
-| `sonora watch [--position]` | Print what plays again on every change, one line of JSON each, until stopped |
-| `sonora volume [N\|+N\|-N]` | Print the volume, set it from 0 to 100, or step it |
-| `sonora mute [on\|off\|toggle]` | Print or change whether playback is muted |
-| `sonora shuffle [on\|off\|toggle]` | Print shuffle, or switch it |
-| `sonora repeat [off\|all\|one]` | Print repeat, or set it |
-| `sonora add <file\|link>...` | Queue after the tracks queued by hand |
-| `sonora add --at N <file\|link>...` | Queue at position `N`: 1 plays next, 2 leaves one track ahead |
-| `sonora play-next <file\|link>...` | Queue right after the current track |
-| `sonora add -s <query> [-t TYPE]` | Queue the best hit of a search, the one `search` lists first |
-| `sonora play -s <query> --local` | Search the local library instead of the current provider; `add` and `play-next` take `--local` too |
-| `sonora search <query> [-t TYPE] [-n N]` | Search the current provider |
-| `sonora providers` | List the providers and which one is current |
-| `sonora provider [slug]` | Print the current provider, or switch to one that has an account |
-| `sonora completions <shell>` | Print a completion script for bash, zsh, fish, elvish or PowerShell |
-| `sonora -v` | Print the version |
+| `music` | Start Music, or bring the running one to the front |
+| `music <file\|link>...` | Play files, or open a provider's link, as a file manager's "Open With" does |
+| `music play` / `pause` / `toggle` | Resume, pause, or switch between the two |
+| `music play <file\|link>...` | Play now; the rest of the queue carries on after |
+| `music play -s <query> [-t TYPE]` | Find the best hit of a search and play it now |
+| `music next` / `prev` | Skip to the next track, or go back to the previous one |
+| `music seek <0-100\|TIME\|±STEP>` | Jump to a percent of the current track, a time such as `1:30`, or a step such as `+10` |
+| `music current` | Print what plays now as JSON, or `null` when nothing is loaded |
+| `music queue` | Print the queue: what played, what plays and what follows, without changing it |
+| `music queue remove <uid>` | Remove the upcoming queue row with that id |
+| `music queue move <uid> <gap>` | Move an upcoming row to a gap, counting from 0 |
+| `music queue clear` | Drop everything queued after the current track |
+| `music lyrics` | Print the lyrics of the current track, without looking any up |
+| `music like [on\|off\|toggle]` | Print or change whether the current track is a favorite |
+| `music playlist list` | List your playlists |
+| `music playlist create <name> [--tracks ID...] [--local]` | Create a playlist, optionally with tracks |
+| `music playlist rename <id> <name>` | Rename a playlist |
+| `music playlist public <id> on\|off` | Change a playlist's visibility |
+| `music playlist add <id> <track>...` | Add tracks to a playlist |
+| `music playlist remove <id> <track>...` | Remove tracks from a playlist |
+| `music playlist delete <id>` | Delete a playlist |
+| `music watch [--position]` | Print what plays again on every change, one line of JSON each, until stopped |
+| `music volume [N\|+N\|-N]` | Print the volume, set it from 0 to 100, or step it |
+| `music mute [on\|off\|toggle]` | Print or change whether playback is muted |
+| `music shuffle [on\|off\|toggle]` | Print shuffle, or switch it |
+| `music repeat [off\|all\|one]` | Print repeat, or set it |
+| `music add <file\|link>...` | Queue after the tracks queued by hand |
+| `music add --at N <file\|link>...` | Queue at position `N`: 1 plays next, 2 leaves one track ahead |
+| `music play-next <file\|link>...` | Queue right after the current track |
+| `music add -s <query> [-t TYPE]` | Queue the best hit of a search, the one `search` lists first |
+| `music play -s <query> --local` | Search the local library instead of the current provider; `add` and `play-next` take `--local` too |
+| `music search <query> [-t TYPE] [-n N]` | Search the current provider |
+| `music providers` | List the providers and which one is current |
+| `music provider [slug]` | Print the current provider, or switch to one that has an account |
+| `music completions <shell>` | Print a completion script for bash, zsh, fish, elvish or PowerShell |
+| `music -v` | Print the version |
 
-`TYPE` is `song`, `album`, `artist` or `playlist`; `-s` takes a song unless told otherwise. `sonora <command> --help` describes each one.
+`TYPE` is `song`, `album`, `artist` or `playlist`; `-s` takes a song unless told otherwise. `music <command> --help` describes each one.
 
 `--local` (`-l`) finds the best match in the local library with the same ranking the search page uses, and asks no provider. An album, artist or playlist queues all of its local songs. With no match, the command prints `nothing found for '<query>'`, exits with 1 and leaves playback as it is.
 
 `like` prints `on` or `off`; `--json` prints the state as a boolean. `on` and `off` are
 idempotent, and `toggle` flips the current track's favorite state. The same state appears in
-`sonora current` as `liked`.
+`music current` as `liked`.
 
 `mute` prints `on` or `off`; `--json` prints a boolean. Muting remembers the current volume for
 unmute, and a volume change while muted clears that remembered level.
 
-Playback commands go to the device that has playback, so while Sonora steers another device over
+Playback commands go to the device that has playback, so while Music steers another device over
 Spotify Connect, that device is the one that pauses or skips.
 
 ### Playlists
 
-`sonora playlist list --json` prints each playlist's `id`, which the other actions take. Track
-arguments are provider track ids, the `id` field of `sonora search --json`. An action answers once
-Sonora accepts the change; the app posts a toast when the provider finishes it, as it does for
+`music playlist list --json` prints each playlist's `id`, which the other actions take. Track
+arguments are provider track ids, the `id` field of `music search --json`. An action answers once
+Music accepts the change; the app posts a toast when the provider finishes it, as it does for
 edits made in the UI. Use `--local` on `create` to make the playlist in the local library.
 
 ### Queueing
@@ -81,15 +81,15 @@ given. `play` puts them right after the current track and skips to them, as `pla
   refused before anything is sent.
 - A link has to belong to the current provider: a track, an album, a playlist or an artist, whose
   top tracks are queued. A link of another provider is refused with both names, switch first with
-  `sonora provider`.
+  `music provider`.
 - Everything is fetched before anything is queued. When one item fails, nothing is queued and the
   command says which item it was.
 - `add --at N` puts the items at a 1-based position in the upcoming queue: `1` is the same as
   `play-next`, `2` leaves one upcoming track ahead, and a position past the end appends. Suggested
   tracks do not count, so a position never lands among them. It works with `-s` too, as in
-  `sonora add -s "one more time" --at 2`.
+  `music add -s "one more time" --at 2`.
 
-`sonora queue --json` gives every row a `uid`, the id `queue remove` and `queue move` take. Keep
+`music queue --json` gives every row a `uid`, the id `queue remove` and `queue move` take. Keep
 the `uid` instead of a row number: positions change as tracks play. A gap counts from the current
 track, so `0` puts the row next and a gap past the end appends. While another device has playback
 its queue is the one on show, with no `uid`, and queue edits are refused.
@@ -101,17 +101,17 @@ step from where the track plays as `+10`, `-10` or `-1:30`, in seconds. A step s
 track, so `-10` near the start goes back to it. Bound to keys, as in Hyprland:
 
 ```
-bind = SUPER, right, exec, sonora seek +10
-bind = SUPER, left, exec, sonora seek -10
+bind = SUPER, right, exec, music seek +10
+bind = SUPER, left, exec, music seek -10
 ```
 
 ### Searching
 
-The words of a query need no quotes, `sonora search one more time` works as it is. Quote them
+The words of a query need no quotes, `music search one more time` works as it is. Quote them
 when they hold characters the shell reads first, such as `'`, `?`, `&` or `!`:
 
 ```sh
-sonora play -s "What's Up?"
+music play -s "What's Up?"
 ```
 
 `search` ranks the provider's answers against your library the way the search page does. Each row
@@ -134,9 +134,9 @@ is JSON either way.
 `--json` prints any answer as one line of JSON for a script, without an envelope:
 
 ```sh
-sonora volume --json          # 80
-sonora providers --json       # [{"slug":"spotify","stored":true,"current":true},…]
-sonora search daft punk --json | jq -r '.[0].link'
+music volume --json          # 80
+music providers --json       # [{"slug":"spotify","stored":true,"current":true},…]
+music search daft punk --json | jq -r '.[0].link'
 ```
 
 `current` answers:
@@ -166,24 +166,24 @@ sonora search daft punk --json | jq -r '.[0].link'
 anything from a provider. Each track carries `id`, `title`, `artists`, `album`, `cover` and
 `duration`, and a `kind`: `context` for the collection being played, `queued` for a track added
 by hand, or `suggested` for a recommendation, when that is known. While another device is
-steered over Spotify Connect, only the tracks whose metadata Sonora has already read are
+steered over Spotify Connect, only the tracks whose metadata Music has already read are
 listed. At most 100 previous and 100 upcoming tracks are listed (`wire::QUEUE_LIMIT`), most
 recent previous and next upcoming first in play order, with `truncated` set when either was cut:
 
 ```sh
-sonora queue
-sonora queue --json | jq '.upcoming[].track.title'
+music queue
+music queue --json | jq '.upcoming[].track.title'
 ```
 
 ```json
-{"previous":[],"current":{"track":{"id":"…","title":"One More Time","artists":["Daft Punk"],"album":"Discovery","cover":"https://…","duration":320},"kind":"context","uid":"sonora-4514d84b51f6a941"},"upcoming":[],"truncated":false}
+{"previous":[],"current":{"track":{"id":"…","title":"One More Time","artists":["Daft Punk"],"album":"Discovery","cover":"https://…","duration":320},"kind":"context","uid":"music-4514d84b51f6a941"},"upcoming":[],"truncated":false}
 ```
 
 An empty queue prints `Queue is empty.` as text, and the same shape with empty lists and a
 `null` current as JSON.
 
 `state` is `playing`, `paused`, `loading` or `idle`. Times are whole seconds, the volume a percent.
-`provider` is the slug `sonora providers` lists, `local` for a file. `origin` is what the track was
+`provider` is the slug `music providers` lists, `local` for a file. `origin` is what the track was
 queued from, `null` when it was queued on its own; its `kind` is `album`, `playlist`, `artist`,
 `radio`, `liked` or `local`.
 
@@ -194,11 +194,11 @@ the volume, shuffle or repeat, one line of JSON each, for a status bar to follow
 every second. `--position` also prints a line every second while a track plays, for a clock.
 
 ```sh
-sonora watch | jq --unbuffered -r '.track.title // ""'
-sonora watch --position > nowplaying.json    # read by a stream overlay
+music watch | jq --unbuffered -r '.track.title // ""'
+music watch --position > nowplaying.json    # read by a stream overlay
 ```
 
-A line is `null` while nothing is loaded. It runs until stopped, and ends with code 0 when Sonora
+A line is `null` while nothing is loaded. It runs until stopped, and ends with code 0 when Music
 quits. With nothing reading its lines any more, as after `| head -1`, it ends at its next line, as
 `tail -f` does, so within a second with `--position` and at the next change without.
 
@@ -207,28 +207,28 @@ quits. With nothing reading its lines any more, as after `| head -1`, it ends at
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Sonora refused the command, or did not answer |
+| 1 | Music refused the command, or did not answer |
 | 2 | The command line is wrong; nothing was sent |
-| 3 | Sonora is not running |
+| 3 | Music is not running |
 
-A command never starts Sonora: with none running it exits with 3.
+A command never starts Music: with none running it exits with 3.
 
 ### Completions
 
 ```sh
-sonora completions bash > ~/.local/share/bash-completion/completions/sonora
-sonora completions zsh > "${fpath[1]}/_sonora"
-sonora completions fish > ~/.config/fish/completions/sonora.fish
+music completions bash > ~/.local/share/bash-completion/completions/music
+music completions zsh > "${fpath[1]}/_music"
+music completions fish > ~/.config/fish/completions/music.fish
 ```
 
 ## How it works
 
-A command starts a second, short-lived `sonora` process. It reads the command line, sends the
-command to the running Sonora over the instance socket, prints the answer and exits. It never
+A command starts a second, short-lived `music` process. It reads the command line, sends the
+command to the running Music over the instance socket, prints the answer and exits. It never
 opens a window, a log file or a runtime.
 
 ```
-sonora next                                     running Sonora
+music next                                     running Music
 ───────────                                     ──────────────
 cli::parse  → CommandType::Remote               single::serve reads one line
 single::connect, wire::exchange   ── request ─▶ state::Control::answer
@@ -236,18 +236,18 @@ single::connect, wire::exchange   ── request ─▶ state::Control::answer
 print, exit with its code         ◀── reply ───
 ```
 
-The socket is the one that keeps Sonora to a single instance. It lives where only your account
+The socket is the one that keeps Music to a single instance. It lives where only your account
 can reach it:
 
 | Platform | Socket |
 |---|---|
-| Linux | `$XDG_RUNTIME_DIR/sonora.sock`, or `$XDG_RUNTIME_DIR/app/<id>/` in Flatpak |
+| Linux | `$XDG_RUNTIME_DIR/music.sock`, or `$XDG_RUNTIME_DIR/app/<id>/` in Flatpak |
 | macOS | the per-user temporary folder |
-| Windows | the named pipe `sonora.sock`, open to your account only |
+| Windows | the named pipe `music.sock`, open to your account only |
 
-A debug build uses `sonora-dev.sock`, so it never talks to an installed Sonora.
+A debug build uses `music-dev.sock`, so it never talks to an installed Music.
 
-A Flatpak Sonora is reached from inside its sandbox, so run commands through it:
+A Flatpak Music is reached from inside its sandbox, so run commands through it:
 `flatpak run <id> next`.
 
 ### Protocol
@@ -267,7 +267,7 @@ comes again on every change, on the same connection, until the command line hang
 ```
 
 `v` is `wire::VERSION`. A line of another version is refused before its body is read, so an older
-or newer Sonora never misreads a command. Bump it on any change an older Sonora would misread.
+or newer Music never misreads a command. Bump it on any change an older Music would misread.
 The types of `body` are `commands::Request` and `wire::Reply`; they are the contract, so a field
 is added, never renamed or removed, without a bump.
 
@@ -287,7 +287,7 @@ a file manager's launch still uses.
 Outside this crate:
 
 - `crates/state/src/control.rs` carries a `Request` out against the app's state.
-- `crates/sonora/src/single.rs` is the socket, `crates/sonora/src/console.rs` the Windows
+- `crates/music/src/single.rs` is the socket, `crates/music/src/console.rs` the Windows
   console, and `main.rs` calls `cli::parse` before anything else starts.
 
 The crate knows nothing of GPUI or of the app's state, so it can be built and read on its own.
@@ -306,9 +306,9 @@ The crate knows nothing of GPUI or of the app's state, so it can be built and re
 
 - **Messages through Fluent.** Errors, table headers, statuses and `--help` are in English in
   the code for now. They move to `assets/i18n/en-US/main.ftl`, in the language the running
-  Sonora uses or, for `--help` with none running, the system's.
+  Music uses or, for `--help` with none running, the system's.
 
-`lyrics` answers what Sonora already holds for the track shown, on the steered device while
+`lyrics` answers what Music already holds for the track shown, on the steered device while
 another is steered over Spotify Connect, and never looks anything up. Its `state` is `ready`,
 `loading`, `missing`, `instrumental`, `failed`, `disabled` when lyrics are off in the settings, or
 `idle` when nothing is loaded; only `ready` has `lines`. A synced text gives each line the time it
@@ -320,8 +320,8 @@ with `truncated` set when there were more; `current` and `next` are picked befor
 text form prints one line each, with its time when synced and its romanization under it:
 
 ```sh
-sonora lyrics
-sonora lyrics --json | jq -r .current.text
+music lyrics
+music lyrics --json | jq -r .current.text
 ```
 
 ```json

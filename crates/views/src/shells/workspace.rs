@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui::{Window, deferred, div};
 use input::WORKSPACE_CONTEXT;
-use state::{AppSettings, Playback, Queue, SideTab, Sonora};
+use state::{AppSettings, Music, Playback, Queue, SideTab};
 use ui::{
     Activate, ActiveTheme as _, Deselect, Entrance, Listing, PageDown, PageUp, Remove,
     SelectAllRows, SelectFirst, SelectLast, SelectNext, SelectPrevious, Sprung, Veiled as _,
@@ -101,7 +101,7 @@ impl Workspace {
         // The island holds still under the pointer and moves on once it leaves.
         cx.subscribe(&player_bar, |_, _, _: &Held, cx| cx.notify())
             .detach();
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
 
         Self {

@@ -56,7 +56,7 @@ The application handles downloading, decryption, decoding, seeking, output, and 
 
 ## Compatibility
 
-The crate is developed in the Sonora workspace. Spotify can change internal routes or response formats, so validate the operations your application uses when upgrading.
+The crate is developed in the Music workspace. Spotify can change internal routes or response formats, so validate the operations your application uses when upgrading.
 
 Wire types and request methods live together by Spotify service. For example, Browsita owns the Browse landing page, while ListReadService reads category contents. A replacement with a different wire format can live alongside the existing service while callers migrate. [Browsita](src/proto/browsita.rs) · [ListReadService](src/proto/list_read_service.rs)
 

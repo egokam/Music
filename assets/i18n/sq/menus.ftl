@@ -108,7 +108,7 @@ playlist-create-shelf = Ruaj te
 playlist-edit-title = Ndrysho listën e luajtjes
 playlist-cover-choose = Zgjidh figurë
 playlist-cover-remove = Hiq kopertinën
-playlist-cover-unopenable = Sonora nuk e hap dot këtë skedar
+playlist-cover-unopenable = Music nuk e hap dot këtë skedar
 playlist-cover-too-large = Kjo figurë është më e madhe se 40 MB
 playlist-cover-not-a-picture = Ky skedar nuk është figurë JPEG, PNG ose WebP
 
@@ -133,9 +133,9 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } skedarët do të fshihen përgjithmonë nga disku. Kjo nuk mund të zhbëhet.
     }
 confirm-uninstall-widevine-title = Të çinstalohet moduli Widevine?
-confirm-uninstall-widevine = Sonora fshin kopjen që shkarkoi nga Google. Këngët e Apple Music ndalojnë së luajturi derisa të shkarkohet përsëri.
+confirm-uninstall-widevine = Music fshin kopjen që shkarkoi nga Google. Këngët e Apple Music ndalojnë së luajturi derisa të shkarkohet përsëri.
 confirm-remove-soloist-title = Të hiqet Soloist?
-confirm-remove-soloist = Sonora fshin programin Soloist, çelësin tënd API dhe hyrjen e tij. Spotify kthehet te luajtësi i integruar.
+confirm-remove-soloist = Music fshin programin Soloist, çelësin tënd API dhe hyrjen e tij. Spotify kthehet te luajtësi i integruar.
 confirm-remove-downloads-title = Të hiqen të gjitha shkarkimet?
 confirm-remove-downloads = Çdo këngë që ke shkarkuar fshihet nga ky kompjuter, nga çdo shërbim. Ato transmetohen përsëri derisa t'i shkarkosh sërish.
 confirm-delete-named = Fshi “{ $name }”? Kjo nuk mund të zhbëhet.

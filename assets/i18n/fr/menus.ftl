@@ -109,7 +109,7 @@ playlist-create-shelf = Enregistrer dans
 playlist-edit-title = Modifier la playlist
 playlist-cover-choose = Choisir une image
 playlist-cover-remove = Retirer la couverture
-playlist-cover-unopenable = Sonora ne peut pas ouvrir ce fichier
+playlist-cover-unopenable = Music ne peut pas ouvrir ce fichier
 playlist-cover-too-large = Cette image dépasse 40 Mo
 playlist-cover-not-a-picture = Ce fichier n'est pas une image JPEG, PNG ou WebP
 
@@ -134,9 +134,9 @@ confirm-delete-track-files = { $count ->
    *[other] Les { $count } fichiers seront définitivement supprimés du disque. Cette action est irréversible.
     }
 confirm-uninstall-widevine-title = Désinstaller le module Widevine ?
-confirm-uninstall-widevine = Sonora supprime la copie téléchargée depuis Google. Les titres Apple Music ne pourront plus être lus tant que Sonora ne l'aura pas téléchargée à nouveau.
+confirm-uninstall-widevine = Music supprime la copie téléchargée depuis Google. Les titres Apple Music ne pourront plus être lus tant que Music ne l'aura pas téléchargée à nouveau.
 confirm-remove-soloist-title = Supprimer Soloist ?
-confirm-remove-soloist = Sonora supprime le programme Soloist, votre clé API et sa connexion. Spotify repasse par le lecteur intégré.
+confirm-remove-soloist = Music supprime le programme Soloist, votre clé API et sa connexion. Spotify repasse par le lecteur intégré.
 confirm-remove-downloads-title = Supprimer tous les téléchargements ?
 confirm-remove-downloads = Tous les titres téléchargés sont supprimés de cet ordinateur, pour tous les services. Ils seront de nouveau lus en streaming jusqu'à ce que vous les téléchargiez à nouveau.
 confirm-delete-named = Supprimer « { $name } » ? Cette action est irréversible.

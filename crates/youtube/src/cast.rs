@@ -1,6 +1,6 @@
 //! Casting to the YouTube app on a Cast device, the way YouTube Music's own apps do it: the
 //! device's YouTube receiver is launched, and playback is handed to it through the Lounge API. The
-//! device then streams from YouTube itself, so it plays on after Sonora closes or the computer
+//! device then streams from YouTube itself, so it plays on after Music closes or the computer
 //! sleeps. The Cast devices that run YouTube are the device list, and the one that plays is
 //! steered from the player like any other device.
 
@@ -30,9 +30,9 @@ const RECEIVERS: [(&str, &str); 2] = [("233637DE", "cl"), ("2DB7CC49", "m")];
 /// The namespace the YouTube receiver answers its screen id on.
 const MDX: &str = "urn:x-cast:com.google.youtube.mdx";
 /// This app's id among the devices, which a transfer back here names.
-const HERE: &str = "sonora";
+const HERE: &str = "music";
 /// What the screen calls this remote.
-const REMOTE_NAME: &str = "Sonora";
+const REMOTE_NAME: &str = "Music";
 /// How many upcoming tracks a handoff carries. Each is a request of its own.
 const CARRIED: usize = 50;
 /// How long to wait before polling a screen again after the poll failed.

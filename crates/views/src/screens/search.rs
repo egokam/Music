@@ -11,7 +11,7 @@ use i18n::t;
 use input::{SEARCH_CONTEXT, SearchQueue};
 use music::{Album, Playlist, SavedArtist, Track};
 use state::{
-    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Network, Playback, PlaylistHit, Search, Sonora,
+    AlbumHit, ArtistHit, Genres, Hit, Kind, Listed, Music, Network, Playback, PlaylistHit, Search,
 };
 use ui::ActiveTheme as _;
 use ui::Input;
@@ -64,7 +64,7 @@ impl HitMenu {
     /// menu changes and removes it.
     fn of(hit: &Hit, cx: &App) -> Option<Self> {
         match hit {
-            Hit::Station(station) => Sonora::global(cx)
+            Hit::Station(station) => Music::global(cx)
                 .radio_stations
                 .read(cx)
                 .of(&station.track())
@@ -221,7 +221,7 @@ impl SearchView {
         .detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
-        let library = Sonora::global(cx).library.clone();
+        let library = Music::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let current_playback = playback_status(&playback, cx);
         cx.observe(&playback, |this, playback, cx| {
@@ -307,11 +307,7 @@ impl SearchView {
         }
         let suggestions = self.suggestions.read(cx);
         let mut offers = Vec::new();
-        if Sonora::global(cx)
-            .links
-            .read(cx)
-            .recognizes(&self.typed, cx)
-        {
+        if Music::global(cx).links.read(cx).recognizes(&self.typed, cx) {
             offers.push(Offer::Link(self.typed.trim().to_owned()));
             if suggestions.linked_query().is_none() {
                 return offers;
@@ -411,7 +407,7 @@ impl SearchView {
     fn take(&mut self, offer: Offer, cx: &mut Context<Self>) {
         match offer {
             Offer::Link(query) => {
-                Sonora::global(cx)
+                Music::global(cx)
                     .links
                     .clone()
                     .update(cx, |links, cx| links.open(&query, cx));
@@ -1012,7 +1008,7 @@ impl SearchView {
     /// search or a failed browse shows its own reason otherwise. Asking again is the retry,
     /// since neither loader counts a failure as served.
     fn failure(&self, asked: bool, gutter: Sides, cx: &Context<Self>) -> Option<AnyElement> {
-        if Sonora::global(cx).session.read(cx).local_only() {
+        if Music::global(cx).session.read(cx).local_only() {
             return None;
         }
         let offline = Network::lost(cx);
@@ -1360,7 +1356,7 @@ fn menu(
 }
 
 fn album_of(hit: &AlbumHit, cx: &App) -> Album {
-    Sonora::global(cx)
+    Music::global(cx)
         .library
         .read(cx)
         .album(&hit.id)
@@ -1377,7 +1373,7 @@ fn album_of(hit: &AlbumHit, cx: &App) -> Album {
 }
 
 fn playlist_of(hit: &PlaylistHit, cx: &App) -> Playlist {
-    Sonora::global(cx)
+    Music::global(cx)
         .library
         .read(cx)
         .playlist(&hit.id)
@@ -1393,7 +1389,7 @@ fn playlist_of(hit: &PlaylistHit, cx: &App) -> Playlist {
 
 fn artist_of(hit: &ArtistHit, cx: &App) -> SavedArtist {
     let id = hit.id.clone().unwrap_or_default();
-    Sonora::global(cx)
+    Music::global(cx)
         .library
         .read(cx)
         .artist(&id)

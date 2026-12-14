@@ -17,7 +17,7 @@ use gpui::{Window, div, px};
 use music::{ItemId, Shape, Track};
 use router::{Destination, Navigation, NavigationEvent, navigate};
 use state::{
-    Addition, AppSettings, Leaving, Library, Origin, PinSort, Pins, Playback, Shelf, Slot, Sonora,
+    Addition, AppSettings, Leaving, Library, Music, Origin, PinSort, Pins, Playback, Shelf, Slot,
     Variant,
 };
 
@@ -90,19 +90,19 @@ pub(crate) struct SidebarLeft {
 
 impl SidebarLeft {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let settings = Sonora::global(cx).settings.clone();
-        let playback = Sonora::global(cx).playback.clone();
-        let pins = Sonora::global(cx).pins.clone();
-        let library = Sonora::global(cx).library.clone();
+        let settings = Music::global(cx).settings.clone();
+        let playback = Music::global(cx).playback.clone();
+        let pins = Music::global(cx).pins.clone();
+        let library = Music::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&pins, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        let stations = Sonora::global(cx).radio_stations.clone();
+        let stations = Music::global(cx).radio_stations.clone();
         cx.observe(&stations, |_, _, cx| cx.notify()).detach();
-        let session = Sonora::global(cx).session.clone();
+        let session = Music::global(cx).session.clone();
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         // a Comments item placed here shows while a song can carry them
-        let comments = Sonora::global(cx).comments.clone();
+        let comments = Music::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
         let chrome = super::Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();

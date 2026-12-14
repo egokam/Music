@@ -112,7 +112,7 @@ playlist-create-shelf = Kaydedilecek yer
 playlist-edit-title = Çalma listesini düzenle
 playlist-cover-choose = Resim seç
 playlist-cover-remove = Kapağı kaldır
-playlist-cover-unopenable = Sonora bu dosyayı açamıyor
+playlist-cover-unopenable = Music bu dosyayı açamıyor
 playlist-cover-too-large = Bu resim 40 MB’tan büyük
 playlist-cover-not-a-picture = Bu dosya JPEG, PNG veya WebP resmi değil
 
@@ -169,9 +169,9 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } dosya diskten kalıcı olarak silinir. Bu işlem geri alınamaz.
     }
 confirm-uninstall-widevine-title = Widevine modülü kaldırılsın mı?
-confirm-uninstall-widevine = Sonora, Google'dan indirdiği kopyayı siler. Apple Music parçaları, modül yeniden indirilene kadar çalmaz.
+confirm-uninstall-widevine = Music, Google'dan indirdiği kopyayı siler. Apple Music parçaları, modül yeniden indirilene kadar çalmaz.
 confirm-remove-soloist-title = Soloist kaldırılsın mı?
-confirm-remove-soloist = Sonora, Soloist uygulamasını, API anahtarını ve Soloist oturumunu siler. Spotify yeniden yerleşik oynatıcıyı kullanır.
+confirm-remove-soloist = Music, Soloist uygulamasını, API anahtarını ve Soloist oturumunu siler. Spotify yeniden yerleşik oynatıcıyı kullanır.
 confirm-remove-downloads-title = Tüm indirmeler kaldırılsın mı?
 confirm-remove-downloads = İndirdiğin her şarkı, her servisten, bu bilgisayardan silinir. Yeniden indirene kadar internetten çalınırlar.
 confirm-delete-named = “{ $name }” silinsin mi? Bu işlem geri alınamaz.

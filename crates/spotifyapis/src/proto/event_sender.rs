@@ -61,7 +61,7 @@ struct ClientId {
 }
 
 /// One track playing from where it started to where playback left it. The tags are Spotify's,
-/// and only the fields Sonora fills are listed.
+/// and only the fields Music fills are listed.
 #[derive(prost::Message)]
 pub struct RawCoreStream {
     /// `playbtn`, `trackdone` or `fwdbtn`.

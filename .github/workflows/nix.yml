@@ -74,7 +74,7 @@ permissions:
 jobs:
   build:
     name: nix ${{ matrix.system }}
-    if: github.repository == 'sonorahq/sonora'
+    if: github.repository == 'sonorahq/music'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -95,7 +95,7 @@ jobs:
 
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
-          name: sonora
+          name: music
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
       # `--fallback` builds a path from source when its download from a cache breaks off, so a
@@ -116,8 +116,8 @@ jobs:
           PIN: ${{ inputs.pin }}-${{ matrix.system }}
           KEEP: ${{ inputs.keep }}
         run: |
-          cachix push sonora "$OUT"
-          cachix pin sonora "$PIN" "$OUT" --keep-revisions "$KEEP"
+          cachix push music "$OUT"
+          cachix pin music "$PIN" "$OUT" --keep-revisions "$KEEP"
 
   # A plain push, so a branch that would not fast-forward fails here instead of being rewound.
   promote:

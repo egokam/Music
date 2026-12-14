@@ -9,8 +9,8 @@ use gpui::{
 };
 use i18n::t;
 use state::{
-    NewRelease, Playback, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
-    Sonora, release_groups,
+    Music, NewRelease, Playback, ReleaseGroup, ReleaseKind, ReleasePeriod, Releases, ReleasesState,
+    release_groups,
 };
 use ui::{ActiveTheme as _, Button, Card, Deck, Label, Scrollbar, Steady, Text, Vacancy, snapped};
 
@@ -150,7 +150,7 @@ impl ReleasesView {
         }
         let label = match releases.state() {
             ReleasesState::Idle | ReleasesState::Loading => return None,
-            ReleasesState::Unsupported if Sonora::global(cx).session.read(cx).guest() => {
+            ReleasesState::Unsupported if Music::global(cx).session.read(cx).guest() => {
                 t!("releases-guest")
             }
             ReleasesState::Unsupported => t!("releases-unsupported"),

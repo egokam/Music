@@ -15,10 +15,10 @@ use gpui::{
     StyleRefinement, Task, Window, canvas, div, ease_in_out, px,
 };
 use i18n::t;
-use music::{LyricsAttribution, LyricsHit, LyricsLine, TrackId};
+use music::{LyricsAttribution, LyricsHit, LyricsLine, LyricsWord, TrackId};
 use state::{
-    AppSettings, Lyrics, LyricsState, Network, Playback, PlaybackState, Queue, RomanizationScripts,
-    Sonora,
+    AppSettings, Lyrics, LyricsState, Music, Network, Playback, PlaybackState, Queue,
+    RomanizationScripts,
 };
 use ui::{
     ActiveTheme as _, Button, Label, Motion, Scrollbar, Scroller, Springs, Text, ease_out_cubic,
@@ -163,6 +163,7 @@ pub(crate) struct VerseLook {
     pub(crate) size: Pixels,
     pub(crate) lane: Pixels,
     pub(crate) karaoke: bool,
+    pub(crate) line_wave: bool,
     pub(crate) scripts: Option<RomanizationScripts>,
     /// How far out of focus the verse sits, from 0 for sharp to 1 at the sheet's edge.
     pub(crate) haze: f32,
@@ -365,10 +366,10 @@ impl LyricsSheet {
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |this, _, cx| this.panel.redraw(cx))
             .detach();
-        let lyrics = Sonora::global(cx).lyrics.clone();
+        let lyrics = Music::global(cx).lyrics.clone();
         cx.observe(&lyrics, |this, _, cx| this.panel.redraw(cx))
             .detach();
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         cx.observe(&settings, |this, _, cx| this.panel.redraw(cx))
             .detach();
         let me = cx.entity_id();
@@ -784,6 +785,7 @@ impl LyricsSheet {
         let take = lyrics.revision();
         let settings = self.settings.read(cx);
         let karaoke_effects = settings.karaoke_lyrics() && effects();
+        let line_wave_effects = settings.line_synced_lyrics_wave() && effects();
         let romanization_scripts = settings
             .romanized_lyrics()
             .then(|| settings.romanization_scripts());
@@ -931,9 +933,10 @@ impl LyricsSheet {
             (Some(lines), _) => {
                 let active_line = sung_line(lines, position);
                 if singing
-                    && karaoke_effects
                     && lines.iter().enumerate().any(|(index, line)| {
-                        line.worded()
+                        let enabled = (karaoke_effects && line.worded())
+                            || (line_wave_effects && !line.worded() && line.end.is_some());
+                        enabled
                             && primary_karaoke_visible(line, Some(index) == active_line, position)
                     })
                 {
@@ -1022,7 +1025,11 @@ impl LyricsSheet {
                     let karaoke = karaoke_effects
                         && line.worded()
                         && primary_karaoke_visible(line, active, position);
-                    let primary_karaoke = karaoke && line.words.is_some();
+                    let line_wave = line_wave_effects
+                        && !line.worded()
+                        && line.end.is_some()
+                        && primary_karaoke_visible(line, active, position);
+                    let primary_karaoke = (karaoke && line.words.is_some()) || line_wave;
                     if let std::collections::hash_map::Entry::Vacant(slot) =
                         self.lyrics_wraps.entry(index)
                     {
@@ -1035,8 +1042,11 @@ impl LyricsSheet {
                     }
                     // A settled row far off screen is only a spacer of the height it had last frame,
                     // which is the height it would have now.
-                    let settled =
-                        !active && !departing && !karaoke && !self.handled(Warm::Verse(index));
+                    let settled = !active
+                        && !departing
+                        && !karaoke
+                        && !line_wave
+                        && !self.handled(Warm::Verse(index));
                     let spared = (measured && settled && self.was_settled.get(row) == Some(&true))
                         .then(|| laid_rows.place(row, view, translation))
                         .flatten()
@@ -1054,7 +1064,7 @@ impl LyricsSheet {
                         || line_has_passed(line, position);
                     let worded = karaoke_effects && line.worded() && line.words.is_some();
                     let shade = |singing: bool| match (singing, line_has_ended) {
-                        (true, _) if worded => quiet(&theme),
+                        (true, _) if worded || line_wave => quiet(&theme),
                         (true, _) => theme.foreground,
                         (false, true) => quiet(&theme).opacity(PAST),
                         (false, false) => quiet(&theme).opacity(AHEAD),
@@ -1608,24 +1618,35 @@ impl LyricsSheet {
         let theme = sung.theme;
         let position = position.unwrap_or_default();
         let wrapped = self.lyrics_wraps.get(&index);
-        let primary = match (primary_karaoke, line.words.as_ref(), wrapped) {
-            (true, Some(words), Some(plan)) => karaoke_lane(
-                plan,
-                line.start,
-                words,
-                position,
-                line.voice,
-                &sung,
-                Some(&mut Words {
-                    views: &mut self.word_views,
-                    verse: index,
-                    cx,
-                }),
-            )
-            .into_any_element(),
-            (_, _, Some(plan)) => {
-                fixed_lyrics_lane(&plan.text, line.voice, &sung).into_any_element()
+        let primary = match (primary_karaoke, wrapped) {
+            (true, Some(plan)) => {
+                let line_words = line.words.as_deref().filter(|words| !words.is_empty());
+                let synthetic = LyricsWord {
+                    start: line.start,
+                    end: own_sung_end(line).unwrap_or(line.start),
+                    text: line.text.clone(),
+                };
+                let words = line_words.unwrap_or_else(|| std::slice::from_ref(&synthetic));
+                let mut sung = sung;
+                if line_words.is_none() {
+                    sung.pace = f32::INFINITY;
+                }
+                karaoke_lane(
+                    plan,
+                    line.start,
+                    words,
+                    position,
+                    line.voice,
+                    &sung,
+                    Some(&mut Words {
+                        views: &mut self.word_views,
+                        verse: index,
+                        cx,
+                    }),
+                )
+                .into_any_element()
             }
+            (_, Some(plan)) => fixed_lyrics_lane(&plan.text, line.voice, &sung).into_any_element(),
             _ => div()
                 .child(SharedString::from(line.text.clone()))
                 .into_any_element(),

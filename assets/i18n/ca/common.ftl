@@ -27,7 +27,7 @@ common-server-address = Adreça del servidor
 common-api-key = Clau de l'API
 common-not-now = Ara no
 common-not-connected = No connectat
-common-sonora = Sonora
+common-music = Music
 common-more-count = +{ $count }
 option-variants = Variants de { $name }
 table-sorted-ascending = Ordenat en ordre ascendent
@@ -111,7 +111,7 @@ downloads-cancel-all = Cancel·la totes les baixades
 app-sign-out = Tanca la sessió
 app-quit = Surt
 app-settings = Configuració…
-app-hide = Amaga Sonora
+app-hide = Amaga Music
 app-hide-others = Amaga les altres aplicacions
 app-show-all = Mostra-ho tot
 app-edit = Edita
@@ -124,7 +124,7 @@ window-maximize = Maximitza
 window-restore = Restaura
 
 # tray menu
-tray-show = Mostra Sonora
+tray-show = Mostra Music
 tray-play = Reprodueix
 tray-pause = Posa en pausa
 

@@ -37,6 +37,7 @@ impl SettingsView {
         }
         groups.push(Group::new("settings-group-display").rows([
             Slot::Karaoke,
+            Slot::LineSyncedLyricsWave,
             Slot::BlurLyrics,
             Slot::ScrollPlainLyrics,
             Slot::Romanized,
@@ -374,6 +375,22 @@ impl SettingsView {
                 this.settings
                     .update(cx, |settings, cx| settings.set_karaoke_lyrics(!on, cx));
             })),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn line_synced_lyrics_wave_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).line_synced_lyrics_wave();
+
+        Row::switch(
+            t!("settings-line-synced-lyrics-wave"),
+            Switch::new("line-synced-lyrics-wave", on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.settings.update(cx, |settings, cx| {
+                        settings.set_line_synced_lyrics_wave(!on, cx)
+                    });
+                },
+            )),
         )
         .into_any_element()
     }

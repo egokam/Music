@@ -1462,7 +1462,7 @@ pub enum LibraryEvent {
         tracks: Vec<TrackId>,
     },
     TracksHidden(Vec<TrackId>),
-    /// The provider agreed to favorite a track the listener liked in Sonora.
+    /// The provider agreed to favorite a track the listener liked in Music.
     TrackSaved,
     /// The provider confirmed a change to the listener's followed artists.
     ArtistFollowed(SavedArtist, bool),
@@ -2129,7 +2129,7 @@ impl Library {
     /// whether it stuck. A second
     /// change replaces the one in flight, so the last one wins and only its `done` runs. A pin
     /// the provider turns away for being past its limit or outside the library counts as stuck
-    /// too, since Sonora keeps the pin itself and the sidebar has no limit of its own.
+    /// too, since Music keeps the pin itself and the sidebar has no limit of its own.
     pub fn set_pinned(
         &mut self,
         kind: PinTargetKind,

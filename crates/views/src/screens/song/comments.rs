@@ -10,7 +10,7 @@ use i18n::t;
 use music::Comment;
 use music::features::AccountPages;
 use router::Link as _;
-use state::{Shelf, SongDetail, Sonora};
+use state::{Music, Shelf, SongDetail};
 use ui::{ActiveTheme as _, Button, SMALL_INSET, Skeleton, Text, clock, tabular};
 
 use crate::chrome::comments::{age, hearted, inline, like_count};
@@ -88,7 +88,7 @@ impl CommentsPreview {
 
 impl RenderOnce for CommentsPreview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pages = Sonora::global(cx)
+        let pages = Music::global(cx)
             .session
             .read(cx)
             .features_of(self.shelf)

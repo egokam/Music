@@ -5,7 +5,7 @@ use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
 };
 use router::{Destination, navigate};
-use state::{Folder, Origin, Peek, Playback, Sonora};
+use state::{Folder, Music, Origin, Peek, Playback};
 use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
 use crate::shared::ahead::CardAhead as _;
@@ -137,7 +137,7 @@ pub(crate) fn folder_card(
 
 /// The pin of a folder, wearing the cover its card shows.
 pub(crate) fn folder_pin(folder: &Folder, cx: &App) -> Pin {
-    let cover = Sonora::global(cx).library.read(cx).folder_cover(&folder.id);
+    let cover = Music::global(cx).library.read(cx).folder_cover(&folder.id);
     Pin::new(PinKind::Folder, folder.id.to_string(), folder.name.clone()).cover(cover)
 }
 
@@ -156,7 +156,7 @@ pub(crate) fn holding(folder: &Folder) -> SharedString {
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
 /// for one with no picture of its own, which a shelf on Home lists without any.
 fn library_cover(id: &ItemId, cx: &App) -> Option<String> {
-    Sonora::global(cx)
+    Music::global(cx)
         .library
         .read(cx)
         .playlist(id)?
@@ -264,7 +264,7 @@ pub(crate) fn genre_card(id: impl Into<ElementId>, genre: &Genre) -> Card {
 
     Card::new(id, SharedString::from(genre.name.clone()))
         .cover(genre.cover.clone())
-        .fallback("icons/music.svg")
+        .fallback("icons/musiqapp.svg")
         .weight(FontWeight::SEMIBOLD)
         .press(move |_, _, cx| navigate(Destination::Genre(opened.clone()), cx))
 }

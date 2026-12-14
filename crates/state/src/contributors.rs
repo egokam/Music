@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::updates::AGENT;
 use crate::{Io, Network};
 
-const REPOSITORY: &str = "https://api.github.com/repos/sonorahq/sonora";
+const REPOSITORY: &str = "https://api.github.com/repos/sonorahq/music";
 /// The most GitHub hands back in one page of contributors or commits.
 const PAGE: usize = 100;
 /// How many pages of contributors a load reads at most, so a runaway list stays bounded.
@@ -30,14 +30,14 @@ const AGENTS: [&str; 9] = [
     "jules",
 ];
 
-/// A person who contributed to Sonora, as GitHub knows them.
+/// A person who contributed to Music, as GitHub knows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contributor {
     pub login: SharedString,
     pub avatar: SharedString,
 }
 
-/// Everyone who contributed to Sonora, loaded from GitHub once the first time it is asked for.
+/// Everyone who contributed to Music, loaded from GitHub once the first time it is asked for.
 /// Bots and the accounts of AI agents are left out. Until the load succeeds it knows nobody, and
 /// a failed load is not retried before the next launch.
 #[derive(Default)]

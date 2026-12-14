@@ -48,11 +48,11 @@ const TRIM_LYRICS: &str = "DELETE FROM lyrics WHERE key NOT IN
 static STANDARD: LazyLock<Cache> = LazyLock::new(|| {
     let dir = dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora");
+        .join("music");
     Cache::at(dir.join("cache.sqlite"))
 });
 
-/// Stores data Sonora can fetch or reconstruct in the cache directory.
+/// Stores data Music can fetch or reconstruct in the cache directory.
 /// Calls borrow independent SQLite connections and use write-ahead logging where available.
 #[derive(Clone)]
 pub struct Cache {
@@ -60,7 +60,7 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// `$XDG_CACHE_HOME/sonora/cache.sqlite` and equivalent on Windows. Every caller gets the same
+    /// `$XDG_CACHE_HOME/music/cache.sqlite` and equivalent on Windows. Every caller gets the same
     /// one, so the file is prepared once and its connections are shared.
     pub fn standard() -> Self {
         STANDARD.clone()

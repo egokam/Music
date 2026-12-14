@@ -34,7 +34,7 @@ const PACE_FRESH: Duration = Duration::from_secs(5 * 60);
 const TICK: Duration = Duration::from_millis(250);
 /// How often every downloaded playlist is listed again, so tracks added elsewhere download too.
 const SYNC_EVERY: Duration = Duration::from_secs(60 * 60);
-/// How long a change made in Sonora waits before its playlists are listed again, so a run of
+/// How long a change made in Music waits before its playlists are listed again, so a run of
 /// likes or adds costs one listing.
 const SYNC_SETTLE: Duration = Duration::from_secs(5);
 
@@ -252,7 +252,7 @@ pub struct Downloads {
     owed: VecDeque<ItemId>,
     /// Lists the owed playlists one after another and catches each download up with it.
     syncing: Option<Task<()>>,
-    /// Holds back a sync that a change in Sonora asked for until the changes stop coming.
+    /// Holds back a sync that a change in Music asked for until the changes stop coming.
     settling: Option<Task<()>>,
     /// When every downloaded playlist was last listed again.
     synced_at: Option<Instant>,
@@ -307,7 +307,7 @@ impl Downloads {
             this.unseal(cx);
         })
         .detach();
-        // A downloaded playlist changed in Sonora downloads what was added to it.
+        // A downloaded playlist changed in Music downloads what was added to it.
         cx.subscribe(library, |this, _, event, cx| match event {
             LibraryEvent::TrackAdded { playlist }
             | LibraryEvent::TracksDropped { playlist, .. }
@@ -1568,8 +1568,8 @@ impl Downloads {
 
 /// Whether a track is downloaded, for code with no handle on the [`Downloads`] entity.
 pub fn downloaded(id: &str, cx: &App) -> bool {
-    cx.try_global::<crate::Sonora>()
-        .is_some_and(|sonora| sonora.downloads.read(cx).has(id))
+    cx.try_global::<crate::Music>()
+        .is_some_and(|music| music.downloads.read(cx).has(id))
 }
 
 /// Whether a track can be downloaded at all. It has to play and be a song of the streaming

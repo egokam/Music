@@ -37,12 +37,13 @@ impl LyricsProvider for LocalLyrics {
         };
         let path = path.to_path_buf();
         let read = tokio::task::spawn_blocking(move || read(&path));
-        let Some(lyrics) = read.await.context("local lyrics task panicked")?? else {
+        let Some((lyrics, fallback)) = read.await.context("local lyrics task panicked")?? else {
             return Ok(Vec::new());
         };
         Ok(vec![LyricsHit {
             source: LOCAL,
             trust: TRUST,
+            fallback,
             lyrics,
             instrumental: false,
             title: query.title.clone(),
@@ -57,9 +58,9 @@ impl LyricsProvider for LocalLyrics {
 
 /// A lyrics file of the same name wins, since someone put it there for this track; the tags are
 /// the fallback when there is none, or when it holds no text.
-fn read(path: &Path) -> Result<Option<Lyrics>> {
+fn read(path: &Path) -> Result<Option<(Lyrics, bool)>> {
     match sidecar(path) {
-        Some(lyrics) => Ok(Some(lyrics)),
+        Some(lyrics) => Ok(Some((lyrics, false))),
         None => tags::lyrics(path),
     }
 }
@@ -114,6 +115,10 @@ mod tests {
         (dir, path)
     }
 
+    fn sheet(path: &Path) -> Option<Lyrics> {
+        read(path).unwrap().map(|(lyrics, _)| lyrics)
+    }
+
     fn assert_timed(lyrics: Option<Lyrics>) {
         let Some(Lyrics::Synced { lines }) = lyrics else {
             panic!("expected timed lyrics, got {lyrics:?}");
@@ -130,7 +135,7 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("ttml"), TIMED).unwrap();
 
-        assert_timed(read(&path).unwrap());
+        assert_timed(sheet(&path));
     }
 
     #[test]
@@ -138,7 +143,7 @@ mod tests {
         let comment = format!("LYRICS={TIMED}");
         let (_root, path) = track(&[&comment]);
 
-        assert_timed(read(&path).unwrap());
+        assert_timed(sheet(&path));
     }
 
     #[test]
@@ -146,7 +151,7 @@ mod tests {
         let (_root, path) = track(&["LYRICS=From the tags"]);
         fs::write(path.with_extension("ttml"), "<tt><body><p begin=\"1.0\">").unwrap();
 
-        let Some(Lyrics::Plain { text, .. }) = read(&path).unwrap() else {
+        let Some(Lyrics::Plain { text, .. }) = sheet(&path) else {
             panic!("expected the plain lyrics of the tags");
         };
         assert_eq!(text, "From the tags");
@@ -157,7 +162,7 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("ttml"), "<tt><body></body></tt>").unwrap();
 
-        assert!(read(&path).unwrap().is_none());
+        assert!(sheet(&path).is_none());
     }
 
     fn assert_plain(lyrics: Option<Lyrics>, expected: &str) {
@@ -184,7 +189,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_timed(read(&path).unwrap());
+        assert_timed(sheet(&path));
     }
 
     #[test]
@@ -192,7 +197,7 @@ mod tests {
         let (_root, path) = track(&[]);
         fs::write(path.with_extension("lrc"), "First line\nSecond line\n").unwrap();
 
-        assert_plain(read(&path).unwrap(), "First line\nSecond line");
+        assert_plain(sheet(&path), "First line\nSecond line");
     }
 
     #[test]
@@ -200,13 +205,13 @@ mod tests {
         let (_root, path) = track(&["LYRICS=From the tags"]);
         fs::write(path.with_extension("lrc"), "From the file\n").unwrap();
 
-        assert_plain(read(&path).unwrap(), "From the file");
+        assert_plain(sheet(&path), "From the file");
     }
 
     #[test]
     fn a_missing_lrc_gives_nothing() {
         let (_root, path) = track(&[]);
 
-        assert!(read(&path).unwrap().is_none());
+        assert!(sheet(&path).is_none());
     }
 }

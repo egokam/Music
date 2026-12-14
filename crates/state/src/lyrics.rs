@@ -1293,6 +1293,7 @@ mod tests {
     fn hit(source: &'static str, lyrics: Sheet) -> LyricsHit {
         LyricsHit {
             source,
+            fallback: false,
             lyrics,
             title: "title".to_owned(),
             artist: "artist".to_owned(),

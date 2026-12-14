@@ -63,7 +63,7 @@ struct Facts {
     key: Option<[u8; 16]>,
 }
 
-/// Uses Sonora's audio engine for saved tracks when the account is offline.
+/// Uses Music's audio engine for saved tracks when the account is offline.
 pub(crate) fn offline() -> Arc<dyn PlaybackFactory> {
     engine::factory(|config| Audio {
         shelf: config.vault.as_ref().map(|vault| vault.shelf("spotify")),

@@ -397,7 +397,7 @@ pub struct Verification {
 }
 
 /// Spotify's judgement that an artist is an AI persona. It says whether it confirmed that or
-/// only finds it likely, and Sonora treats both alike, so the message reads as present or not.
+/// only finds it likely, and Music treats both alike, so the message reads as present or not.
 #[derive(prost::Message)]
 pub struct AiPersona {}
 

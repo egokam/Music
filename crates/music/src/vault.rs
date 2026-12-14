@@ -18,7 +18,7 @@
 //! Spotify files stay encrypted in the vault, with the granted audio key sealed beside them.
 //!
 //! The owner of the machine can always read the master key out of their keychain or key file,
-//! or the audio out of the process. The vault keeps kept tracks from playing outside Sonora for
+//! or the audio out of the process. The vault keeps kept tracks from playing outside Music for
 //! anyone without the master key, and nothing more.
 //!
 //! A provider whose bytes carry no protection of their own, such as the listener's own Subsonic
@@ -93,7 +93,7 @@ enum Block {
 ///
 /// Tracks live in one of two places. The cache holds what has played, within one size limit,
 /// and gives up the least recently played tracks to stay under it. Downloads are tracks the
-/// listener asked to keep, in Sonora's data folder rather than its cache, and stay until they
+/// listener asked to keep, in Music's data folder rather than its cache, and stay until they
 /// are discarded.
 ///
 /// The vault exists before its key does. Until [`unlock`](Self::unlock) or
@@ -143,8 +143,8 @@ impl Vault {
         }
     }
 
-    /// A vault in Sonora's folders: the cache in `$XDG_CACHE_HOME/sonora/vault` and downloads in
-    /// `$XDG_DATA_HOME/sonora/downloads`.
+    /// A vault in Music's folders: the cache in `$XDG_CACHE_HOME/music/vault` and downloads in
+    /// `$XDG_DATA_HOME/music/downloads`.
     pub fn standard(limit: u64) -> Self {
         Self::new(standard_root(), pinned_root(), limit)
     }
@@ -1389,7 +1389,7 @@ fn evict(root: &Path, room: u64) -> u64 {
     total
 }
 
-/// Sonora's vault folder, `$XDG_CACHE_HOME/sonora/vault`.
+/// Music's vault folder, `$XDG_CACHE_HOME/music/vault`.
 fn standard_root() -> PathBuf {
     crate::credentials::root().join("vault")
 }
@@ -1409,11 +1409,11 @@ fn footprint(path: &Path) -> u64 {
         .sum()
 }
 
-/// Sonora's downloads folder, `$XDG_DATA_HOME/sonora/downloads`.
+/// Music's downloads folder, `$XDG_DATA_HOME/music/downloads`.
 fn pinned_root() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("music")
         .join("downloads")
 }
 

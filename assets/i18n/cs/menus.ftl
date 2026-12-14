@@ -118,7 +118,7 @@ playlist-create-shelf = Uložit do
 playlist-edit-title = Upravit playlist
 playlist-cover-choose = Vybrat obrázek
 playlist-cover-remove = Odebrat obal
-playlist-cover-unopenable = Sonora tento soubor nedokáže otevřít
+playlist-cover-unopenable = Music tento soubor nedokáže otevřít
 playlist-cover-too-large = Tento obrázek je větší než 40 MB
 playlist-cover-not-a-picture = Tento soubor není obrázek JPEG, PNG ani WebP
 
@@ -169,9 +169,9 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } souborů bude trvale smazáno z disku. Tuto akci nelze vzít zpět.
     }
 confirm-uninstall-widevine-title = Odinstalovat modul Widevine?
-confirm-uninstall-widevine = Sonora smaže kopii, kterou stáhla od Googlu. Skladby Apple Music přestanou přehrávat, dokud se znovu nestáhne.
+confirm-uninstall-widevine = Music smaže kopii, kterou stáhla od Googlu. Skladby Apple Music přestanou přehrávat, dokud se znovu nestáhne.
 confirm-remove-soloist-title = Odebrat Soloist?
-confirm-remove-soloist = Sonora smaže program Soloist, tvůj API klíč a jeho přihlášení. Spotify se vrátí k vestavěnému přehrávači.
+confirm-remove-soloist = Music smaže program Soloist, tvůj API klíč a jeho přihlášení. Spotify se vrátí k vestavěnému přehrávači.
 confirm-remove-downloads-title = Odebrat všechny stažené skladby?
 confirm-remove-downloads = Všechny skladby, které jsi stáhl, se smažou z tohoto počítače, ze všech služeb. Budou se znovu streamovat, dokud je opět nestáhneš.
 confirm-delete-named = Smazat „{ $name }“? Tuto akci nelze vzít zpět.

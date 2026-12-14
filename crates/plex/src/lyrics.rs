@@ -82,6 +82,7 @@ impl LyricsProvider for PlexLyrics {
         Ok(vec![LyricsHit {
             source: NAME,
             trust: TRUST,
+            fallback: false,
             lyrics,
             instrumental: false,
             title: query.title.clone(),

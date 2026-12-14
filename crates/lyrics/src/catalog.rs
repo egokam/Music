@@ -7,6 +7,7 @@ pub fn hit(source: &'static str, query: &LyricsQuery, lyrics: Lyrics) -> LyricsH
     LyricsHit {
         source,
         trust: TRUST,
+        fallback: false,
         lyrics,
         instrumental: false,
         title: query.title.clone(),

@@ -139,7 +139,7 @@ impl Database {
     pub fn standard() -> Self {
         let data = dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("sonora");
+            .join("music");
         Self::at(data.join("state.sqlite"))
     }
 

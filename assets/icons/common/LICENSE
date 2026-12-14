@@ -1,7 +1,7 @@
 Icons in this folder never follow the chosen pack.
 
 The window control glyphs (window-close, window-maximize, window-minimize,
-window-restore) are part of Sonora and carry the licence in COPYING.
+window-restore) are part of Music and carry the licence in COPYING.
 
 The brand marks (applemusic, deezer, firefoxbrowser, lastfm, soundcloud, spotify, tidal,
 youtubemusic) come from
@@ -22,6 +22,6 @@ and each stays the trademark of its owner, used only to point at that service:
 - tealfm: traced from the teal.fm icon (apps/site/public/favicon.ico) in
   https://github.com/teal-fm/teal, whose project is licensed under the MIT licence.
 
-The middle-scroll anchor (scroll) is part of Sonora and carries the licence in COPYING.
+The middle-scroll anchor (scroll) is part of Music and carries the licence in COPYING.
 
-The app mark (sonora) is part of Sonora and carries the licence in COPYING.
+The app mark (music) is part of Music and carries the licence in COPYING.

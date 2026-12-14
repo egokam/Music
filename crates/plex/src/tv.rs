@@ -1,4 +1,4 @@
-//! What Sonora asks of plex.tv rather than of a media server: the sign-in pin, the account, and
+//! What Music asks of plex.tv rather than of a media server: the sign-in pin, the account, and
 //! where the account's servers can be reached.
 
 use std::time::Duration;
@@ -11,7 +11,7 @@ use crate::wire::{Account, Connection, Pin, Resource};
 
 const API: &str = "https://plex.tv/api/v2";
 const AUTH: &str = "https://app.plex.tv/auth";
-const PRODUCT: &str = "Sonora";
+const PRODUCT: &str = "Music";
 /// How long one connection gets to answer before the next is tried.
 const PROBE: Duration = Duration::from_secs(4);
 const TIMEOUT: Duration = Duration::from_secs(20);

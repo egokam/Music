@@ -19,7 +19,7 @@ pub use shortcuts::{
 pub use throttle::Throttle;
 
 actions!(
-    sonora,
+    music,
     [
         Quit,
         SignOut,

@@ -17,7 +17,7 @@ Relative HTTP paths use Spotify’s regional API host. Search and Lyrics send `a
 History jumps require a collection and an occurrence ID. Manually queued
 history entries lack a collection that can address their occurrence.
 
-Soloist is a separate Connect device. Sonora sends it the same playback
+Soloist is a separate Connect device. Music sends it the same playback
 commands it sends to other devices and reads the queue Spotify reports.
 
 ## Protobuf HTTP calls
@@ -59,8 +59,8 @@ commands it sends to other devices and reads the queue Spotify reports.
 
 ## WebSocket
 
-Sonora sends remote commands over HTTPS. Spotify delivers them to the target
-device over Dealer. Sonora uses its Dealer socket to receive commands and
+Music sends remote commands over HTTPS. Spotify delivers them to the target
+device over Dealer. Music uses its Dealer socket to receive commands and
 notifications and to send heartbeats and acknowledgements.
 
 | Topic or connection | Payload | Use |
@@ -69,7 +69,7 @@ notifications and to send heartbeats and acknowledgements.
 | `hm://pusher/v1/connections` | Connection ID in envelope headers | Identifies the Dealer connection for device registration and commands. |
 | `hm://connect-state/v1/cluster` | Protobuf | Reports active playback, queue, and available devices. |
 | `hm://connect-state/v1/connect/volume` | Protobuf | Reports volume changes. |
-| `hm://connect-state/v1/player/command` | Compressed JSON, with embedded protobuf for transfer state | Delivers playback, queue, and transfer commands to Sonora. |
+| `hm://connect-state/v1/player/command` | Compressed JSON, with embedded protobuf for transfer state | Delivers playback, queue, and transfer commands to Music. |
 | `hm://collection/collection` | Protobuf | Reports saved music changes. |
 | `hm://playlist/v2/playlist` | Protobuf | Refreshes changed playlists. |
 | `hm://playlist/user` and `hm://playlist/v2/user/{user}/rootlist` | Protobuf | Refreshes the library playlist list when its revision changes. |
@@ -86,4 +86,4 @@ notifications and to send heartbeats and acknowledgements.
 | Audio decryption keys | Spotify access point over TCP | Requests the key for the selected track and audio file over the authenticated connection. |
 | Short links | `GET spotify.link/{code}` | Follows redirects to resolve shared links. |
 
-These audio rows describe Sonora’s native Spotify playback and downloads. Soloist manages its own Spotify connections.
+These audio rows describe Music’s native Spotify playback and downloads. Soloist manages its own Spotify connections.

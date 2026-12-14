@@ -1,4 +1,4 @@
-//! Reports what Sonora's engine streamed, the way Spotify's own players do, so a play counts for
+//! Reports what Music's engine streamed, the way Spotify's own players do, so a play counts for
 //! the account and shows up among its recently played. Soloist reports its own streams.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,7 +12,7 @@ use crate::connect::collection_uri;
 use crate::session::Session;
 
 /// The core build and player stack Spotify's desktop client 1.2.95 reports. The sender ignores a
-/// stream without a plausible core version or a stack it knows, so Sonora names these.
+/// stream without a plausible core version or a stack it knows, so Music names these.
 const CORE_VERSION: i64 = 6_005_200_000_001_894;
 const PLAYBACK_STACK: &str = "boombox";
 

@@ -1,5 +1,5 @@
 //! Finding popular songs shared from one service on another. Each check runs on the stored
-//! Sonora sessions, and the one across services runs on whichever of them are signed in, so it
+//! Music sessions, and the one across services runs on whichever of them are signed in, so it
 //! needs at least two. Run with `--nocapture` to see how each song was found.
 
 use std::sync::Arc;
@@ -176,7 +176,7 @@ async fn sign_in(provider: &dyn MusicProvider) -> Result<Signed> {
     let session = provider
         .restore()
         .await?
-        .with_context(|| format!("{} has no stored Sonora session", provider.name()))?;
+        .with_context(|| format!("{} has no stored Music session", provider.name()))?;
     Ok(Signed {
         name: provider.name(),
         kind: provider.kind(),

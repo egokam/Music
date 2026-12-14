@@ -14,9 +14,9 @@ const DRIFT: Duration = Duration::from_secs(1);
 const SHARED: usize = 3;
 const ENDPOINT: &str = "https://lrclib.net/api/search";
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora)"
+    " (https://github.com/sonorahq/music)"
 );
 
 pub struct LrcLib {
@@ -158,6 +158,7 @@ fn hit(found: Found) -> Option<LyricsHit> {
     Some(LyricsHit {
         source: SOURCE,
         trust: 0,
+        fallback: false,
         lyrics,
         instrumental,
         title: found.track_name.unwrap_or_default(),

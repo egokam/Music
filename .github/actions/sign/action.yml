@@ -1,6 +1,6 @@
 name: sign through SignPath
 description: >
-  Uploads one Windows executable, has SignPath sign it with Sonora's Authenticode certificate and
+  Uploads one Windows executable, has SignPath sign it with Music's Authenticode certificate and
   puts the signed copy back at the same path. Waits for the request, so a policy with manual
   approval holds the job until someone approves it.
 
@@ -35,7 +35,7 @@ runs:
       with:
         api-token: ${{ inputs.api-token }}
         organization-id: 01c226e0-eb0d-4c10-b8a0-ff7185d57d19
-        project-slug: sonora
+        project-slug: music
         signing-policy-slug: ${{ inputs.policy }}
         github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
         wait-for-completion-timeout-in-seconds: 3600

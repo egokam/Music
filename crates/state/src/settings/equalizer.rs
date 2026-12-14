@@ -27,17 +27,17 @@ pub(super) const PROFILES_DIRECTORY: &str = "equalizer";
 const PROFILE_EXTENSION: &str = "json";
 
 /// One stored equalizer curve, in plain numbers and strings, so a hand-edited mistake drops one
-/// filter instead of making the file unreadable. The name is empty for the profile Sonora made.
+/// filter instead of making the file unreadable. The name is empty for the profile Music made.
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct Profile {
     name: String,
     preamp: StoredPreamp,
     filters: Vec<StoredFilter>,
-    /// The outputs an older Sonora bound this profile to. Read once to make device rules from,
+    /// The outputs an older Music bound this profile to. Read once to make device rules from,
     /// and never written back.
     #[serde(skip_serializing)]
     outputs: Vec<OutputId>,
-    /// Whether an older Sonora played this profile on every output no profile named. Read once
+    /// Whether an older Music played this profile on every output no profile named. Read once
     /// like `outputs`.
     #[serde(skip_serializing)]
     other_outputs: bool,
@@ -98,7 +98,7 @@ impl Values {
         self.settle_rules(profiles);
     }
 
-    /// Moves rules an older Sonora keyed by a sound server's bare sink name to the key the sink
+    /// Moves rules an older Music keyed by a sound server's bare sink name to the key the sink
     /// goes by now, so they keep matching it.
     fn upgrade_rule_keys(&mut self) {
         let mut upgraded = 0;
@@ -145,7 +145,7 @@ impl Values {
     }
 }
 
-/// The profiles an older Sonora kept in `settings.json`, made ready to store: one profile built
+/// The profiles an older Music kept in `settings.json`, made ready to store: one profile built
 /// from its band gains when it had no profiles, and the outputs it bound to profiles made into
 /// rules after `rules`, which win for a device both name.
 pub(super) fn migrate_profiles(
@@ -257,7 +257,7 @@ impl ProfileFiles {
     /// Writes every named profile in `profiles` whose file differs from what it was last read or
     /// written as, then removes the files of profiles that are gone or renamed, so a failed write
     /// never costs the old copy. A rename that only changes case removes first, which a file
-    /// system that ignores case needs. A file this folder holds but Sonora did not load, such as
+    /// system that ignores case needs. A file this folder holds but Music did not load, such as
     /// one that does not read, is never written over.
     pub(super) fn sync(&mut self, directory: &Path, profiles: &[Profile]) -> Result<()> {
         let managed: HashSet<String> = self
@@ -340,7 +340,7 @@ impl Profile {
         profile
     }
 
-    /// Every profile in an older Sonora's list that is an object, a filter that does not read dropped
+    /// Every profile in an older Music's list that is an object, a filter that does not read dropped
     /// and logged and a preamp that does not read taken as automatic.
     pub(super) fn read_all<'de, D: Deserializer<'de>>(
         deserializer: D,
@@ -546,7 +546,7 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
-    /// The names of the equalizer profiles in order, empty for the one Sonora made.
+    /// The names of the equalizer profiles in order, empty for the one Music made.
     pub fn equalizer_profiles(&self) -> impl Iterator<Item = &str> {
         self.profiles.iter().map(|profile| profile.name.as_str())
     }
@@ -574,7 +574,7 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    /// The name of the profile that plays, empty for the one Sonora made.
+    /// The name of the profile that plays, empty for the one Music made.
     pub fn equalizer_profile_name(&self) -> &str {
         self.profiles
             .get(self.equalizer_profile())
@@ -790,7 +790,7 @@ impl AppSettings {
 }
 
 /// The name a profile shows: its stored name, or the interface's label for the empty one
-/// Sonora made.
+/// Music made.
 pub fn equalizer_profile_label(stored: &str) -> SharedString {
     match stored.is_empty() {
         true => i18n::t!("equalizer-profile-default"),
@@ -846,7 +846,7 @@ pub(super) fn write_rules<S: Serializer>(
     }))
 }
 
-/// The band gains an older Sonora saved: a band that is not a number reads as 0 dB, so the
+/// The band gains an older Music saved: a band that is not a number reads as 0 dB, so the
 /// bands after it keep their places, and anything but a list reads as none.
 pub(super) fn read_gains<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<f32>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
@@ -916,7 +916,7 @@ pub(super) fn read_tone<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f6
     Ok(gain.unwrap_or(0.))
 }
 
-/// The profile index an older Sonora stored: any number clamped at zero, and anything else as
+/// The profile index an older Music stored: any number clamped at zero, and anything else as
 /// zero, so a hand-edited mistake picks the first profile instead of failing the import.
 pub(super) fn read_index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;

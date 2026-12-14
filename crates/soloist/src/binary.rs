@@ -99,7 +99,7 @@ pub(crate) fn archive() -> Option<&'static str> {
 pub(crate) fn store() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("music")
         .join("soloist")
 }
 
@@ -134,7 +134,7 @@ pub(super) fn prepare_daemon() -> Result<()> {
 /// Hides the Windows console and uses the Nix loader when configured.
 pub(crate) fn command(program: &Path) -> Command {
     #[cfg(target_os = "linux")]
-    if let Some(launcher) = option_env!("SONORA_SOLOIST_LAUNCHER") {
+    if let Some(launcher) = option_env!("MUSIC_SOLOIST_LAUNCHER") {
         let mut command = Command::new(launcher);
         command.arg(program);
         return command;
@@ -174,7 +174,7 @@ pub fn fetch() -> impl Future<Output = Result<Build>> {
 
 /// Installs the build Spotify publishes now when it is not the installed one, and answers with
 /// it. Spotify's archive tag is compared first, so an unchanged release is not downloaded again.
-/// A version Sonora went back from is left alone.
+/// A version Music went back from is left alone.
 pub fn update() -> impl Future<Output = Result<Option<Build>>> {
     get(Download::Refresh)
 }
@@ -200,7 +200,7 @@ pub(crate) fn roll_back() -> Result<Build> {
 }
 
 /// The build kept from before the last update, when it still runs and is neither the installed
-/// version nor one Sonora went back from. Blocks on the builds it runs.
+/// version nor one Music went back from. Blocks on the builds it runs.
 pub(crate) fn earlier() -> Option<Build> {
     let previous = previous_path();
     if !previous.is_file() {
@@ -213,7 +213,7 @@ pub(crate) fn earlier() -> Option<Build> {
         .then_some(earlier)
 }
 
-/// Whether the listener asked for the build or Sonora refreshes the installed one by itself.
+/// Whether the listener asked for the build or Music refreshes the installed one by itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Download {
     Install,
@@ -341,7 +341,7 @@ pub(super) fn uninstall() -> Result<()> {
 
 /// Tests the unpacked binary before installing it, unless removal came first. The installed
 /// build is kept as the earlier one. A refresh leaves the installed build in place when it is
-/// the same version or the downloaded one is a version Sonora went back from.
+/// the same version or the downloaded one is a version Music went back from.
 fn install(
     bytes: &[u8],
     tag: Option<String>,
@@ -433,7 +433,7 @@ fn previous_path() -> PathBuf {
     store().join(format!("soloist-previous{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// The file naming the version Sonora went back from. Its time says when a refresh last found
+/// The file naming the version Music went back from. Its time says when a refresh last found
 /// Spotify publishing it.
 fn refused_path() -> PathBuf {
     store().join("refused")

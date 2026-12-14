@@ -1,4 +1,4 @@
-//! Signs a Soloist in pairing mode in as Sonora's own account, through the local ZeroConf
+//! Signs a Soloist in pairing mode in as Music's own account, through the local ZeroConf
 //! endpoint a Spotify app calls when someone picks the device from its list.
 
 use std::time::Duration;
@@ -23,7 +23,7 @@ const OK: i64 = 101;
 /// Deadline for each request to the local endpoint.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Issues the pairing code from the account Sonora is signed into.
+/// Issues the pairing code from the account Music is signed into.
 pub type Signer = Box<dyn FnOnce(Pairing) -> BoxFuture<'static, Result<String>> + Send>;
 
 /// The part of the device's `getInfo` answer that pairing reads.
@@ -106,7 +106,7 @@ pub(super) async fn offer(port: u16, username: &str, signer: Signer) -> Result<(
     let bound = asked
         .info
         .and_then(|kind| kind.dpop_bound)
-        .context("the device asks for a kind of code Sonora cannot issue")?;
+        .context("the device asks for a kind of code Music cannot issue")?;
     let code = signer(Pairing {
         client_id: asked.client_id,
         challenge: bound.pkce_code_challenge,

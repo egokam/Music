@@ -1,4 +1,4 @@
-//! Apple Music's JSON turned into Sonora's models.
+//! Apple Music's JSON turned into Music's models.
 //!
 //! Every resource arrives in the same envelope: an `id`, a `type`, an `attributes` object and
 //! sometimes `relationships`. A library resource carries its own id (`i.`, `l.`, `r.`, `p.`)

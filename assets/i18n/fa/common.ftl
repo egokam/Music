@@ -27,7 +27,7 @@ common-server-address = آدرس سرور
 common-api-key = کلید API
 common-not-now = فعلاً نه
 common-not-connected = متصل نیست
-common-sonora = Sonora
+common-music = Music
 common-more-count = +{ $count }
 option-variants = نسخه‌های { $name }
 table-sorted-ascending = مرتب‌شده به صورت صعودی
@@ -112,7 +112,7 @@ downloads-cancel-all = لغو همه دانلودها
 app-sign-out = خروج از حساب
 app-quit = خروج
 app-settings = تنظیمات…
-app-hide = پنهان کردن Sonora
+app-hide = پنهان کردن Music
 app-hide-others = پنهان کردن بقیه
 app-show-all = نمایش همه
 app-edit = ویرایش
@@ -125,7 +125,7 @@ window-maximize = بیشینه کردن
 window-restore = بازگرداندن
 
 # tray menu
-tray-show = نمایش Sonora
+tray-show = نمایش Music
 tray-play = پخش
 tray-pause = مکث
 

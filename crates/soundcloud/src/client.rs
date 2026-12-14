@@ -50,7 +50,7 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 const SLOW_DOWN_CEILING: Duration = Duration::from_secs(10);
 
 /// The cookie the check window's script leaves DataDome's answer in.
-const PASSED: &str = "sonora_datadome";
+const PASSED: &str = "music_datadome";
 
 /// What turns the captcha page's answer into the `PASSED` cookie. The page hands a solved
 /// captcha's cookie to `window.android.onCaptchaSuccess`, the bridge DataDome's own Android SDK
@@ -58,7 +58,7 @@ const PASSED: &str = "sonora_datadome";
 const BRIDGE: &str = r#"(() => {
   window.android = {
     onCaptchaSuccess: (cookie) => {
-      document.cookie = "sonora_datadome=" + encodeURIComponent(String(cookie)) + "; path=/; secure; samesite=lax";
+      document.cookie = "music_datadome=" + encodeURIComponent(String(cookie)) + "; path=/; secure; samesite=lax";
     },
   };
 })();"#;

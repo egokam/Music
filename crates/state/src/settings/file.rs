@@ -9,7 +9,7 @@ use super::Values;
 
 /// The comment every settings file starts with.
 pub(super) const HEADER: &str = "\
-# Sonora keeps only the settings that differ from their defaults here.
+# Music keeps only the settings that differ from their defaults here.
 # See full configuration docs: https://sonorahq.org/docs/settings
 ";
 
@@ -28,7 +28,7 @@ struct Section {
 const SECTIONS: &[Section] = &[
     Section {
         table: "general",
-        comment: "Language, the first screen and how Sonora sits on the desktop",
+        comment: "Language, the first screen and how Music sits on the desktop",
         open: false,
     },
     Section {
@@ -98,7 +98,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         table: "sessions",
-        comment: "Sonora Sessions",
+        comment: "Music Sessions",
         open: false,
     },
     Section {

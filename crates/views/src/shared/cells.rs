@@ -14,7 +14,7 @@ use i18n::t;
 use music::features::AccountPages;
 use music::{ArtistRef, Contributor};
 use router::{Destination, Link as _};
-use state::{Origin, Playback, Shelf, Sonora};
+use state::{Music, Origin, Playback, Shelf};
 use ui::{
     ActiveTheme as _, Artwork, Avatar, Badge, Cell, ClippedText, InlineLinks, Pinnable, ROW_GROUP,
     STACKED_LEADING, Tails as _, Text, Theme, clock,
@@ -297,7 +297,7 @@ impl RenderOnce for IndexCell {
 /// an artist, its profile otherwise.
 pub(crate) fn account(id: impl Into<SharedString>, shelf: Shelf, cx: &App) -> Destination {
     let id = id.into();
-    let session = Sonora::global(cx).session.read(cx);
+    let session = Music::global(cx).session.read(cx);
     match session.features_of(shelf).get::<AccountPages>().as_deref() {
         Some(AccountPages::Artists) => Destination::Artist(id),
         Some(AccountPages::Profiles) | None => Destination::User(id),
@@ -373,7 +373,7 @@ impl RenderOnce for LinkCell {
                 this.on_mouse_down(MouseButton::Right, move |event, window, cx| {
                     cx.stop_propagation();
                     window.prevent_default();
-                    let playback = Sonora::global(cx).playback.clone();
+                    let playback = Music::global(cx).playback.clone();
                     CardMenu::opener(item.clone(), playback)(event, window, cx);
                 })
             })

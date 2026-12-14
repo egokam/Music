@@ -1,4 +1,4 @@
-//! Login5, which trades a reusable credential for an access token. Sonora's librespot builds
+//! Login5, which trades a reusable credential for an access token. Music's librespot builds
 //! saved that kind of credential, so a sign-in they left keeps working without the browser.
 
 use std::time::Duration;

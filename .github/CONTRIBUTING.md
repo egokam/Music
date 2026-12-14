@@ -1,4 +1,4 @@
-# Contributing to Sonora
+# Contributing to Music
 
 Before you build a feature, read the [vision](https://sonorahq.org/docs/vision) and the
 [roadmap](https://sonorahq.org/docs/roadmap). When unsure, please open an issue first.
@@ -11,7 +11,7 @@ Use Nix where available. The dev shell has everything:
 
 ```sh
 nix develop          # or: direnv allow
-cargo run --locked --package sonora
+cargo run --locked --package music-app
 ```
 
 Without Nix you need [rustup](https://rustup.rs), which picks up `rust-toolchain.toml`, plus a
@@ -19,10 +19,10 @@ C++ compiler, `cmake`, `pkg-config` and the development packages for ALSA, D-Bus
 fontconfig, libxkbcommon, libxcb, libX11 and SQLite. Running it also needs a Vulkan driver. Install
 those from your package manager.
 
-For hot reload, start Sonora through `dx` from the dev shell instead of `cargo run`:
+For hot reload, start Music through `dx` from the dev shell instead of `cargo run`:
 
 ```sh
-dx serve --hot-patch --package sonora --features hot-reload
+dx serve --hot-patch --package music-app --features hot-reload
 ```
 
 Saving a file patches the running debug build, and every window renders again with the new code
@@ -55,7 +55,7 @@ English no longer has, grouped by file.
 
 ## Accessibility
 
-Sonora must stay usable with screen readers. Every interactive element needs a stable id, an
+Music must stay usable with screen readers. Every interactive element needs a stable id, an
 AccessKit role, and an accessible name resolved from Fluent in `render`; icon-only buttons take
 their name from their tooltip, and list rows expose position and size of set. Run
 `cargo test -p ui --test a11y_tree` and extend it when you add a primitive: it runs in CI on
@@ -71,4 +71,4 @@ without comment.
 
 ## License
 
-Sonora is GPL-3.0-or-later, and your contributions are licensed under the same terms.
+Music is GPL-3.0-or-later, and your contributions are licensed under the same terms.

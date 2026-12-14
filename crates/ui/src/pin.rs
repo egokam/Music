@@ -41,7 +41,7 @@ impl PinKind {
             Self::Artist => "icons/guitar.svg",
             Self::Playlist => "icons/list-music.svg",
             Self::Folder => "icons/folder.svg",
-            Self::Song => "icons/music.svg",
+            Self::Song => "icons/musiqapp.svg",
             Self::Liked => "icons/heart-filled.svg",
             Self::Station => "icons/radio.svg",
         }

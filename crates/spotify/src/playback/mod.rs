@@ -30,7 +30,7 @@ const fn vorbis(quality: Quality, kbps: u32) -> Offer {
     }
 }
 
-/// Chooses Sonora audio playback or the paired Soloist player.
+/// Chooses Music audio playback or the paired Soloist player.
 pub struct Factory {
     session: Session,
     /// The runtime Connect commands to Soloist run on, which outlives every Soloist thread.

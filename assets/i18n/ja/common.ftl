@@ -27,7 +27,7 @@ common-server-address = サーバーアドレス
 common-api-key = API キー
 common-not-now = 後で
 common-not-connected = 未接続
-common-sonora = Sonora
+common-music = Music
 common-more-count = +{ $count }
 option-variants = { $name } のバリエーション
 table-sorted-ascending = 昇順で並べ替え済み
@@ -109,7 +109,7 @@ downloads-cancel-all = すべてのダウンロードをキャンセル
 app-sign-out = サインアウト
 app-quit = 終了
 app-settings = 設定…
-app-hide = Sonoraを隠す
+app-hide = Musicを隠す
 app-hide-others = ほかを隠す
 app-show-all = すべてを表示
 app-edit = 編集
@@ -122,7 +122,7 @@ window-maximize = 最大化
 window-restore = 元に戻す
 
 # tray menu
-tray-show = Sonora を表示
+tray-show = Music を表示
 tray-play = 再生
 tray-pause = 一時停止
 

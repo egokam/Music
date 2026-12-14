@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, Entity, SharedString, div};
 use i18n::t;
 use music::TrackId;
 use router::{Destination, navigate};
-use state::{Hit, Kind, Origin, Peek, Playback, Sonora, Spot};
+use state::{Hit, Kind, Music, Origin, Peek, Playback, Spot};
 use ui::{ActiveTheme as _, Card, InlineLink, InlineLinks, Pinnable, Text, Theme, clock, tabular};
 
 use crate::shared::ahead::{CardAhead as _, rest};
@@ -75,7 +75,7 @@ impl HitCard for Hit {
         let card = match self {
             Hit::Song(track) => Card::new(("song", place), track.name.clone())
                 .cover(track.cover.as_deref().map(str::to_owned))
-                .fallback("icons/music.svg")
+                .fallback("icons/musiqapp.svg")
                 .when(current, |card| card.tint(theme.primary))
                 .when(track.explicit, |card| card.explicit())
                 .trailing(
@@ -140,7 +140,7 @@ impl HitCard for Hit {
     }
 
     fn marks_local(&self, cx: &App) -> bool {
-        !Sonora::global(cx).session.read(cx).local_only() && self.is_local()
+        !Music::global(cx).session.read(cx).local_only() && self.is_local()
     }
 }
 

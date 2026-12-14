@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context};
 use i18n::t;
-use state::{ConnectName, Sonora};
+use state::{ConnectName, Music};
 use ui::{Field, Form, MenuItem, Picker, Switch};
 
 use super::Row;
@@ -13,9 +13,9 @@ impl SettingsView {
     /// The device list group, left out while the signed-in provider has no device list: Spotify
     /// Connect, whose name rows only stand while the device is on, which it never is while
     /// Soloist plays, Jellyfin's remote control, named by the sign-in, or YouTube's Cast devices,
-    /// which never list Sonora at all.
+    /// which never list Music at all.
     pub(super) fn connect_groups(&self, cx: &App) -> Vec<Group> {
-        if !Sonora::global(cx).devices.read(cx).supported() {
+        if !Music::global(cx).devices.read(cx).supported() {
             return Vec::new();
         }
         if jellyfin(cx) {
@@ -97,7 +97,7 @@ impl SettingsView {
 /// Whether the signed-in provider is Jellyfin, whose device list is its remote control and
 /// takes its device name from the sign-in.
 pub(super) fn jellyfin(cx: &App) -> bool {
-    Sonora::global(cx)
+    Music::global(cx)
         .session
         .read(cx)
         .provider_slug()
@@ -107,5 +107,5 @@ pub(super) fn jellyfin(cx: &App) -> bool {
 /// Whether the signed-in provider is YouTube, whose device list is the Cast devices on the
 /// network that playback can be handed to.
 pub(super) fn youtube(cx: &App) -> bool {
-    Sonora::global(cx).session.read(cx).provider_slug() == Some("youtube")
+    Music::global(cx).session.read(cx).provider_slug() == Some("youtube")
 }

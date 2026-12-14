@@ -24,7 +24,7 @@ use crate::shared::marks::ProviderMark;
 use i18n::t;
 use input::{Refresh, ToggleSidebar};
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, Item, ProviderInfo, Session, Shelf, Slot, Sonora, Source};
+use state::{AppSettings, Item, Music, ProviderInfo, Session, Shelf, Slot, Source};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -32,8 +32,8 @@ const SEGMENT_RULE: Pixels = px(1.);
 /// The room between the back, forward and refresh buttons.
 const HISTORY_GAP: Rems = Rems(0.25);
 /// The branch a debug build was compiled from, as `build.rs` found it, or `None` when it found none.
-/// An empty `SONORA_BRANCH` set for the build reaches rustc as it is, so it counts as none.
-const BRANCH: Option<&str> = match option_env!("SONORA_BRANCH") {
+/// An empty `MUSIC_BRANCH` set for the build reaches rustc as it is, so it counts as none.
+const BRANCH: Option<&str> = match option_env!("MUSIC_BRANCH") {
     Some(branch) if !branch.is_empty() => Some(branch),
     _ => None,
 };
@@ -116,7 +116,7 @@ impl EventEmitter<TitleBarEvent> for TitleBar {}
 impl TitleBar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let navigation = router::trail(cx);
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
 
         cx.observe(&navigation, |this, _, cx| {
             this.busy = None;
@@ -124,15 +124,15 @@ impl TitleBar {
         })
         .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-        cx.observe(&Sonora::global(cx).session.clone(), |_, _, cx| cx.notify())
+        cx.observe(&Music::global(cx).session.clone(), |_, _, cx| cx.notify())
             .detach();
         // Radio placed in the bar shows once there is a station.
-        cx.observe(&Sonora::global(cx).radio_stations.clone(), |_, _, cx| {
+        cx.observe(&Music::global(cx).radio_stations.clone(), |_, _, cx| {
             cx.notify()
         })
         .detach();
         // and Comments while a song can carry them
-        cx.observe(&Sonora::global(cx).comments.clone(), |_, _, cx| cx.notify())
+        cx.observe(&Music::global(cx).comments.clone(), |_, _, cx| cx.notify())
             .detach();
         Self {
             navigation,
@@ -308,7 +308,7 @@ impl TitleBar {
     /// Keeps one submenu state for every provider that keeps an account per server and has one,
     /// and drops the states of providers that no longer do.
     fn keep_provider_menus(&mut self, cx: &App) {
-        let kinds: Vec<&'static str> = Sonora::global(cx)
+        let kinds: Vec<&'static str> = Music::global(cx)
             .session
             .read(cx)
             .providers()
@@ -325,7 +325,7 @@ impl TitleBar {
     /// stored guest session, offline, a way to manage them, then Settings. Guest mode
     /// itself starts from its provider's sign-in.
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = Sonora::global(cx).session.clone();
+        let session = Music::global(cx).session.clone();
         let mut infos: Vec<ProviderInfo> = Vec::new();
         let mut offline = None;
         for source in session.read(cx).sources() {
@@ -715,12 +715,12 @@ fn traffic_lights_inset(settings: &AppSettings, height: Pixels) -> Option<Pixels
     None
 }
 
-/// Whether the title bar shows the dev badge. A debug build shows it unless `SONORA_DEV_BADGE=0`
+/// Whether the title bar shows the dev badge. A debug build shows it unless `MUSIC_DEV_BADGE=0`
 /// hides it, for screenshots that should look like a release.
 fn dev_badge_shown() -> bool {
     static SHOWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(debug_assertions)
-        && *SHOWN.get_or_init(|| std::env::var("SONORA_DEV_BADGE").as_deref() != Ok("0"))
+        && *SHOWN.get_or_init(|| std::env::var("MUSIC_DEV_BADGE").as_deref() != Ok("0"))
 }
 
 /// The tag a debug build carries in its title bar, so it is never mistaken for a release. It names
@@ -745,12 +745,12 @@ fn dev_badge() -> impl IntoElement {
 
 /// Opens the screen chosen as the startup page in Settings, where a newly switched provider lands.
 fn open_startup(cx: &mut App) {
-    let startup = Sonora::global(cx).settings.read(cx).startup().to_owned();
+    let startup = Music::global(cx).settings.read(cx).startup().to_owned();
     let screen = Screen::from_id(&startup).unwrap_or(Screen::Home);
     navigate(screen.destination(), cx);
 }
 
-/// The window controls Sonora draws. `traffic_light` holds whether the dots are reversed when
+/// The window controls Music draws. `traffic_light` holds whether the dots are reversed when
 /// they are drawn as traffic lights, and is `None` for the plain controls.
 fn window_controls(leading: bool, traffic_light: Option<bool>) -> AnyElement {
     match traffic_light {

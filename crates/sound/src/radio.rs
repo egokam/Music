@@ -51,7 +51,7 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .connect_timeout(CONNECT)
         .read_timeout(SILENT)
-        .user_agent(concat!("Sonora/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Music/", env!("CARGO_PKG_VERSION")))
         .build()
         .unwrap_or_default()
 });
@@ -121,7 +121,7 @@ async fn tune_in(address: &str) -> Result<Tuned> {
         let listed = read_listing(response).await?;
         // HLS hands out short segments to fetch in turn, which this stream cannot follow
         if listed.contains("#EXT-X-") {
-            bail!("the station streams HLS, which Sonora cannot play yet");
+            bail!("the station streams HLS, which Music cannot play yet");
         }
         address =
             first_stream(&listed, &listing).context("the station's playlist names no stream")?;

@@ -235,7 +235,7 @@ fn folder() -> &'static Path {
     static PATH: LazyLock<PathBuf> = LazyLock::new(|| {
         dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("sonora")
+            .join("music")
             .join("mosaics")
     });
     PATH.as_path()

@@ -1,4 +1,4 @@
-//! The marks of the services Sonora signs in to, read once from the slug or id that names them.
+//! The marks of the services Music signs in to, read once from the slug or id that names them.
 
 use gpui::{App, Hsla, SharedString, rgb};
 use i18n::t;
@@ -76,7 +76,7 @@ impl ProviderMark {
             Self::Tidal => "icons/tidal.svg",
             Self::Jellyfin => "icons/jellyfin.svg",
             Self::SoundCloud => "icons/soundcloud.svg",
-            Self::Other => "icons/music.svg",
+            Self::Other => "icons/musiqapp.svg",
         }
     }
 
@@ -126,7 +126,7 @@ impl ScrobblerMark {
             Self::ListenBrainz => "icons/listenbrainz.svg",
             Self::Maloja => "icons/maloja.svg",
             Self::TealFm => "icons/tealfm.svg",
-            Self::Other => "icons/music.svg",
+            Self::Other => "icons/musiqapp.svg",
         }
     }
 

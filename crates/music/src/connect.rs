@@ -77,7 +77,7 @@ impl QueuedTrack {
     }
 }
 
-/// Sonora's queue around the current occurrence, with history in chronological order.
+/// Music's queue around the current occurrence, with history in chronological order.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct QueueWindow {
     pub previous: Vec<QueuedTrack>,
@@ -229,7 +229,7 @@ pub struct Elsewhere {
     pub state: std::sync::Arc<Snapshot>,
 }
 
-/// Available devices and the playback Sonora is observing.
+/// Available devices and the playback Music is observing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Roster {
     pub devices: Vec<Device>,

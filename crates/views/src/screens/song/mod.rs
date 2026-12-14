@@ -25,8 +25,8 @@ use music::features::Radio;
 use music::{Lyrics, Track};
 use router::Destination;
 use state::{
-    LyricsState, Origin, Outcome, Peek, Playback, PlaybackState, Shelf, SongDetail,
-    SongPageChanged, Sonora, Spot, Toasts,
+    LyricsState, Music, Origin, Outcome, Peek, Playback, PlaybackState, Shelf, SongDetail,
+    SongPageChanged, Spot, Toasts,
 };
 use ui::{
     ActiveTheme as _, Button, Card, InlineLink, InlineLinks, Menu, MenuItem, Picker, Popovers,
@@ -145,22 +145,22 @@ impl SongView {
         .detach();
         cx.observe(&detail, |_, _, cx| cx.notify()).detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
-        let library = Sonora::global(cx).library.clone();
+        let library = Music::global(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        let downloads = Sonora::global(cx).downloads.clone();
+        let downloads = Music::global(cx).downloads.clone();
         cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
-        let history = Sonora::global(cx).history.clone();
+        let history = Music::global(cx).history.clone();
         cx.observe(&history, |this, _, cx| {
             this.count_plays(cx);
             cx.notify();
         })
         .detach();
-        let reposts = Sonora::global(cx).reposts.clone();
+        let reposts = Music::global(cx).reposts.clone();
         cx.observe(&reposts, |_, _, cx| cx.notify()).detach();
         // the comments button lights while the panel shows this song's comments
-        let comments = Sonora::global(cx).comments.clone();
+        let comments = Music::global(cx).comments.clone();
         cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         let chrome = Chrome::entity(cx);
         cx.observe(&chrome, |_, _, cx| cx.notify()).detach();
@@ -194,7 +194,7 @@ impl SongView {
             .detail
             .read(cx)
             .id()
-            .and_then(|id| Sonora::global(cx).history.read(cx).plays_of(id));
+            .and_then(|id| Music::global(cx).history.read(cx).plays_of(id));
     }
 
     /// The cover the hero shows for `track`: its album's large cover, or for a local track its
@@ -394,7 +394,7 @@ impl SongView {
                 .icon(REVEAL_ICON)
                 .on_click(move |_, _, cx| cx.reveal_path(&path))
         });
-        let copy = Sonora::global(cx)
+        let copy = Music::global(cx)
             .settings
             .read(cx)
             .lyrics_enabled()
@@ -460,7 +460,7 @@ impl SongView {
     fn like_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
         let theme = *cx.theme();
         let id = track.id.clone()?;
-        let library = Sonora::global(cx).library.clone();
+        let library = Music::global(cx).library.clone();
         let (saved, busy) = {
             let library = library.read(cx);
             (library.saved(&id), library.pending(&id))
@@ -501,7 +501,7 @@ impl SongView {
     fn repost_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
         let theme = *cx.theme();
         let id = track.id.clone()?;
-        let reposts = Sonora::global(cx).reposts.clone();
+        let reposts = Music::global(cx).reposts.clone();
         let (open, reposted) = {
             let reposts = reposts.read(cx);
             (reposts.can_repost(&id, cx), reposts.reposted(&id))
@@ -540,7 +540,7 @@ impl SongView {
     /// song itself can be played.
     fn radio_button(&self, track: &Track, cx: &Context<Self>) -> Option<Button> {
         let id = track.id.as_ref().filter(|_| track.playable)?;
-        let session = Sonora::global(cx).session.read(cx);
+        let session = Music::global(cx).session.read(cx);
         if !session.features_of(Shelf::of_track(id)).has::<dyn Radio>() {
             return None;
         }
@@ -570,7 +570,7 @@ impl SongView {
     /// and opens them only while the window has room for the sidebar, as `panel` says.
     fn comments_button(&self, track: &Track, panel: bool, cx: &Context<Self>) -> Option<Button> {
         let id = track.id.clone()?;
-        let thread = Sonora::global(cx).comments.clone();
+        let thread = Music::global(cx).comments.clone();
         let shown = {
             let thread = thread.read(cx);
             if !thread.supports(&id, cx) {
@@ -758,7 +758,7 @@ impl SongView {
         if !panel {
             return Some(preview);
         }
-        let thread = Sonora::global(cx).comments.clone();
+        let thread = Music::global(cx).comments.clone();
         let song = track.clone();
         Some(preview.on_open(move |_, window, cx| {
             let shown = {

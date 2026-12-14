@@ -115,7 +115,7 @@ playlist-create-shelf = Zapisz w
 playlist-edit-title = Edytuj playlistę
 playlist-cover-choose = Wybierz obraz
 playlist-cover-remove = Usuń okładkę
-playlist-cover-unopenable = Sonora nie może otworzyć tego pliku
+playlist-cover-unopenable = Music nie może otworzyć tego pliku
 playlist-cover-too-large = Ten obraz ma ponad 40 MB
 playlist-cover-not-a-picture = Ten plik nie jest obrazem JPEG, PNG ani WebP
 
@@ -142,9 +142,9 @@ confirm-delete-track-files = { $count ->
    *[other] { $count } plików zostanie trwale usuniętych z dysku. Nie można tego cofnąć.
     }
 confirm-uninstall-widevine-title = Odinstalować moduł Widevine?
-confirm-uninstall-widevine = Sonora usunie kopię pobraną od Google. Utwory Apple Music przestaną grać, dopóki moduł nie zostanie pobrany ponownie.
+confirm-uninstall-widevine = Music usunie kopię pobraną od Google. Utwory Apple Music przestaną grać, dopóki moduł nie zostanie pobrany ponownie.
 confirm-remove-soloist-title = Usunąć Soloist?
-confirm-remove-soloist = Sonora usunie program Soloist, twój klucz API i jego logowanie. Spotify wróci do wbudowanego odtwarzacza.
+confirm-remove-soloist = Music usunie program Soloist, twój klucz API i jego logowanie. Spotify wróci do wbudowanego odtwarzacza.
 confirm-remove-downloads-title = Usunąć wszystkie pobrane?
 confirm-remove-downloads = Wszystkie pobrane utwory ze wszystkich serwisów zostaną usunięte z tego komputera. Będą znów streamowane, dopóki ich ponownie nie pobierzesz.
 confirm-delete-named = Usunąć „{ $name }”? Tej operacji nie można cofnąć.

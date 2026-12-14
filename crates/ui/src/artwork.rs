@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 const FILE_PREFIX: &str = "file://";
 
-const FALLBACK_ICON: &str = "icons/music.svg";
+const FALLBACK_ICON: &str = "icons/musiqapp.svg";
 /// How much of a veiled cover its glyph spans, and the least it may be.
 const VEIL_GLYPH_RATIO: f32 = 0.34;
 const VEIL_GLYPH_MIN: Pixels = px(12.);
@@ -1161,7 +1161,7 @@ pub fn artwork_usage(cx: &App) -> Option<(usize, usize)> {
 }
 
 /// Drops every decoded cover with its tiles in the GPU atlas, and every softened copy, keeping
-/// only the cover palettes. For when the last window closes and Sonora stays in the tray: the
+/// only the cover palettes. For when the last window closes and Music stays in the tray: the
 /// covers decode again from the disk cache when a window opens.
 pub fn clear_artwork_cache(cx: &mut App) {
     let Some(installed) = cx.try_global::<Installed>() else {

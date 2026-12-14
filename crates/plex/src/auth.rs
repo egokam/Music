@@ -29,7 +29,7 @@ pub struct Server {
     pub uri: String,
 }
 
-/// The music library of the server that Sonora shows.
+/// The music library of the server that Music shows.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Section {
     pub key: String,

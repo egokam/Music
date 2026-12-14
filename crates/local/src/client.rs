@@ -33,7 +33,7 @@ const COVER_LIMITS: CoverLimits = CoverLimits {
 /// How long a single-item save/unsave waits for others to join its batch.
 const COALESCE: Duration = Duration::from_millis(10);
 
-/// Where a new cover for `playlist_id` goes, in Sonora's data folder rather than the cache,
+/// Where a new cover for `playlist_id` goes, in Music's data folder rather than the cache,
 /// since the listener's picture cannot be fetched again.
 fn cover_path(playlist_id: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()
@@ -49,7 +49,7 @@ fn cover_path(playlist_id: &str) -> PathBuf {
         .collect();
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("music")
         .join("playlist-covers")
         .join(format!("{name}-{stamp}.jpg"))
 }
@@ -1046,7 +1046,7 @@ impl MusicApi for LocalClient {
 
 #[async_trait]
 impl PlaylistCovers for LocalClient {
-    /// Keeps the cover as a JPEG in Sonora's data folder, named afresh on every change so an
+    /// Keeps the cover as a JPEG in Music's data folder, named afresh on every change so an
     /// image cache keyed by the path never shows the old one.
     async fn edit_playlist_appearance(
         &self,

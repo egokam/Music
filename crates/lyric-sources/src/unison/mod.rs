@@ -22,9 +22,9 @@ const LINKED: [(&str, &str); 3] = [
     ("tidal", "tidal"),
 ];
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora; team@sonorahq.org)"
+    " (https://github.com/sonorahq/music; team@sonorahq.org)"
 );
 
 /// Unison, the crowdsourced lyrics database of Better Lyrics, which serves the top-voted sheet
@@ -179,6 +179,7 @@ impl Answer {
         Some(LyricsHit {
             source: SOURCE,
             trust: TRUST,
+            fallback: false,
             lyrics,
             instrumental: false,
             title: self.song,

@@ -1,7 +1,7 @@
 name: buildbox-cache
 
 # Builds main the way the shared buildbox builds it (Arch Linux, rbuild's plain mode) and pushes the
-# cargo target to ghcr.io/sonorahq/sonora-buildcache:plain. A new buildbox checkout then starts as a
+# cargo target to ghcr.io/sonorahq/music-buildcache:plain. A new buildbox checkout then starts as a
 # copy of main's build and only compiles what its branch changed, and the buildbox never builds main
 # itself. The target is split into a layer of third-party crates, which only changes with
 # Cargo.lock, the toolchain or the weekly Arch refresh, and a small layer of the workspace crates.
@@ -39,7 +39,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/sonora-buildcache
+  IMAGE: ghcr.io/${{ github.repository_owner }}/music-buildcache
   ORAS_VERSION: 1.3.6
   ORAS_SHA256: 66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
   # Bump to start from a cold build after changing how snapshot.sh builds.
@@ -85,9 +85,9 @@ jobs:
             | sha256sum | cut -c1-32)
           echo "key=$key" >> "$GITHUB_OUTPUT"
           if manifest=$(oras manifest fetch "$IMAGE:plain" 2>/dev/null) \
-            && [ "$(jq -r '.annotations["dev.sonora.buildbox.key"] // ""' <<<"$manifest")" = "$key" ]; then
+            && [ "$(jq -r '.annotations["dev.music.buildbox.key"] // ""' <<<"$manifest")" = "$key" ]; then
             oras pull "$IMAGE:plain" -o /mnt/buildbox/prev
-            jq -r '.annotations["dev.sonora.buildbox.deps-sum"] // ""' <<<"$manifest" > /mnt/buildbox/prev/deps.sum
+            jq -r '.annotations["dev.music.buildbox.deps-sum"] // ""' <<<"$manifest" > /mnt/buildbox/prev/deps.sum
           else
             echo "No snapshot with key $key, building cold"
           fi
@@ -102,21 +102,21 @@ jobs:
         working-directory: /mnt/buildbox/out
         run: |
           oras push "$IMAGE:plain" \
-            --artifact-type application/vnd.sonora.buildbox-cache.v1 \
-            --annotation "dev.sonora.buildbox.key=${{ steps.restore.outputs.key }}" \
-            --annotation "dev.sonora.buildbox.commit=$GITHUB_SHA" \
-            --annotation "dev.sonora.buildbox.deps-sum=$(cat deps.sum)" \
+            --artifact-type application/vnd.music.buildbox-cache.v1 \
+            --annotation "dev.music.buildbox.key=${{ steps.restore.outputs.key }}" \
+            --annotation "dev.music.buildbox.commit=$GITHUB_SHA" \
+            --annotation "dev.music.buildbox.deps-sum=$(cat deps.sum)" \
             --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            deps.tar.zst:application/vnd.sonora.buildbox-cache.layer.v1.tar+zstd \
-            ws.tar.zst:application/vnd.sonora.buildbox-cache.layer.v1.tar+zstd
+            deps.tar.zst:application/vnd.music.buildbox-cache.layer.v1.tar+zstd \
+            ws.tar.zst:application/vnd.music.buildbox-cache.layer.v1.tar+zstd
 
       # Every push leaves the previous manifest untagged. Keep a few, delete the rest.
       - name: Delete old snapshots
         continue-on-error: true
         run: |
-          gh api --paginate "/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/sonora-buildcache/versions" \
+          gh api --paginate "/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/music-buildcache/versions" \
             --jq '.[] | select(.metadata.container.tags | length == 0) | .id' \
             | tail -n +4 \
-            | xargs -r -I{} gh api -X DELETE "/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/sonora-buildcache/versions/{}"
+            | xargs -r -I{} gh api -X DELETE "/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/music-buildcache/versions/{}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

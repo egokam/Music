@@ -34,7 +34,7 @@ const PICKS_LIMIT: usize = 30;
 /// lists.
 const RECENT_LIMIT: usize = 10;
 
-/// How many cards a shelf holds that Sonora adds to the provider's feed.
+/// How many cards a shelf holds that Music adds to the provider's feed.
 const ADDED_LIMIT: usize = 20;
 
 /// Where an added shelf goes when the feed has no shelf to follow: after the provider's first.
@@ -62,7 +62,7 @@ pub struct Home {
     picks_seed: u64,
     /// The provider's shelves, as its feed listed them.
     sections: Rc<Vec<GenreSection>>,
-    /// `sections` with the shelves Sonora adds among them, which is what the page draws.
+    /// `sections` with the shelves Music adds among them, which is what the page draws.
     page: Rc<Vec<GenreSection>>,
     releases: Entity<Releases>,
     /// The newest releases last put on the page, to tell when the feed of them lists others.
@@ -231,7 +231,7 @@ impl Home {
     }
 
     /// Fetches the feed again and refreshes the library it mixes Quick picks from. Local folders
-    /// are rescanned first, so files added outside Sonora appear too.
+    /// are rescanned first, so files added outside Music appear too.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let shelf = self.shelf(cx);
         self.library.update(cx, |library, cx| match shelf.local() {

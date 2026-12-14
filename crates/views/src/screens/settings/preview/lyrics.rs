@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Context, Div, Pixels, Render, Window, div};
 use music::{LyricsLine, LyricsWord, RomanizedText, WritingSystem};
-use state::{RomanizationScripts, Sonora};
+use state::{Music, RomanizationScripts};
 use ui::{ActiveTheme as _, Theme};
 
 use super::PreviewFrame;
@@ -54,6 +54,7 @@ pub(in crate::screens::settings) struct LyricsPreview {
 #[derive(Clone, Copy)]
 struct Look {
     karaoke: bool,
+    line_wave: bool,
     blur: bool,
     scripts: Option<RomanizationScripts>,
 }
@@ -71,7 +72,7 @@ impl LyricsPreview {
 impl Render for LyricsPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = (Layout::of(window, cx).width * ASPECT).round();
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         let field = settings.read(cx).ambient().then(|| {
             let cover = self.stage.sample(cx).large_cover(cx);
             self.stage.ambient(cover, cx)
@@ -85,6 +86,7 @@ impl Render for LyricsPreview {
         let settings = settings.read(cx);
         let look = Look {
             karaoke: settings.karaoke_lyrics(),
+            line_wave: settings.line_synced_lyrics_wave(),
             blur: settings.blur_lyrics(),
             scripts: settings
                 .romanized_lyrics()
@@ -127,6 +129,7 @@ fn lines(look: Look, sizes: (Pixels, Pixels), height: Pixels, theme: &Theme) -> 
                 size,
                 lane,
                 karaoke: look.karaoke,
+                line_wave: look.line_wave,
                 scripts: look.scripts,
                 haze,
             },

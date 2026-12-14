@@ -30,7 +30,7 @@ pub const DASHBOARD: &str = "https://developer.spotify.com/dashboard/soloist";
 pub const TERMS: &str = "https://www.spotify.com/legal/end-user-agreement/";
 
 /// Connect device name shown during pairing and playback.
-pub const DEVICE: &str = "Sonora Soloist";
+pub const DEVICE: &str = "Music Soloist";
 
 /// The levels Soloist serves, best first. Lossless is a ceiling: Spotify serves the best the
 /// account and the track have below it.

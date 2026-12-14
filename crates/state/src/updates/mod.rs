@@ -21,7 +21,7 @@ use staged::Staged;
 
 pub use staged::start_staged;
 
-const RELEASES: &str = "https://api.github.com/repos/sonorahq/sonora/releases";
+const RELEASES: &str = "https://api.github.com/repos/sonorahq/music/releases";
 const SUMS: &str = "SHA256SUMS";
 /// The tag of the one nightly prerelease. The older `nightly` release is immutable and frozen, so
 /// its tag can never be reused.
@@ -34,7 +34,7 @@ const SHORT_COMMIT: usize = 7;
 const PROGRESS_STEPS: f32 = 10_000.;
 /// How many downloaded chunks may wait for the disk before the download waits too.
 const KEPT_CHUNKS: usize = 16;
-/// How often a running Sonora asks GitHub again, so a copy left open in the tray for days still
+/// How often a running Music asks GitHub again, so a copy left open in the tray for days still
 /// hears about a release.
 const POLL: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long a look waits on GitHub before it counts as failed, so a stalled connection never
@@ -43,12 +43,12 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Held while an update is prepared or cleared away.
 static STAGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora)"
+    " (https://github.com/sonorahq/music)"
 );
 
-/// The builds Sonora updates to. Stable follows tagged releases, and Nightly follows the build
+/// The builds Music updates to. Stable follows tagged releases, and Nightly follows the build
 /// of main the nightly workflow publishes every night.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -112,7 +112,7 @@ pub fn commit() -> Option<&'static str> {
     Some(commit.get(..SHORT_COMMIT).unwrap_or(commit))
 }
 
-/// Whether this copy of Sonora installs its own updates, which is when a channel can be chosen.
+/// Whether this copy of Music installs its own updates, which is when a channel can be chosen.
 /// A copy a package manager installed, or a portable one, does not.
 pub fn updates_itself() -> bool {
     Install::current().updates_itself()
@@ -139,7 +139,7 @@ pub enum UpdateState {
     Offered(Release),
     /// The listener asked to install the release, which is downloading.
     Fetching(Release),
-    /// The release is downloaded and prepared, and goes in the next time Sonora starts.
+    /// The release is downloaded and prepared, and goes in the next time Music starts.
     Ready(Release),
     Failed,
 }
@@ -150,9 +150,9 @@ pub struct Updates {
     http: reqwest::Client,
     io: Io,
     task: Option<Task<()>>,
-    /// The channel chosen in settings when Sonora last looked, so a different choice looks again.
+    /// The channel chosen in settings when Music last looked, so a different choice looks again.
     channel: Channel,
-    /// Whether updates install themselves, as settings had it when Sonora last looked.
+    /// Whether updates install themselves, as settings had it when Music last looked.
     automatic: bool,
     /// The version whose card the listener closed, which later looks leave quiet.
     dismissed: Option<String>,
@@ -255,7 +255,7 @@ impl Updates {
         self.checking.is_some()
     }
 
-    /// When Sonora last heard back from GitHub, in Unix seconds, or `None` before the first look
+    /// When Music last heard back from GitHub, in Unix seconds, or `None` before the first look
     /// of this run has.
     pub fn checked_at(&self) -> Option<i64> {
         self.checked_at
@@ -733,7 +733,7 @@ async fn download(
     // The disk and the hash take each chunk on a blocking thread, so a slow disk never holds up
     // an async worker. A few chunks queue between them while the network runs ahead.
     let (chunks, queued) = tokio::sync::mpsc::channel(KEPT_CHUNKS);
-    let prefix = format!("sonora-{version}-");
+    let prefix = format!("music-{version}-");
     let suffix = format!("-{}", package.name);
     let keeper = tokio::task::spawn_blocking(move || keep(queued, &prefix, &suffix));
     let total = response.content_length().filter(|total| *total > 0);

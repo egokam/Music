@@ -1,4 +1,4 @@
-# sonora
+# music
 
 A native, familiar music streaming client.
 
@@ -9,7 +9,7 @@ Cargo workspace, edition 2024, resolver 3.
 
 ```
 crates/
-  sonora/     binary: main, window, actions, asset registry, HTTP client shim, tray, dock
+  music-app/ binary: main, window, actions, asset registry, HTTP client shim, tray, dock
   views/      screens, shells (Workspace, FullscreenView) and app chrome
   state/      GPUI entities holding app state, and all async orchestration
   logic/      what the app decides about listening: play order, station rules, lyrics lookup (no GPUI)
@@ -43,9 +43,9 @@ crates/
 Dependency direction is strict. Do not create a back edge:
 
 ```
-sonora → views → state → logic → lyrics → music → sound
-         sonora → providers → engine → music, sound
-         sonora → lyric-sources → lyrics
+music-app → views → state → logic → lyrics → music → sound
+            music-app → providers → engine → music, sound
+            music-app → lyric-sources → lyrics
          providers, state, views → lyrics
          state → artwork → music
          spotify → soloist → music
@@ -59,7 +59,7 @@ sonora → views → state → logic → lyrics → music → sound
 ```
 
 - `state` and `views` see only the traits and models of `music`, never a provider crate, so a
-  change to a provider rebuilds that provider and `sonora` alone. Only `sonora/src/main.rs` names
+  change to a provider rebuilds that provider and `music` alone. Only `music/src/main.rs` names
   a concrete provider. Soloist, scrobbling, lyrics and cover lookup are not providers, so `state`
   and `views` reach them as the `soloist`, `scrobble`, `lyrics` and `artwork` crates.
 - A provider never depends on another provider. What two of them share goes into `music`, into
@@ -136,7 +136,7 @@ sonora → views → state → logic → lyrics → music → sound
   artist, playlist or genre an `ItemId`, and anything else gets an enum or a struct of its own
   (`state::Subject`, `station::Next`, `ui::DragOrigin`, `PinTarget { kind, id }`). Code asks
   the type: `id.is_local()`, `Shelf::of(&id)`, `match`. Text exists only at a boundary (storage,
-  Sonora Sessions, router destinations, the command line, JSON) and is read back once there by
+  Music Sessions, router destinations, the command line, JSON) and is read back once there by
   the type's own reader: `TrackId::from`, `ItemId::read`, `state::pinned_item`,
   `state::pinned_track`. A value made inside the app is built with its constructor
   (`ItemId::provider`, `ItemId::local`, `Shelf::id`), never from text. A provider crate reads its
@@ -172,8 +172,8 @@ sonora → views → state → logic → lyrics → music → sound
 
 ```sh
 nix develop                    # or direnv allow
-cargo run --locked --package sonora
-RUSTC_WRAPPER= dx serve --hot-patch --package sonora --features hot-reload   # hot reload
+cargo run --locked --package music-app
+RUSTC_WRAPPER= dx serve --hot-patch --package music-app --features hot-reload   # hot reload
 cargo fmt
 cargo check --workspace
 cargo test --workspace
@@ -230,7 +230,7 @@ is never committed.
 
 Conventional Commits: `type(scope): description`, imperative, lowercase, no trailing period, no
 body. Scopes in use: `views`, `ui`, `music`, `state`, `playback`, `player`, `settings`, `router`,
-`local`, `sonora`, `nix`.
+`local`, `music`, `nix`.
 
 ## Pull requests
 
@@ -255,6 +255,6 @@ nobody can see needs none.
 
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add to
 `## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one line
-of about ten words at most saying what someone using Sonora can now do, since the notes are posted
+of about ten words at most saying what someone using Music can now do, since the notes are posted
 to Discord. Leave out implementation details and any work no user can observe. Cutting a release is
-the `release-sonora` skill.
+the `release-music` skill.

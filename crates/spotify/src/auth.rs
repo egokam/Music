@@ -118,13 +118,13 @@ impl AuthConfig {
     pub fn from_env() -> Self {
         Self {
             client_id: DEFAULT_CLIENT_ID.to_owned(),
-            redirect_uri: std::env::var("SONORA_REDIRECT_URI")
+            redirect_uri: std::env::var("MUSIC_REDIRECT_URI")
                 .unwrap_or_else(|_| DEFAULT_REDIRECT_URI.to_owned()),
             cache_dir: credentials::dir("spotify"),
         }
     }
 
-    /// Whether a Spotify sign-in has been saved, counting one an older Sonora left for
+    /// Whether a Spotify sign-in has been saved, counting one an older Music left for
     /// [`restore`] to carry over.
     pub fn stored(&self) -> bool {
         OAuth::stored(&self.oauth_file()) || self.legacy_file().is_file()
@@ -183,7 +183,7 @@ struct Legacy {
     auth_data: String,
 }
 
-/// Signs in with the credential an older Sonora saved through librespot, so updating keeps the
+/// Signs in with the credential an older Music saved through librespot, so updating keeps the
 /// account signed in. The credential stays for an older build to use until signing out removes
 /// it, unless Spotify rejects it, which removes it at once.
 async fn carry_over(config: &AuthConfig) -> Result<Option<Session>> {

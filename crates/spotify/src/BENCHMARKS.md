@@ -59,7 +59,7 @@ First provider result on the rewrite was 556 ms for Home and 265 ms for Liked So
 
 ## Reproduce
 
-Enter the Sonora build environment with Python 3.12 or later and a C compiler. For desktop runs, use Niri with XWayland and the X11 and XTest libraries.
+Enter the Music build environment with Python 3.12 or later and a C compiler. For desktop runs, use Niri with XWayland and the X11 and XTest libraries.
 
 ```sh
 python3 crates/music/src/spotify/benchmark/run.py target/spotify-api-run \

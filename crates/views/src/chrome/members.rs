@@ -1,4 +1,4 @@
-//! The Members panel of the right sidebar: who is in the Sonora Session or Spotify Jam the
+//! The Members panel of the right sidebar: who is in the Music Session or Spotify Jam the
 //! listener is in, with the session's code and the way out of it. `state::Listening` and
 //! `state::Devices` answer everything, and this only draws it.
 
@@ -10,7 +10,7 @@ use gpui::{Context, Entity, Pixels, Render, SharedString, Window, div, px, svg};
 use i18n::t;
 use music::Contributor;
 use music::connect::JamMember;
-use state::{Devices, Listening, Sonora};
+use state::{Devices, Listening, Music};
 use ui::{ActiveTheme as _, Button, Glowing as _, Label, Text, snapped};
 
 use crate::chrome::{jam, session};
@@ -22,7 +22,7 @@ const FACES: usize = 6;
 const PICK_RING: Pixels = px(1.5);
 const PICK_GAP: Pixels = px(1.5);
 
-/// What the panel lists: a Sonora Session first, since the two never play together, or else a
+/// What the panel lists: a Music Session first, since the two never play together, or else a
 /// Jam on a provider with a device network the listener keeps on.
 enum Gathering {
     Session {
@@ -43,12 +43,12 @@ pub(crate) struct Members {
 
 impl Members {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let listening = Sonora::global(cx).listening.clone();
-        let devices = Sonora::global(cx).devices.clone();
+        let listening = Music::global(cx).listening.clone();
+        let devices = Music::global(cx).devices.clone();
         cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         cx.observe(&devices, |_, _, cx| cx.notify()).detach();
         // the face of whoever queued the song playing now is ringed, so a new song redraws
-        let playback = Sonora::global(cx).playback.clone();
+        let playback = Music::global(cx).playback.clone();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         Self { listening, devices }
     }
@@ -190,7 +190,7 @@ impl Render for Members {
             // the mark on the face is read out with the name
             let spoken = match member.provider.as_deref() {
                 Some(slug) => {
-                    let service = Sonora::global(cx)
+                    let service = Music::global(cx)
                         .session
                         .read(cx)
                         .account(slug)
@@ -254,7 +254,7 @@ impl Render for Members {
                     this.child(
                         svg()
                             .flex_none()
-                            .path(icons::path("icons/music.svg"))
+                            .path(icons::path("icons/musiqapp.svg"))
                             .size(theme.text(Text::Small))
                             .text_color(theme.primary),
                     )
@@ -344,13 +344,13 @@ impl Render for Members {
     }
 }
 
-/// The people in the Sonora Session or Jam the listener is in, the host first, or none.
+/// The people in the Music Session or Jam the listener is in, the host first, or none.
 pub(crate) fn gathered(cx: &gpui::App) -> Vec<JamMember> {
-    let sonora = Sonora::global(cx);
-    if let Some(room) = sonora.listening.read(cx).room() {
+    let music = Music::global(cx);
+    if let Some(room) = music.listening.read(cx).room() {
         return session::people(room);
     }
-    let devices = sonora.devices.read(cx);
+    let devices = music.devices.read(cx);
     devices
         .jam()
         .filter(|_| devices.available())
@@ -359,10 +359,10 @@ pub(crate) fn gathered(cx: &gpui::App) -> Vec<JamMember> {
 }
 
 /// Who queued the song playing now, while the listener shares playback with someone else in a
-/// Sonora Session or a Jam. Alone, the song is always the listener's own and names nobody.
+/// Music Session or a Jam. Alone, the song is always the listener's own and names nobody.
 pub(crate) fn picked_by(cx: &gpui::App) -> Option<Arc<Contributor>> {
     if gathered(cx).len() < 2 {
         return None;
     }
-    Sonora::global(cx).playback.read(cx).shown_adder(cx)
+    Music::global(cx).playback.read(cx).shown_adder(cx)
 }

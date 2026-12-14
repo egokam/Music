@@ -52,7 +52,7 @@ pub enum Item {
     Fullscreen,
     Lyrics,
     Queue,
-    /// The right panel's list of who listens along in a Sonora Session.
+    /// The right panel's list of who listens along in a Music Session.
     Members,
     /// The right panel's comments on the song playing.
     Comments,
@@ -146,7 +146,7 @@ impl Item {
     ];
 
     /// The id the item is stored under. A sidebar row shares its id with `router::NavEntry`, so
-    /// the entries an older Sonora hid carry over.
+    /// the entries an older Music hid carry over.
     pub fn id(self) -> &'static str {
         match self {
             Self::Home => "home",
@@ -215,7 +215,7 @@ impl Default for Panels {
 }
 
 impl Panels {
-    /// The arrangement an older Sonora implies: the default slots without the sidebar rows the
+    /// The arrangement an older Music implies: the default slots without the sidebar rows the
     /// listener hid, with Settings when they added it, and without Sessions when they turned
     /// its button off.
     pub(crate) fn seeded(hidden: &[String], added: &[String], sessions: bool) -> Self {

@@ -9,9 +9,9 @@ use crate::{Io, Session, SessionEvent, join, version};
 
 const ENDPOINT: &str = "https://sonora-stats.nolight.dev/install";
 const AGENT: &str = concat!(
-    "sonora/",
+    "music/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/sonorahq/sonora)"
+    " (https://github.com/sonorahq/music)"
 );
 const REPORTED: &str = "reported_usage";
 const LOGGED_IN: &str = "logged_in_once";

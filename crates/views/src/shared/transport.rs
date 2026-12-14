@@ -2,7 +2,7 @@ use gpui::accesskit::Toggled;
 use gpui::prelude::*;
 use gpui::{App, Entity, SharedString, Window, div};
 use i18n::t;
-use state::{Held, ListenMode, Playback, Repeat, Sonora};
+use state::{Held, ListenMode, Music, Playback, Repeat};
 use ui::{ActiveTheme as _, Button, Side};
 
 use crate::shared::ambient;
@@ -32,7 +32,7 @@ pub(crate) struct Transport {
 impl LikeButton {
     pub(crate) fn new(track: Option<&music::Track>, playback: &Entity<Playback>, cx: &App) -> Self {
         let id = track.and_then(|track| track.id.as_ref());
-        let library = Sonora::global(cx).library.read(cx);
+        let library = Music::global(cx).library.read(cx);
         Self {
             known: id.is_some(),
             saved: id.is_some_and(|id| library.saved(id)),
@@ -52,7 +52,7 @@ impl LikeButton {
 impl RenderOnce for LikeButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *cx.theme();
-        let library = Sonora::global(cx).library.clone();
+        let library = Music::global(cx).library.clone();
         let playback = self.playback;
         let saved = self.saved;
         // a station's heart keeps its room so the controls beside it stay where they are
@@ -130,7 +130,7 @@ impl RenderOnce for Transport {
 /// What the Session is waiting for, when playback here is held for a song it plays and this
 /// service does not have.
 fn waiting(cx: &App) -> Option<Waiting> {
-    let listening = Sonora::global(cx).listening.read(cx);
+    let listening = Music::global(cx).listening.read(cx);
     let (song, held) = listening.held()?;
     let name = song.as_ref();
     Some(Waiting {
@@ -159,7 +159,7 @@ fn toggle(
     cx: &App,
 ) -> Button {
     let held = playback.read(cx);
-    let steered = Sonora::global(cx).devices.read(cx).steered();
+    let steered = Music::global(cx).devices.read(cx).steered();
     let playing = steered
         .as_ref()
         .map_or_else(|| held.wants_playing(), |remote| remote.state.playing);

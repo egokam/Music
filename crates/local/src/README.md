@@ -18,7 +18,7 @@
    still make one album. Such an album is credited to the artists every track shares after
    splitting on `,`, `;`, `feat.`, `ft.` and `featuring`, or `Various Artists`.
 7. Scans are incremental. The index in `cache.sqlite` keeps every file's time, size and tags and
-   every folder's time, and a scan goes as deep as it is asked to. A quick scan (startup, Sonora's
+   every folder's time, and a scan goes as deep as it is asked to. A quick scan (startup, Music's
    own tag edits) lists a folder whose time has not moved from the index and opens none of its
    files. Update metadata lists every folder and stats every file, then reads the tags again of a
    file whose time or size moved. Rescan reads every file's tags again. Refresh on a library page
@@ -55,11 +55,14 @@ these that has lyrics:
 2. An ID3v2 `SYLT` frame (MP3 only), with millisecond stamps. A frame typed as chords, events or
    trivia is skipped. A newline at either end of an entry breaks the line, so a frame timed by
    syllable keeps its words for karaoke.
-3. The lyrics tag (`USLT`, Vorbis `LYRICS`, …): timed when it parses as LRC, plain text when it
-   doesn't.
+3. The `MUSIQAPP_LYRICS_V1` ID3v2 `TXXX` frame (MP3 only), when it contains valid version 1 TTML.
+4. The lyrics tag (`USLT`, Vorbis `LYRICS`, …): timed when it parses as TTML or LRC, plain text
+   when it doesn't.
 
 - It competes in the ranking with the other providers. Its trust wins most ties against a sheet of
   the same kind, never against a better kind (timed over plain, word by word over timed).
+- The versioned `TXXX` sheet is a fallback against other synced results, while its timing still
+  puts it ahead of plain-text results.
 - Prefer local lyrics, shown only while Local is enabled, reads the file first and asks no service
   when it has lyrics.
 - Never cached: `lyrics.json` holds only the services' sheets, so an edit to the tags or the `.lrc` shows on the next play.

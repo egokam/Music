@@ -11,16 +11,16 @@ use music::{RadioStation, StationDraft, Track, TrackId};
 use rusqlite::{Connection, params};
 use storage::Database;
 
-use crate::{Io, Outcome, Session, SessionEvent, Shelf, Sonora, Toast, Toasts, join, settled};
+use crate::{Io, Music, Outcome, Session, SessionEvent, Shelf, Toast, Toasts, join, settled};
 
 /// The logos kept under one account's keys, found by a range over the primary key.
 const SCOPED_COVERS: &str =
     "SELECT station, cover FROM radio_station_covers WHERE station >= ?1 AND station < ?2";
 
-/// Who keeps a station: Sonora itself, in its own database, or the server of the account in use.
+/// Who keeps a station: Music itself, in its own database, or the server of the account in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Keeper {
-    Sonora,
+    Music,
     Server,
 }
 
@@ -35,16 +35,16 @@ impl Listed {
     /// An id that tells this station apart from every other listed one, across both keepers.
     pub fn key(&self) -> String {
         let keeper = match self.keeper {
-            Keeper::Sonora => "own",
+            Keeper::Music => "own",
             Keeper::Server => "server",
         };
         format!("{keeper}-{}", self.station.id)
     }
 }
 
-/// The internet radio stations the listener can tune in to: the ones Sonora keeps, which play
+/// The internet radio stations the listener can tune in to: the ones Music keeps, which play
 /// with any provider, followed by the ones the signed-in server keeps. A new station goes to
-/// the server when the provider keeps stations and to Sonora otherwise.
+/// the server when the provider keeps stations and to Music otherwise.
 ///
 /// A server keeps no logo, so the logo of a server's station is kept here, beside its id. The
 /// order the listener drags the stations into is kept here too, for both kinds.
@@ -60,7 +60,7 @@ pub struct RadioStations {
     listed: Rc<Vec<Listed>>,
     /// The listed stations as tracks, in the same order, for a table of them and the queue.
     tracks: Vec<Track>,
-    /// Whether the stations Sonora keeps have been read, so the page knows an empty list is
+    /// Whether the stations Music keeps have been read, so the page knows an empty list is
     /// really empty.
     read: bool,
     loading: bool,
@@ -117,7 +117,7 @@ impl RadioStations {
         stations
     }
 
-    /// Every station, Sonora's own first.
+    /// Every station, Music's own first.
     pub fn stations(&self) -> Rc<Vec<Listed>> {
         self.listed.clone()
     }
@@ -147,7 +147,7 @@ impl RadioStations {
         self.error.as_deref()
     }
 
-    /// Reads the server's stations again, and Sonora's own with them.
+    /// Reads the server's stations again, and Music's own with them.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.read_own(cx);
         self.fetch_server(cx);
@@ -173,7 +173,7 @@ impl RadioStations {
     }
 
     /// Adds a station where new ones go: to the server of the account in use when it keeps
-    /// stations, and to Sonora otherwise.
+    /// stations, and to Music otherwise.
     pub fn add(&mut self, draft: StationDraft, cx: &mut Context<Self>) {
         self.add_all(vec![draft], cx);
     }
@@ -186,7 +186,7 @@ impl RadioStations {
         now.homepage = draft.homepage.clone();
         now.cover = draft.cover.clone();
         match listed.keeper {
-            Keeper::Sonora => {
+            Keeper::Music => {
                 repin(&listed.station.track(), Some(&now.track()), cx);
                 let station = RadioStation {
                     id: listed.station.id.clone(),
@@ -243,7 +243,7 @@ impl RadioStations {
     /// Removes `listed` from wherever it is kept.
     pub fn remove(&mut self, listed: &Listed, cx: &mut Context<Self>) {
         match listed.keeper {
-            Keeper::Sonora => {
+            Keeper::Music => {
                 repin(&listed.station.track(), None, cx);
                 let id = listed.station.id.clone();
                 self.own.retain(|kept| kept.id != id);
@@ -349,7 +349,7 @@ impl RadioStations {
         .detach();
     }
 
-    /// Adds `drafts` to the server when it keeps stations, else to Sonora's own. A server says
+    /// Adds `drafts` to the server when it keeps stations, else to Music's own. A server says
     /// nothing of the id it gave a new station, so its logo is matched up once the list is read
     /// back, by its address.
     fn add_all(&mut self, drafts: Vec<StationDraft>, cx: &mut Context<Self>) {
@@ -505,7 +505,7 @@ impl RadioStations {
     fn relist(&mut self, cx: &mut Context<Self>) {
         let own = self.own.iter().map(|station| Listed {
             station: station.clone(),
-            keeper: Keeper::Sonora,
+            keeper: Keeper::Music,
         });
         let server = self.server.iter().map(|station| Listed {
             station: station.clone(),
@@ -527,10 +527,10 @@ impl RadioStations {
         cx.notify();
     }
 
-    /// What a station's place is kept under: Sonora's own by id, a server's by its account too.
+    /// What a station's place is kept under: Music's own by id, a server's by its account too.
     fn order_key(&self, listed: &Listed) -> String {
         match (listed.keeper, &self.scope) {
-            (Keeper::Sonora, _) => format!("sonora:{}", listed.station.id),
+            (Keeper::Music, _) => format!("music:{}", listed.station.id),
             (Keeper::Server, Some(scope)) => cover_key(scope, &listed.station.id),
             (Keeper::Server, None) => format!("server:{}", listed.station.id),
         }
@@ -565,7 +565,7 @@ fn repin(was: &Track, now: Option<&Track>, cx: &mut App) {
     let Some(id) = was.id.as_ref().map(TrackId::to_string) else {
         return;
     };
-    let pins = Sonora::global(cx).pins.clone();
+    let pins = Music::global(cx).pins.clone();
     pins.update(cx, |pins, cx| pins.restation(&id, now, cx));
 }
 

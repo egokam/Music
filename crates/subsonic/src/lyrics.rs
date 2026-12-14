@@ -100,6 +100,7 @@ impl LyricsProvider for SubsonicLyrics {
             .map(|lyrics| LyricsHit {
                 source: NAME,
                 trust: TRUST,
+                fallback: false,
                 lyrics,
                 instrumental: false,
                 title: query.title.clone(),

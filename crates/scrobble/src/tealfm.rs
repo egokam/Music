@@ -27,7 +27,7 @@ const PLC: &str = "https://plc.directory";
 /// `.well-known/atproto-did`.
 const RESOLVER: &str = "https://public.api.bsky.app";
 /// The client half of `submissionClientAgent`, in the reverse DNS form the lexicon recommends.
-const CLIENT: &str = concat!("org.sonorahq.sonora/", env!("CARGO_PKG_VERSION"));
+const CLIENT: &str = concat!("org.sonorahq.music/", env!("CARGO_PKG_VERSION"));
 /// How long a handle's own host gets to answer before resolution falls back to the AppView.
 const WELL_KNOWN_WAIT: Duration = Duration::from_secs(5);
 /// How long any other teal.fm request may take, so a stalled PDS cannot hold a link or a write.
@@ -35,7 +35,7 @@ const REQUEST_WAIT: Duration = Duration::from_secs(30);
 /// The lexicon counts a track shorter than this only once it has played to the end.
 const WHOLE_BELOW: Duration = Duration::from_secs(120);
 
-/// teal.fm reads listens straight from the user's ATProto repository, so Sonora signs in to the
+/// teal.fm reads listens straight from the user's ATProto repository, so Music signs in to the
 /// account's PDS with an app password and writes the records itself. The app password is what the
 /// account stores. The access and refresh tokens it buys live only in memory and are bought again
 /// after a restart.
@@ -558,7 +558,7 @@ fn http() -> Result<&'static reqwest::Client> {
     .map_err(|error| anyhow!("cannot build the teal.fm http client: {error}"))
 }
 
-/// The `submissionClientAgent` string, `org.sonorahq.sonora/<version> (<os>)`.
+/// The `submissionClientAgent` string, `org.sonorahq.music/<version> (<os>)`.
 fn agent() -> String {
     format!("{CLIENT} ({})", std::env::consts::OS)
 }

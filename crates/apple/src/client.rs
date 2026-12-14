@@ -247,7 +247,7 @@ type Sink<'a, T> = (
     &'a (dyn Fn(&Resource<'_>) -> Option<T> + Sync),
 );
 
-/// The last pin list as the client remembers it: the library id behind each pin Sonora shows,
+/// The last pin list as the client remembers it: the library id behind each pin Music shows,
 /// by its kind and id, and how many pins Apple holds in all. `links` keeps, by library id, the catalog
 /// album found for each pinned album the list did not link, so it is looked up once.
 #[derive(Default)]
@@ -1440,7 +1440,7 @@ impl AppleClient {
 
     /// The page the web player calls New: the picks of the carousel at its top, then the
     /// editors' shelves of new releases, new songs and updated playlists for the storefront. A
-    /// shelf with nothing Sonora can show is left out.
+    /// shelf with nothing Music can show is left out.
     async fn editors_page(&self) -> Result<GenreDetail> {
         let path = format!(
             "/editorial/{}/groupings",
@@ -1489,7 +1489,7 @@ impl AppleClient {
             })
             .collect::<Vec<_>>();
         // The carousel at the top is a shelf of shelves: each of its children names one pick
-        // and the badge over it. A pick Sonora cannot open, such as a link, is left out.
+        // and the badge over it. A pick Music cannot open, such as a link, is left out.
         let featured = shelves
             .iter()
             .flat_map(|shelf| shelf.relationships.children.rows())
@@ -3163,7 +3163,7 @@ fn past_mixes(sections: &[GenreSection]) -> usize {
 }
 
 /// Whether a recommendation group is Apple's own pick of new releases for the listener. Home
-/// leaves it out, since Sonora's New Releases shelf of the followed artists stands in its place
+/// leaves it out, since Music's New Releases shelf of the followed artists stands in its place
 /// with every provider.
 fn is_new_releases(group: &Resource) -> bool {
     group.meta.metrics.module_type.as_str() == Some(NEW_RELEASES_MODULE)

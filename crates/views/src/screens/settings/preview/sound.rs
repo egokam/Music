@@ -1,5 +1,5 @@
-//! The path the sound takes out of Sonora, drawn as a row of small steps from the source to the
-//! device. Only what Sonora really does and can report has a step: the track's source and rate,
+//! The path the sound takes out of Music, drawn as a row of small steps from the source to the
+//! device. Only what Music really does and can report has a step: the track's source and rate,
 //! loudness normalization, the equalizer, resampling, and the device it plays on.
 
 use std::cell::RefCell;
@@ -43,7 +43,7 @@ struct Step {
 
 impl SoundPreview {
     pub(in crate::screens::settings) fn new(cx: &mut Context<SettingsView>) -> Self {
-        let signal = state::Sonora::global(cx).signal.clone();
+        let signal = state::Music::global(cx).signal.clone();
         cx.observe(&signal, |this, signal, cx| {
             let path = signal.read(cx).path().cloned();
             let preview = &this.previews.sound;
@@ -69,8 +69,8 @@ impl SoundPreview {
     }
 }
 
-/// The Sound page's preview: the source, then each thing Sonora does to the sound on its way,
-/// then the device, with a mark when what leaves Sonora is the decoded track bit for bit.
+/// The Sound page's preview: the source, then each thing Music does to the sound on its way,
+/// then the device, with a mark when what leaves Music is the decoded track bit for bit.
 pub(in crate::screens::settings) fn preview(
     state: &SoundPreview,
     view: &SettingsView,
@@ -78,7 +78,7 @@ pub(in crate::screens::settings) fn preview(
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
     if state.following.borrow().is_none() {
-        let signal = state::Sonora::global(cx).signal.clone();
+        let signal = state::Music::global(cx).signal.clone();
         let following = signal.update(cx, |signal, cx| signal.follow(cx));
         state.path.replace(signal.read(cx).path().cloned());
         state.following.replace(Some(following));
@@ -104,7 +104,7 @@ pub(in crate::screens::settings) fn preview(
         .map(|provider| provider.name())
         .or_else(|| session.provider_name());
 
-    // Soloist plays Spotify on its own, so the path skips Sonora's equalizer and resampler
+    // Soloist plays Spotify on its own, so the path skips Music's equalizer and resampler
     let direct = match &track {
         Some(track) => track.direct,
         None => view.soloist_plays(cx),
@@ -112,7 +112,7 @@ pub(in crate::screens::settings) fn preview(
 
     let mut steps = Vec::new();
     steps.push(Step {
-        icon: slug.map_or("icons/music.svg", |slug| ProviderMark::of(slug).logo()),
+        icon: slug.map_or("icons/musiqapp.svg", |slug| ProviderMark::of(slug).logo()),
         tint: slug.map(|slug| ProviderMark::of(slug).brand(cx)),
         label: name.map_or_else(|| t!("settings-signal-source"), SharedString::from),
         detail: Some(track.as_ref().map_or_else(

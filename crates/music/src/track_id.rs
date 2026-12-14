@@ -1,6 +1,6 @@
 //! What a track's id names: a song the signed-in provider keeps, a file of the music folder, or
 //! an internet radio station. Inside the app a track id is always this type, and only storage,
-//! Sonora Sessions and JSON see its text form.
+//! Music Sessions and JSON see its text form.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::{LOCAL_TRACK_PREFIX, STATION_PREFIX};
 
 /// The id of a track, read once from its text form. The text of a provider's id is opaque and
-/// kept as it came, so only the ids Sonora makes itself carry a prefix to tell them apart.
+/// kept as it came, so only the ids Music makes itself carry a prefix to tell them apart.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TrackId {
     /// A song of the signed-in provider, by the provider's own id.

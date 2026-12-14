@@ -14,9 +14,7 @@ use music::{
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
 
-use crate::{
-    Io, Library, Network, Peek, RadioStations, Session, SessionEvent, Shelf, Sonora, join,
-};
+use crate::{Io, Library, Music, Network, Peek, RadioStations, Session, SessionEvent, Shelf, join};
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 /// How many artists' portraits are remembered between searches.
@@ -158,8 +156,8 @@ impl Hit {
     /// Files the hit at the top of the search history of the provider it belongs to. A hit
     /// without an id is not kept.
     pub fn remember(&self, cx: &mut App) {
-        let sonora = Sonora::global(cx);
-        let session = sonora.session.read(cx);
+        let music = Music::global(cx);
+        let session = music.session.read(cx);
         let slug = match self {
             Hit::Song(track) => track.id.as_ref().and_then(|id| session.track_slug(id)),
             Hit::Artist(artist) => artist.id.as_ref().and_then(|id| session.slug_for(id)),
@@ -171,7 +169,7 @@ impl Hit {
             return;
         };
         let hit = self.clone();
-        sonora
+        music
             .settings
             .clone()
             .update(cx, |settings, cx| settings.remember_pick(slug, hit, cx));
@@ -180,7 +178,7 @@ impl Hit {
     /// Drops the hit from the search history.
     pub fn forget(&self, cx: &mut App) {
         let key = self.key();
-        Sonora::global(cx)
+        Music::global(cx)
             .settings
             .clone()
             .update(cx, |settings, cx| settings.forget_pick(&key, cx));
@@ -188,9 +186,9 @@ impl Hit {
 
     /// What the listener chose out of searches on the providers signed in now, newest first.
     pub fn recent(cx: &App) -> Vec<Hit> {
-        let sonora = Sonora::global(cx);
-        let slugs = sonora.session.read(cx).active_slugs();
-        sonora.settings.read(cx).picks(&slugs)
+        let music = Music::global(cx);
+        let slugs = music.session.read(cx).active_slugs();
+        music.settings.read(cx).picks(&slugs)
     }
 }
 
@@ -1017,7 +1015,7 @@ fn in_provider_order(
 }
 
 /// The hits of `kind` for `asked` in the local library alone, best first and at most `take` of
-/// them. `sonora play -s --local` and its siblings ask this, so they find what the search page
+/// them. `music play -s --local` and its siblings ask this, so they find what the search page
 /// finds on the local library, with no provider searched.
 pub(crate) fn matching(
     tracks: &[Track],

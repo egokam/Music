@@ -29,16 +29,16 @@ static MIGRATION: Once = Once::new();
 /// this is what keeps two empty slots from sharing a slug.
 static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Sonora's cache root, `$XDG_CACHE_HOME/sonora`, falling back to the temp dir. It holds only
-/// what Sonora can fetch again, since cleaners and the system are free to empty it.
+/// Music's cache root, `$XDG_CACHE_HOME/music`, falling back to the temp dir. It holds only
+/// what Music can fetch again, since cleaners and the system are free to empty it.
 pub fn root() -> PathBuf {
     dirs::cache_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("music")
 }
 
-/// A provider's own accounts folder, named by its slug, under `$XDG_DATA_HOME/sonora/accounts`.
-/// The first call in a process moves the sign-ins an older Sonora left in the cache folder.
+/// A provider's own accounts folder, named by its slug, under `$XDG_DATA_HOME/music/accounts`.
+/// The first call in a process moves the sign-ins an older Music left in the cache folder.
 pub fn dir(slug: &str) -> PathBuf {
     MIGRATION.call_once(migrate);
     accounts().join(slug)
@@ -146,12 +146,12 @@ pub fn remove(path: &Path) {
 fn accounts() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("sonora")
+        .join("music")
         .join("accounts")
 }
 
 /// Moves every file in [`MOVED`] from the cache folder into the accounts folder. A file already
-/// in the accounts folder wins unless the cached one is newer, as after a run of an older Sonora.
+/// in the accounts folder wins unless the cached one is newer, as after a run of an older Music.
 /// The cached copy is deleted once the accounts folder has a current one, and a file that cannot
 /// move stays where it is for the next launch to try again.
 fn migrate() {

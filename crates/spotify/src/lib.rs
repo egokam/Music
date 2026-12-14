@@ -149,7 +149,7 @@ impl MusicProvider for SpotifyProvider {
         self.account.config.stored()
     }
 
-    /// Plays vault downloads directly through Sonora's shared audio engine.
+    /// Plays vault downloads directly through Music's shared audio engine.
     fn offline_playback(&self) -> Option<Arc<dyn PlaybackFactory>> {
         if !self.stored() {
             return None;
@@ -175,7 +175,7 @@ impl MusicProvider for SpotifyProvider {
         self.session(session).await
     }
 
-    /// Clears Sonora's Spotify login. Soloist keeps its separately paired login.
+    /// Clears Music's Spotify login. Soloist keeps its separately paired login.
     fn sign_out(&self) {
         self.account.forget();
     }

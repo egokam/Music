@@ -1,11 +1,11 @@
-id: io.github.nolight132.sonora
+id: io.github.nolight132.music
 branch: stable
 
 runtime: org.gnome.Platform
 runtime-version: '50'
 sdk: org.gnome.Sdk
 
-command: sonora
+command: music
 finish-args:
   - --socket=wayland # Permission needed to show the window
   - --socket=fallback-x11 # Permission needed to show the window on legacy windowing systems
@@ -38,15 +38,15 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
 
   # MPRIS media controls
-  - --own-name=org.mpris.MediaPlayer2.sonora
+  - --own-name=org.mpris.MediaPlayer2.music
 
 modules:
-  - name: sonora
+  - name: music
     buildsystem: simple
     build-options:
-      append-path: /run/build/sonora/rust/bin
+      append-path: /run/build/music/rust/bin
       env:
-        CARGO_HOME: /run/build/sonora/cargo
+        CARGO_HOME: /run/build/music/cargo
         CARGO_NET_OFFLINE: 'true'
     sources:
       # The toolchain rust-toolchain.toml pins, since Flathub's rust-stable extension lags behind
@@ -64,7 +64,7 @@ modules:
 
       # Use source from GitHub:
       #- type: git
-      #  url: https://github.com/sonorahq/sonora.git
+      #  url: https://github.com/sonorahq/music.git
       #  tag: v0.28.0
 
       # Use source from this machine:
@@ -91,24 +91,24 @@ modules:
       - test -f cargo/config && mv cargo/config cargo/config.toml || true
 
       # Build directly - Cargo will automatically use $CARGO_HOME/config
-      - cargo build --offline --locked --release --package sonora
+      - cargo build --offline --locked --release --package music-app
 
       # Collect info as suggested by: https://v2.tauri.app/distribute/flatpak/
       # Install binary to /app/bin
-      - install -Dm755 "target/release/sonora" /app/bin/sonora
+      - install -Dm755 "target/release/music" /app/bin/music
 
       # Install desktop icons
-      - for icon in assets/linux/icons/hicolor/*/apps/sonora.png; do install -Dm644 "$icon" "/app/share/icons/hicolor/$(basename "$(dirname "$(dirname "$icon")")")/apps/io.github.nolight132.sonora.png"; done
-      - install -Dm644 assets/linux/sonora.svg /app/share/icons/hicolor/scalable/apps/io.github.nolight132.sonora.svg
+      - for icon in assets/linux/icons/hicolor/*/apps/musiqapp.png; do install -Dm644 "$icon" "/app/share/icons/hicolor/$(basename "$(dirname "$(dirname "$icon")")")/apps/musiqapp.png"; done
+      - install -Dm644 assets/linux/musiqapp.svg /app/share/icons/hicolor/scalable/apps/musiqapp.svg
 
       # Install Desktop File and AppData Metainfo
       - install -d /app/share/applications /app/share/metainfo
-      - sed -e 's/^Icon=sonora$/Icon=io.github.nolight132.sonora/' -e 's/^StartupWMClass=sonora$/StartupWMClass=io.github.nolight132.sonora/' assets/linux/sonora.desktop > /app/share/applications/io.github.nolight132.sonora.desktop
-      - sed -e "s/@VERSION@/$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)/" -e "s/@DATE@/$(date -I)/" packaging/flatpak/io.github.nolight132.sonora.metainfo.xml > /app/share/metainfo/io.github.nolight132.sonora.metainfo.xml
+      - sed -e 's/^StartupWMClass=music$/StartupWMClass=io.github.nolight132.music/' assets/linux/music.desktop > /app/share/applications/io.github.nolight132.music.desktop
+      - sed -e "s/@VERSION@/$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)/" -e "s/@DATE@/$(date -I)/" packaging/flatpak/io.github.nolight132.music.metainfo.xml > /app/share/metainfo/io.github.nolight132.music.metainfo.xml
 
       # Install licenses
-      - install -Dm644 COPYING /app/share/licenses/io.github.nolight132.sonora/LICENSE
-      - install -Dm644 docs/THIRD-PARTY.md /app/share/licenses/io.github.nolight132.sonora/THIRD-PARTY.md
-      - install -Dm644 assets/fonts/LICENSE.txt /app/share/licenses/io.github.nolight132.sonora/LICENSE.Inter
-      - install -Dm644 assets/icons/LICENSE /app/share/licenses/io.github.nolight132.sonora/icons/LICENSE
-      - for licence in assets/icons/*/LICENSE; do install -Dm644 "$licence" "/app/share/licenses/io.github.nolight132.sonora/icons/LICENSE.$(basename "$(dirname "$licence")")"; done
+      - install -Dm644 COPYING /app/share/licenses/io.github.nolight132.music/LICENSE
+      - install -Dm644 docs/THIRD-PARTY.md /app/share/licenses/io.github.nolight132.music/THIRD-PARTY.md
+      - install -Dm644 assets/fonts/LICENSE.txt /app/share/licenses/io.github.nolight132.music/LICENSE.Inter
+      - install -Dm644 assets/icons/LICENSE /app/share/licenses/io.github.nolight132.music/icons/LICENSE
+      - for licence in assets/icons/*/LICENSE; do install -Dm644 "$licence" "/app/share/licenses/io.github.nolight132.music/icons/LICENSE.$(basename "$(dirname "$licence")")"; done

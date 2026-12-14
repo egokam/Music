@@ -42,10 +42,8 @@ const WAVE_STEPS: usize = 8;
 const GLOW_COLUMN_REACH: f32 = 2.;
 
 /// Draws the glow's line on the GPU, a column of the wave per instance.
-static GLOW_LINE: Effect = Effect::new(
-    "sonora-wave-glow",
-    include_str!("../shaders/wave_glow.wgsl"),
-);
+static GLOW_LINE: Effect =
+    Effect::new("music-wave-glow", include_str!("../shaders/wave_glow.wgsl"));
 
 /// How the spectrum is drawn behind the fullscreen artwork.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -9,7 +9,7 @@ use gpui::{
     Window, canvas, div,
 };
 use i18n::t;
-use state::{AppSettings, Playback, Sonora};
+use state::{AppSettings, Music, Playback};
 use ui::{Label, Scrubber, ScrubberState, clock, tabular};
 
 use crate::chrome::player_bar::LINE_DROP;
@@ -82,17 +82,17 @@ struct Drawn {
 
 impl Timeline {
     pub fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
-        let settings = Sonora::global(cx).settings.clone();
+        let settings = Music::global(cx).settings.clone();
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.follow(cx)).detach();
         cx.observe(&playback, |this, _, cx| this.follow(cx))
             .detach();
         cx.observe(&settings, |this, _, cx| this.follow(cx))
             .detach();
-        let sponsorblock = Sonora::global(cx).sponsorblock.clone();
+        let sponsorblock = Music::global(cx).sponsorblock.clone();
         cx.observe(&sponsorblock, |_, _, cx| cx.notify()).detach();
         // a Session holding playback for a song this service lacks takes the seek bar with it
-        let listening = Sonora::global(cx).listening.clone();
+        let listening = Music::global(cx).listening.clone();
         cx.observe(&listening, |_, _, cx| cx.notify()).detach();
         Self {
             playback,
@@ -230,7 +230,7 @@ impl Render for Timeline {
         let playback = self.playback.read(cx);
         let streaming = playback.shown_listen_mode(cx).live();
         // a Session holding playback for a song this service lacks seeks nowhere either
-        let held = Sonora::global(cx).listening.read(cx).held().is_some();
+        let held = Music::global(cx).listening.read(cx).held().is_some();
         let seekable = playback.has_shown_track(cx) && !streaming && !held;
         let (elapsed, total) = playback.shown_time(cx);
         let time_left = self.settings.read(cx).player_bar_time_left();
@@ -331,7 +331,7 @@ impl Render for Timeline {
                         .thumb_scale(dot)
                         .colors(theme.progress_bar, empty, pin)
                         .ranges(
-                            Sonora::global(cx).sponsorblock.read(cx).ranges(cx),
+                            Music::global(cx).sponsorblock.read(cx).ranges(cx),
                             theme.foreground.opacity(0.4),
                         )
                         .enabled(seekable)

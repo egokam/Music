@@ -51,7 +51,7 @@ pub fn on_air(station: &Track, title: &str) -> Track {
     }
 }
 
-/// An extended `.m3u` file of `stations`, which other players and Sonora read back alike. A logo
+/// An extended `.m3u` file of `stations`, which other players and Music read back alike. A logo
 /// that only lives on this computer is left out.
 pub fn write_list(stations: &[RadioStation]) -> String {
     let mut list = String::from("#EXTM3U\n");

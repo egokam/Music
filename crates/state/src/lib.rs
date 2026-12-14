@@ -30,6 +30,7 @@ mod outline;
 mod outputs;
 mod overload;
 mod panels;
+mod paths;
 mod pins;
 mod playback;
 mod playlist_pages;
@@ -98,6 +99,7 @@ pub use outline::{Filed, Folder, Outline};
 pub use outputs::Outputs;
 pub use overload::OutputLevel;
 pub use panels::{Item, Panels, Slot, Variant};
+pub use paths::prepare_paths;
 pub use pins::{PinSort, Pins, pinned_item, pinned_track, station_pin};
 pub use playback::{
     Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
@@ -182,7 +184,7 @@ impl Io {
             .worker_threads(WORKERS)
             .max_blocking_threads(BLOCKING)
             .thread_keep_alive(LINGER)
-            .thread_name("sonora-io")
+            .thread_name("music-io")
             .enable_all()
             .build()?;
 
@@ -298,7 +300,7 @@ pub(crate) fn settled<T>(result: Result<T>, cx: &mut gpui::App) -> std::result::
     }
 }
 
-pub struct Sonora {
+pub struct Music {
     pub session: Entity<Session>,
     /// Reads the page of the link the pointer rests on before it is pressed.
     pub ahead: Entity<Ahead>,
@@ -349,9 +351,9 @@ pub struct Sonora {
     pub autostart: Entity<Autostart>,
 }
 
-impl Global for Sonora {}
+impl Global for Music {}
 
-impl Sonora {
+impl Music {
     pub fn global(cx: &App) -> &Self {
         cx.global()
     }
@@ -552,7 +554,7 @@ pub fn init(
         cx,
     );
 
-    cx.set_global(Sonora {
+    cx.set_global(Music {
         ahead,
         sponsorblock,
         ai_filter,
