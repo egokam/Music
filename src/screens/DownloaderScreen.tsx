@@ -497,6 +497,26 @@ const webAudioLinkBridge = `
       var artist = link.dataset.artist
         || readTrackText(resultRoot, '[data-track-artist], [data-artist], [itemprop="byArtist"], .track-artist, .song-artist, .artist-name, .artist, [class*="artist"]')
         || readAdjacentTrackText(resultRoot, '[data-track-name], [itemprop="name"], .track-title, .song-title');
+      var artworkImage = resultRoot && resultRoot.querySelector('.native-track-artwork');
+      if (!artworkImage && resultRoot) {
+        artworkImage = Array.from(resultRoot.querySelectorAll('img')).filter(function (image) {
+          return !image.closest('.sm-preview') && !image.classList.contains('native-track-backdrop');
+        }).sort(function (first, second) {
+          var firstSize = (first.clientWidth || first.naturalWidth) * (first.clientHeight || first.naturalHeight);
+          var secondSize = (second.clientWidth || second.naturalWidth) * (second.clientHeight || second.naturalHeight);
+          return secondSize - firstSize;
+        })[0] || null;
+      }
+      var artworkUrl = '';
+      var artworkSource = artworkImage && (artworkImage.currentSrc || artworkImage.src || artworkImage.getAttribute('data-src'));
+      if (artworkSource) {
+        try {
+          var artworkUrlObject = new URL(artworkSource, location.href);
+          if (artworkUrlObject.protocol === 'https:' || artworkUrlObject.protocol === 'http:') artworkUrl = artworkUrlObject.href;
+        } catch (_) {
+          // Ignore cover references that are not fetchable URLs.
+        }
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       window.setNativeAudioDownloadStatus('Saving audio to your library…', 'loading');
@@ -505,7 +525,8 @@ const webAudioLinkBridge = `
         url: url.href,
         title: title,
         artist: artist,
-        mimeType: mimeType
+        mimeType: mimeType,
+        artworkUrl: artworkUrl
       }));
     }, true);
   })();
@@ -606,7 +627,7 @@ export const DownloaderScreen = ({
     `);
   };
 
-  const importWebsiteAudio = async (url: string, suggestedTitle = '', suggestedArtist = '', mimeType = '') => {
+  const importWebsiteAudio = async (url: string, suggestedTitle = '', suggestedArtist = '', mimeType = '', suggestedArtwork = '') => {
     if (activeWebDownloads.current.has(url)) return;
     let audioUrl: URL;
     try {
@@ -644,6 +665,7 @@ export const DownloaderScreen = ({
           setMessage(progress.message);
           updateTrackAudioStatus(progress.message, 'loading');
         },
+        suggestedArtwork,
       );
       setMessage(`“${imported.title}” was added to your library.`);
       updateTrackAudioStatus(`“${imported.title}” was added to your library.`, 'success');
@@ -660,14 +682,14 @@ export const DownloaderScreen = ({
 
   const handleWebViewMessage = (data: string) => {
     try {
-      const messageData = JSON.parse(data) as { type?: string; url?: string; title?: string; artist?: string; mimeType?: string; height?: number };
+      const messageData = JSON.parse(data) as { type?: string; url?: string; title?: string; artist?: string; mimeType?: string; artworkUrl?: string; height?: number };
       if (messageData.type === 'track-content-height' && Number.isFinite(messageData.height)) {
         const nextHeight = Math.max(220, Math.min(Math.ceil(messageData.height ?? 0), 5000));
         setTrackContentHeight((currentHeight) => Math.abs(currentHeight - nextHeight) < 4 ? currentHeight : nextHeight);
         return;
       }
       if (messageData.type === 'audio-download' && messageData.url) {
-        void importWebsiteAudio(messageData.url, messageData.title, messageData.artist, messageData.mimeType);
+        void importWebsiteAudio(messageData.url, messageData.title, messageData.artist, messageData.mimeType, messageData.artworkUrl);
       }
     } catch {
       // Ignore messages that are not from the audio download bridge.
