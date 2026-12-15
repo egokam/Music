@@ -423,7 +423,7 @@ const extensionFromUrl = (url: string) => {
   }
 };
 
-const supportedAudio = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
+const supportedAudio = /\.mp3$/i;
 
 const metadataFromFile = (fileName: string) => {
   const baseName = fileName.replace(/\.[^.]+$/, '');
@@ -1374,15 +1374,18 @@ export const OfflineMusicService = {
     sourceUrl = '',
     sourceArtwork = '',
   ): Promise<Track> {
+    const sourceAudio = new File(sourceUri);
+    if (!sourceAudio.name.toLowerCase().endsWith('.mp3')) {
+      throw new Error('Only MP3 files can be imported.');
+    }
     ensureDirectory();
     const id = idForImport(sourceUrl || sourceUri, title, artist);
-    const fileExtension = extensionFromUrl(sourceUri);
+    const fileExtension = '.mp3';
     const audioFile = new File(downloadsDirectory, `${safeName(id)}${fileExtension}`);
     let sidecarLrc = '';
     let sidecarTtml = '';
     let sidecarText = '';
     try {
-      const sourceAudio = new File(sourceUri);
       const sourceBaseName = sourceAudio.name.replace(/\.[^.]+$/, '');
       const sourceTtml = new File(sourceAudio.parentDirectory, `${sourceBaseName}.ttml`);
       const sourceLrc = new File(sourceAudio.parentDirectory, `${sourceBaseName}.lrc`);
@@ -1484,7 +1487,7 @@ export const OfflineMusicService = {
 
         const { title, artist } = metadataFromFile(entry.name);
         const id = idForImport(entry.uri, title, artist);
-        const fileExtension = entry.extension || '.mp3';
+        const fileExtension = '.mp3';
         const audioFile = new File(downloadsDirectory, `${safeName(id)}${fileExtension}`);
         const stagingUri = new File(
           downloadsDirectory,

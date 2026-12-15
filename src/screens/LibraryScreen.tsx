@@ -835,10 +835,10 @@ const SettingsContent = ({
                   .then((result) => {
                     if (!result) return;
                     Alert.alert(
-                      result.importedCount > 0 ? 'Music imported' : 'No audio found',
+                      result.importedCount > 0 ? 'Music imported' : 'No MP3 files found',
                       result.importedCount > 0
                         ? `${result.importedCount} track${result.importedCount === 1 ? '' : 's'} copied into your private Musiqapp library. Embedded lyrics found on ${result.embeddedLyricsCount} track${result.embeddedLyricsCount === 1 ? '' : 's'}; artwork found on ${result.artworkCount}.${result.skippedCount ? ` ${result.skippedCount} unsupported file${result.skippedCount === 1 ? '' : 's'} skipped.` : ''}`
-                        : 'Choose a folder containing MP3, M4A, AAC, WAV, FLAC, OGG, or OPUS files.',
+                        : 'Choose a folder containing MP3 files.',
                     );
                   })
                   .catch((error) => {
@@ -856,7 +856,7 @@ const SettingsContent = ({
               {isImportingFolder ? <ActivityIndicator color="#FA5265" size="small" /> : <ThemedIonicons name="chevron-forward" size={19} color={colors.text} />}
             </TouchableOpacity>
             <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 7, marginBottom: 14 }}>
-              Import tracks with embedded lyrics and artwork. LRC, TTML, and TXT sidecars are supported as a fallback.
+              Import MP3 tracks with embedded lyrics and artwork. LRC, TTML, and TXT sidecars are supported as a fallback.
             </Text>
 
             <TouchableOpacity

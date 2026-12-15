@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { File } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { LinearGradient } from 'expo-linear-gradient';
 import { parseBuffer } from 'music-metadata';
@@ -127,6 +128,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => (
 const lrcTimestampPattern = /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g;
 const lrcTimestampPrefixPattern = /^(?:\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+/;
 const lrcMetadataPattern = /^\[(?:ar|al|ti|au|by|re|ve|offset|length|la|kana|id):/i;
+const LYRIC_REORDER_HOLD_MS = 1_000;
+const LYRIC_REORDER_HOLD_MOVE_TOLERANCE = 10;
 const hasLrcTimestamps = (lyrics: string) => splitLyricText(lyrics).some((line) => lrcTimestampPrefixPattern.test(line));
 
 const decodeXmlEntities = (value: string) => value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, name: string) => {
@@ -378,6 +381,8 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
   const lyricLinesRef = useRef(lyricLines);
   const lyricRowLayouts = useRef(new Map<string, LyricsLineLayout>());
   const lyricDragRef = useRef<LyricsLineDrag | null>(null);
+  const lyricDragHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lyricDragHoldOrigin = useRef<{ x: number; y: number } | null>(null);
   const lyricDragViewport = useRef<{ top: number; bottom: number; height: number } | null>(null);
   const lyricListContentOrigin = useRef(0);
   const lyricDragAutoScrollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -783,13 +788,24 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
     });
   }, [lyricDragTranslationY]);
 
+  const clearLyricsLineDragHold = useCallback(() => {
+    if (lyricDragHoldTimer.current) {
+      clearTimeout(lyricDragHoldTimer.current);
+      lyricDragHoldTimer.current = null;
+    }
+    lyricDragHoldOrigin.current = null;
+  }, []);
+
+  useEffect(() => () => clearLyricsLineDragHold(), [clearLyricsLineDragHold]);
+
   const cancelLyricsLineDrag = useCallback(() => {
     const wasDragging = Boolean(lyricDragRef.current);
+    clearLyricsLineDragHold();
     stopLyricsLineAutoScroll();
     lyricDragRef.current = null;
     lyricDragViewport.current = null;
     if (wasDragging) animateLyricsLineDrop();
-  }, [animateLyricsLineDrop, stopLyricsLineAutoScroll]);
+  }, [animateLyricsLineDrop, clearLyricsLineDragHold, stopLyricsLineAutoScroll]);
 
   const startLyricsLineDrag = useCallback((lineId: string) => {
     if (playerStatusRef.current.playing) return;
@@ -809,6 +825,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
       moveY: 0,
     };
     setDraggingLineId(lineId);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     syncViewportRef.current?.measureInWindow((_x, y, _width, height) => {
       if (lyricDragRef.current?.lineId === lineId) {
         lyricDragViewport.current = { top: y, bottom: y + height, height };
@@ -933,22 +950,39 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
           onMoveShouldSetPanResponderCapture: () => !playerStatusRef.current.playing,
           onMoveShouldSetPanResponder: () => !playerStatusRef.current.playing,
           onPanResponderTerminationRequest: () => false,
-          onPanResponderGrant: () => startLyricsLineDrag(line.id),
-          onPanResponderMove: (_event, gestureState) => (
-            updateLyricsLineDrag(gestureState.dy, gestureState.moveY)
-          ),
-          onPanResponderRelease: (_event, gestureState) => (
-            finishLyricsLineDrag(line.id, gestureState.dy, gestureState.moveY)
-          ),
+          onPanResponderGrant: (_event, gestureState) => {
+            clearLyricsLineDragHold();
+            lyricDragHoldOrigin.current = { x: gestureState.x0, y: gestureState.y0 };
+            lyricDragHoldTimer.current = setTimeout(() => {
+              lyricDragHoldTimer.current = null;
+              lyricDragHoldOrigin.current = null;
+              startLyricsLineDrag(line.id);
+            }, LYRIC_REORDER_HOLD_MS);
+          },
+          onPanResponderMove: (_event, gestureState) => {
+            const origin = lyricDragHoldOrigin.current;
+            if (origin && (
+              Math.abs(gestureState.moveX - origin.x) > LYRIC_REORDER_HOLD_MOVE_TOLERANCE
+              || Math.abs(gestureState.moveY - origin.y) > LYRIC_REORDER_HOLD_MOVE_TOLERANCE
+            )) {
+              clearLyricsLineDragHold();
+              return;
+            }
+            updateLyricsLineDrag(gestureState.dy, gestureState.moveY);
+          },
+          onPanResponderRelease: (_event, gestureState) => {
+            clearLyricsLineDragHold();
+            finishLyricsLineDrag(line.id, gestureState.dy, gestureState.moveY);
+          },
           onPanResponderTerminate: () => cancelLyricsLineDrag(),
         }));
       });
     }
     setLyricDragResponders(responders);
-  }, [cancelLyricsLineDrag, finishLyricsLineDrag, lyricLines, playerStatus.playing, startLyricsLineDrag, updateLyricsLineDrag]);
+  }, [cancelLyricsLineDrag, clearLyricsLineDragHold, finishLyricsLineDrag, lyricLines, playerStatus.playing, startLyricsLineDrag, updateLyricsLineDrag]);
 
   useEffect(() => {
-    if (playerStatus.playing && lyricDragRef.current) cancelLyricsLineDrag();
+    if (playerStatus.playing) cancelLyricsLineDrag();
   }, [cancelLyricsLineDrag, playerStatus.playing]);
 
   const centerSelectedLyricsLine = useCallback((animated = true) => {
@@ -1251,7 +1285,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
                               ? 'From MP3 · '
                               : selectedMp3.lyricsSource === 'sidecar' ? 'From LRC file · ' : 'Pasted · '}
                           {lyricLines.filter((line) => line.text.trim()).length} lines
-                          {' · '}{playerStatus.playing ? 'Pause to reorder' : 'Drag handles to reorder'}
+                          {' · '}{playerStatus.playing ? 'Pause to reorder' : 'Hold handles for 1 second to reorder'}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -1348,7 +1382,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
                               {...(dragResponder?.panHandlers ?? {})}
                               accessibilityRole="button"
                               accessibilityLabel={`Drag to reorder lyric line ${index + 1}`}
-                              accessibilityHint="Move this lyric line before or after another line"
+                              accessibilityHint="Press and hold for 1 second, then drag this lyric line before or after another line"
                               style={{
                                 width: 34,
                                 height: 36,
@@ -1366,7 +1400,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
                               />
                             </View>
                           ) : null}
-                          {line.text.trim() ? (
+                          {line.text.trim() && !playerStatus.playing ? (
                             <TouchableOpacity
                               onPress={() => setLineEditor({ lineId: line.id, text: line.text })}
                               accessibilityRole="button"
@@ -1377,7 +1411,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
                               <ThemedIonicons name="create-outline" size={16} color={colors.secondaryText} />
                             </TouchableOpacity>
                           ) : null}
-                          {line.text.trim() ? (
+                          {line.text.trim() && !playerStatus.playing ? (
                             <TouchableOpacity
                               onPress={() => confirmDeleteLine(line)}
                               accessibilityRole="button"
@@ -1693,8 +1727,9 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setLineEditor({ lineId: null, text: '' })}
-              disabled={!selectedMp3}
+              disabled={!selectedMp3 || playerStatus.playing}
               accessibilityRole="button"
+              accessibilityState={{ disabled: !selectedMp3 || playerStatus.playing }}
               accessibilityLabel="Add lyric line"
               style={{
                 flex: 1,
@@ -1702,16 +1737,18 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
                 minHeight: 44,
                 paddingHorizontal: 4,
                 borderRadius: 14,
-                backgroundColor: secondaryButtonBackground,
+                backgroundColor: playerStatus.playing
+                  ? (isDark ? '#262629' : '#E5E5EA')
+                  : secondaryButtonBackground,
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 2,
-                opacity: selectedMp3 ? 1 : 0.45,
+                opacity: !selectedMp3 || playerStatus.playing ? 0.5 : 1,
               }}
             >
-              <ThemedIonicons name="add" size={15} color="#FA5265" />
-              <Text numberOfLines={1} style={{ color: '#FA5265', fontSize: 11, fontWeight: '700', flexShrink: 1 }}>
+              <ThemedIonicons name="add" size={15} color={playerStatus.playing ? colors.secondaryText : '#FA5265'} />
+              <Text numberOfLines={1} style={{ color: playerStatus.playing ? colors.secondaryText : '#FA5265', fontSize: 11, fontWeight: '700', flexShrink: 1 }}>
                 Add line
               </Text>
             </TouchableOpacity>

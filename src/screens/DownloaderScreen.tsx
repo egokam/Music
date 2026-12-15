@@ -52,7 +52,7 @@ type LocalAudioSelection = {
   added: boolean;
 };
 
-const localAudioExtension = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
+const localAudioExtension = /\.(mp3)$/i;
 
 const supportedAudioExtension = (url: URL) => /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(url.pathname);
 
@@ -679,7 +679,7 @@ export const DownloaderScreen = ({
     setMessage('');
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: 'audio/*',
+        type: 'audio/mpeg',
         multiple: false,
         copyToCacheDirectory: true,
       });
@@ -687,7 +687,7 @@ export const DownloaderScreen = ({
       const asset = result.assets[0];
       const extensionMatch = asset.name.match(localAudioExtension);
       if (!extensionMatch) {
-        setError('Choose an MP3, M4A, AAC, WAV, FLAC, OGG, or OPUS audio file.');
+        setError('Choose an MP3 audio file.');
         return;
       }
 
@@ -768,7 +768,7 @@ export const DownloaderScreen = ({
             </TouchableOpacity>
           )}
           <TouchableOpacity
-            onPress={() => Alert.alert('Downloader', 'Track accepts Spotify links and shows the available download options. File imports MP3, M4A, AAC, WAV, FLAC, OGG, and OPUS audio from your device.')}
+            onPress={() => Alert.alert('Downloader', 'Track accepts Spotify links and shows the available download options. File imports MP3 audio from your device.')}
             accessibilityRole="button"
             accessibilityLabel="About downloader"
             style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#1C1C1E', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', alignItems: 'center', justifyContent: 'center' }}
@@ -784,7 +784,7 @@ export const DownloaderScreen = ({
           >
             <Text style={{ color: 'white', fontSize: 37, lineHeight: 44, fontWeight: '800' }}>Downloader</Text>
             <Text style={{ color: '#A1A1A6', fontSize: 15, lineHeight: 21, marginTop: -10 }}>
-              {mode === 'track' ? 'Paste a Spotify link to see the available track downloads.' : 'Choose an audio file to preview its details and add it to your library.'}
+              {mode === 'track' ? 'Paste a Spotify link to see the available track downloads.' : 'Choose an MP3 file to preview its details and add it to your library.'}
             </Text>
 
             <GestureDetector gesture={tabPan}>
@@ -852,12 +852,12 @@ export const DownloaderScreen = ({
                   onPress={() => void chooseAudioFile()}
                   disabled={Boolean(busy)}
                   accessibilityRole="button"
-                  accessibilityLabel={selectedAudio ? 'Choose another audio file' : 'Import an audio file'}
+                  accessibilityLabel={selectedAudio ? 'Choose another MP3 file' : 'Import an MP3 file'}
                   style={{ minHeight: 58, borderRadius: 999, borderWidth: 1, borderColor: '#38383D', backgroundColor: '#1C1C1E', flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.65 : 1 }}
                 >
                   {busy === 'inspecting-file' ? <ActivityIndicator color="#FA5265" /> : <ThemedIonicons name="folder-open-outline" size={20} color="#FA5265" />}
                   <Text style={{ color: 'white', fontSize: 16, fontWeight: '700' }}>
-                    {busy === 'inspecting-file' ? 'Reading audio details…' : selectedAudio ? 'Choose another file' : 'Import audio file'}
+                    {busy === 'inspecting-file' ? 'Reading MP3 details…' : selectedAudio ? 'Choose another MP3' : 'Import MP3 file'}
                   </Text>
                 </TouchableOpacity>
 

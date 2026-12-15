@@ -1794,8 +1794,12 @@ function AppContent() {
   }, []);
 
   const importLocalFile = useCallback(async () => {
-    const picked = await File.pickFileAsync({ mimeTypes: 'audio/*' });
+    const picked = await File.pickFileAsync({ mimeTypes: 'audio/mpeg' });
     if (picked.canceled || !picked.result) return null;
+    if (!picked.result.name.toLowerCase().endsWith('.mp3')) {
+      Alert.alert('Unsupported file', 'Only MP3 files can be imported.');
+      return null;
+    }
     const title = picked.result.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
     return importLocalAudioFile(picked.result.uri, title, 'Unknown artist');
   }, [importLocalAudioFile]);

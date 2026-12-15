@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ElementRef, type ReactElement } from 'react';
 import { ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, useAppearanceTheme } from '../../contexts/AppearanceThemeContext';
 import {
   Animated,
   Alert,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -26,7 +27,6 @@ import type { PlaylistSummary, Track } from '../../types';
 import { getMusicApiHeaders, type TrackEditChanges } from '../../services/MusicCatalogService';
 import { MusicCatalogService } from '../../services/MusicCatalogService';
 import type { SongMenuAnchor } from './SongListItem';
-import { NativeBackButton } from './SongsHeader';
 
 type TrackActionsSheetProps = {
   track: Track | null;
@@ -261,6 +261,7 @@ const Field = ({
   multiline = false,
   placeholder,
   autoCapitalize = 'sentences',
+  showSelectAll = false,
 }: {
   label: string;
   value: string;
@@ -268,14 +269,38 @@ const Field = ({
   multiline?: boolean;
   placeholder?: string;
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  showSelectAll?: boolean;
 }) => {
   const { colors } = useAppearanceTheme();
+  const inputRef = useRef<ElementRef<typeof TextInput> | null>(null);
+  const [selection, setSelection] = useState<{ start: number; end: number } | undefined>();
+
   return (
     <View style={{ marginTop: 15 }}>
-      <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '700', marginBottom: 7 }}>{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 7 }}>
+        <Text style={{ flex: 1, color: colors.secondaryText, fontSize: 13, fontWeight: '700' }}>{label}</Text>
+        {showSelectAll ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Select all embedded lyrics"
+            disabled={!value.length}
+            onPress={() => {
+              inputRef.current?.focus();
+              setSelection({ start: 0, end: value.length });
+            }}
+            hitSlop={8}
+            style={{ paddingVertical: 2, opacity: value.length ? 1 : 0.45 }}
+          >
+            <Text style={{ color: '#FA243C', fontSize: 12, fontWeight: '700' }}>Select all</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
       <TextInput
+        ref={showSelectAll ? inputRef : undefined}
         value={value}
         onChangeText={onChangeText}
+        selection={showSelectAll ? selection : undefined}
+        onSelectionChange={showSelectAll ? (event) => setSelection(event.nativeEvent.selection) : undefined}
         placeholder={placeholder}
         placeholderTextColor={colors.mutedText}
         autoCapitalize={autoCapitalize}
@@ -327,6 +352,7 @@ export const TrackActionsSheet = ({
   const lyricsTouched = useRef(false);
   const [playlistName, setPlaylistName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [keyboardScreenY, setKeyboardScreenY] = useState<number | null>(null);
   const [cardOpacity] = useState(() => new Animated.Value(0));
   const [cardScale] = useState(() => new Animated.Value(0.001));
   const [backdropOpacity] = useState(() => new Animated.Value(0));
@@ -344,6 +370,12 @@ export const TrackActionsSheet = ({
   const actionMenuHeight = playlistMode ? 188 : 246;
   const expandedMenuHeight = Math.round(windowHeight * 0.76);
   const expandedMenuTop = Math.max(54, (windowHeight - expandedMenuHeight) / 2);
+  const editSheetTop = keyboardScreenY === null
+    ? expandedMenuTop
+    : Math.min(expandedMenuTop, Math.max(12, keyboardScreenY - 230));
+  const editSheetHeight = keyboardScreenY === null
+    ? expandedMenuHeight
+    : Math.max(180, Math.min(expandedMenuHeight, keyboardScreenY - editSheetTop - 12));
   const initialPageIsExpanded = initialPage !== 'actions';
   const preferredTop = safeAnchor.y + safeAnchor.height + 8;
   const actionMenuTop = Math.max(54, Math.min(
@@ -370,6 +402,31 @@ export const TrackActionsSheet = ({
   const transitioningPage = useRef(false);
 
   useEffect(() => {
+    if (!visible || page !== 'edit') return;
+
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSubscription = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardScreenY(event.endCoordinates.screenY);
+    });
+    const hideSubscription = Keyboard.addListener(hideEvent, () => setKeyboardScreenY(null));
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [page, visible]);
+
+  useEffect(() => {
+    if (!visible || page !== 'edit' || transitioningPage.current || dismissing.current) return;
+
+    Animated.parallel([
+      Animated.timing(animatedTop, { toValue: editSheetTop, duration: 220, useNativeDriver: false }),
+      Animated.timing(animatedHeight, { toValue: editSheetHeight, duration: 220, useNativeDriver: false }),
+    ]).start();
+  }, [animatedHeight, animatedTop, editSheetHeight, editSheetTop, page, visible]);
+
+  useEffect(() => {
     if (!visible) return;
     dismissing.current = false;
     cardOpacity.setValue(0);
@@ -385,6 +442,8 @@ export const TrackActionsSheet = ({
   const dismiss = () => {
     if (dismissing.current) return;
     dismissing.current = true;
+    Keyboard.dismiss();
+    setKeyboardScreenY(null);
     Animated.parallel([
       Animated.timing(cardOpacity, { toValue: 0, duration: 165, useNativeDriver: true }),
       Animated.spring(cardScale, { toValue: 0.001, damping: 22, stiffness: 300, mass: 0.55, useNativeDriver: true }),
@@ -396,6 +455,10 @@ export const TrackActionsSheet = ({
 
   const transitionToPage = (nextPage: SheetPage) => {
     if (transitioningPage.current || dismissing.current) return;
+    if (nextPage !== 'edit') {
+      Keyboard.dismiss();
+      setKeyboardScreenY(null);
+    }
     transitioningPage.current = true;
     Animated.timing(pageOpacity, { toValue: 0, duration: 80, useNativeDriver: true }).start(({ finished }) => {
       if (!finished) {
@@ -429,6 +492,7 @@ export const TrackActionsSheet = ({
     lyricsTouched.current = false;
     setLyrics('');
     setLyricsDirty(false);
+    setKeyboardScreenY(null);
     transitionToPage('edit');
   };
 
@@ -547,7 +611,10 @@ export const TrackActionsSheet = ({
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       statusBarTranslucent
     >
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        behavior={page === 'edit' ? undefined : Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+        style={{ flex: 1 }}
+      >
         <Animated.View
           pointerEvents="none"
           style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: backdropDimOpacity }]}
@@ -606,18 +673,14 @@ export const TrackActionsSheet = ({
                 </View>
               )
             ) : (
-              Platform.OS === 'ios' ? (
-                <NativeBackButton
-                  onPress={() => transitionToPage('actions')}
-                  accessibilityLabel="Back to track options"
-                  size={34}
-                  style={{ height: 40 }}
-                />
-              ) : (
-                <TouchableOpacity onPress={() => transitionToPage('actions')} accessibilityLabel="Back to track options" style={{ width: 34, height: 40, justifyContent: 'center' }}>
-                  <ThemedIonicons name="chevron-back" size={22} color="white" />
-                </TouchableOpacity>
-              )
+              <TouchableOpacity
+                onPress={() => transitionToPage('actions')}
+                accessibilityRole="button"
+                accessibilityLabel="Back to track options"
+                style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}
+              >
+                <ThemedIonicons name="arrow-back" size={21} color={colors.text} />
+              </TouchableOpacity>
             )}
             <View style={{ flex: 1, minWidth: 0, marginLeft: 9 }}>
               <Text numberOfLines={1} style={{ color: 'white', fontSize: 14, fontWeight: '700' }}>{heading}</Text>
@@ -708,60 +771,68 @@ export const TrackActionsSheet = ({
             ) : null}
 
             {page === 'edit' ? (
-              <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 14 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                <Field label="Title" value={title} onChangeText={setTitle} />
-                <Field label="Artist" value={artist} onChangeText={setArtist} />
-                <Field label="Album" value={album} onChangeText={setAlbum} />
-                <View style={{ marginTop: 16 }}>
-                  <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '700', marginBottom: 7 }}>Artwork</Text>
-                  <TouchableOpacity
-                    onPress={() => void chooseArtwork()}
-                    disabled={busy || choosingArtwork || !localTrack}
-                    accessibilityRole="button"
-                    accessibilityLabel={visibleArtworkUri ? 'Replace track artwork' : 'Add track artwork'}
-                    style={{
-                      minHeight: 88,
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      padding: 8,
-                      borderRadius: 16,
-                      backgroundColor: colors.raisedSurface,
-                      opacity: busy || !localTrack ? 0.55 : 1,
-                    }}
-                  >
-                    <View style={{ width: 72, height: 72, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
-                      {visibleArtworkUri ? (
-                        <Image source={{ uri: visibleArtworkUri }} style={{ width: '100%', height: '100%' }} />
-                      ) : (
-                        <ThemedIonicons name="musical-notes-outline" size={27} color={colors.secondaryText} />
-                      )}
-                      <View style={{ position: 'absolute', right: 4, bottom: 4, width: 25, height: 25, borderRadius: 13, backgroundColor: '#FA243C', alignItems: 'center', justifyContent: 'center' }}>
-                        {choosingArtwork ? <ActivityIndicator size="small" color="white" /> : <ThemedIonicons name="camera" size={14} color="white" />}
+              <View style={{ flex: 1 }}>
+                <ScrollView
+                  style={{ flex: 1 }}
+                  contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 14 }}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                >
+                  <Field label="Title" value={title} onChangeText={setTitle} />
+                  <Field label="Artist" value={artist} onChangeText={setArtist} />
+                  <Field label="Album" value={album} onChangeText={setAlbum} />
+                  <View style={{ marginTop: 16 }}>
+                    <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '700', marginBottom: 7 }}>Artwork</Text>
+                    <TouchableOpacity
+                      onPress={() => void chooseArtwork()}
+                      disabled={busy || choosingArtwork || !localTrack}
+                      accessibilityRole="button"
+                      accessibilityLabel={visibleArtworkUri ? 'Replace track artwork' : 'Add track artwork'}
+                      style={{
+                        minHeight: 88,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        padding: 8,
+                        borderRadius: 16,
+                        backgroundColor: colors.raisedSurface,
+                        opacity: busy || !localTrack ? 0.55 : 1,
+                      }}
+                    >
+                      <View style={{ width: 72, height: 72, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
+                        {visibleArtworkUri ? (
+                          <Image source={{ uri: visibleArtworkUri }} style={{ width: '100%', height: '100%' }} />
+                        ) : (
+                          <ThemedIonicons name="musical-notes-outline" size={27} color={colors.secondaryText} />
+                        )}
+                        <View style={{ position: 'absolute', right: 4, bottom: 4, width: 25, height: 25, borderRadius: 13, backgroundColor: '#FA243C', alignItems: 'center', justifyContent: 'center' }}>
+                          {choosingArtwork ? <ActivityIndicator size="small" color="white" /> : <ThemedIonicons name="camera" size={14} color="white" />}
+                        </View>
                       </View>
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
-                      <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }} numberOfLines={1}>Album artwork</Text>
-                      <Text style={{ color: colors.secondaryText, fontSize: 13, marginTop: 4 }} numberOfLines={2}>
-                        {localTrack
-                          ? visibleArtworkUri ? 'Tap the cover to replace it' : 'Tap to add a cover image'
-                          : 'Save this track to your library to change its artwork'}
-                      </Text>
-                    </View>
-                    <ThemedIonicons name="chevron-forward" size={17} color={colors.mutedText} />
-                  </TouchableOpacity>
-                </View>
-                <Field
-                  label="Embedded lyrics · TTML, synced LRC or plain text"
-                  value={lyrics}
-                  onChangeText={(value) => {
-                    lyricsTouched.current = true;
-                    setLyrics(value);
-                    setLyricsDirty(true);
-                  }}
-                  multiline
-                  placeholder="Paste [mm:ss.xx] lyric lines or plain lyrics"
-                />
-                <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+                      <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
+                        <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }} numberOfLines={1}>Album artwork</Text>
+                        <Text style={{ color: colors.secondaryText, fontSize: 13, marginTop: 4 }} numberOfLines={2}>
+                          {localTrack
+                            ? visibleArtworkUri ? 'Tap the cover to replace it' : 'Tap to add a cover image'
+                            : 'Save this track to your library to change its artwork'}
+                        </Text>
+                      </View>
+                      <ThemedIonicons name="chevron-forward" size={17} color={colors.mutedText} />
+                    </TouchableOpacity>
+                  </View>
+                  <Field
+                    label="Embedded lyrics · TTML, synced LRC or plain text"
+                    value={lyrics}
+                    onChangeText={(value) => {
+                      lyricsTouched.current = true;
+                      setLyrics(value);
+                      setLyricsDirty(true);
+                    }}
+                    multiline
+                    placeholder="Paste [mm:ss.xx] lyric lines or plain lyrics"
+                    showSelectAll
+                  />
+                </ScrollView>
+                <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 14 }}>
                   <TouchableOpacity onPress={dismiss} style={{ flex: 1, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raisedSurface }}>
                     <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Discard</Text>
                   </TouchableOpacity>
@@ -773,7 +844,7 @@ export const TrackActionsSheet = ({
                     {busy ? <ActivityIndicator color="white" /> : <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>Save</Text>}
                   </TouchableOpacity>
                 </View>
-              </ScrollView>
+              </View>
             ) : null}
 
             {page === 'playlist' ? (
