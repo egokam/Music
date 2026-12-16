@@ -77,12 +77,12 @@ const TRACK_PAGE_HTML = `
   <html lang="en">
     <head>
       <meta charset="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
       <meta name="color-scheme" content="__NATIVE_COLOR_SCHEME__" />
       <link rel="stylesheet" href="https://spotimate.app/css/style.min.css?v=1.5" />
       <style>
         :root { color-scheme: __NATIVE_COLOR_SCHEME__; --native-page-background: __NATIVE_PAGE_BACKGROUND__; --native-primary-text: __NATIVE_PRIMARY_TEXT__; --native-white: __NATIVE_WHITE__; --native-input-background: __NATIVE_INPUT_BACKGROUND__; --native-input-border: __NATIVE_INPUT_BORDER__; --native-input-focus-border: __NATIVE_INPUT_FOCUS_BORDER__; background: var(--native-page-background); }
-        * { box-sizing: border-box; }
+        * { box-sizing: border-box; touch-action: manipulation; }
         html, body { width: 100%; min-height: 100%; margin: 0; background: var(--native-page-background) !important; color: var(--native-primary-text) !important; }
         body { padding: 0 18px 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important; font-size: 16px; line-height: 1.45; }
         .track-page { width: 100%; max-width: 620px; height: auto !important; min-height: 0 !important; margin: 0 auto; }
@@ -95,7 +95,7 @@ const TRACK_PAGE_HTML = `
         .input-url-box .control-btn { display: flex !important; flex-direction: column !important; width: 100% !important; gap: 10px !important; }
         .input-url-box #paste, .input-url-box #clear { display: none !important; }
         .input-url-box .button.is-download { display: flex !important; align-items: center; justify-content: center; gap: 10px; width: 100% !important; min-height: 62px !important; padding: 0 20px !important; border: 0 !important; border-radius: 999px !important; background: #F62442 !important; color: var(--native-white) !important; font: inherit !important; font-size: 18px !important; font-weight: 750 !important; box-shadow: none !important; }
-        .download-mark { display: inline-flex; width: 24px; height: 24px; flex: 0 0 auto; }
+        .search-mark { display: inline-flex; width: 24px; height: 24px; flex: 0 0 auto; }
         .input-url-box .button.is-download:disabled { opacity: .62; }
         .progress-url { position: static !important; display: none !important; width: 100% !important; height: auto !important; min-height: 22px; inset: auto !important; z-index: auto !important; visibility: visible !important; justify-content: flex-start !important; align-items: center !important; gap: 10px; padding: 8px 2px !important; background: transparent !important; color: #A1A1A6 !important; }
         .progress-url.active { display: flex !important; }
@@ -143,6 +143,22 @@ const TRACK_PAGE_HTML = `
         #download-info .sm-preview svg { width: 17px !important; height: 17px !important; color: var(--native-white) !important; }
         #download-info .sm-preview[data-native-downloading="true"] > [data-preview-icon] { opacity: 0 !important; }
         #download-info .sm-preview[data-native-downloading="true"]::after { content: ""; position: absolute; z-index: 2; width: 34px; height: 34px; border: 3px solid rgba(255,255,255,.3); border-top-color: var(--native-white); border-right-color: var(--native-white); border-radius: 50%; background: rgba(28,28,30,.72); animation: spin .75s linear infinite; }
+        #download-info.native-search-results { position: relative !important; display: block !important; width: 100% !important; min-height: 0 !important; margin: 20px 0 0 !important; padding: 0 0 8px !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: #F5F5F7 !important; box-shadow: none !important; }
+        #download-info .native-search-results { position: relative !important; display: block !important; width: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 0 8px !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: #F5F5F7 !important; box-shadow: none !important; }
+        #download-info.native-search-results *, #download-info .native-search-results * { box-sizing: border-box !important; }
+        #download-info .native-search-heading { display: block !important; margin: 16px 0 8px !important; padding: 0 !important; border: 0 !important; background: transparent !important; color: #F5F5F7 !important; font-size: 22px !important; font-weight: 750 !important; line-height: 1.25 !important; text-align: left !important; }
+        #download-info .native-search-row { position: relative !important; display: block !important; width: 100% !important; min-width: 0 !important; min-height: 72px !important; margin: 0 !important; padding: 13px 108px 12px 8px !important; border: 0 !important; border-bottom: 1px solid #48484A !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
+        #download-info .native-search-row img, #download-info .native-search-row figure { display: none !important; }
+        #download-info .native-search-row .native-search-title { display: block !important; max-width: 100% !important; margin: 0 !important; overflow: hidden !important; color: #F5F5F7 !important; font-size: 18px !important; font-weight: 700 !important; line-height: 1.3 !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        #download-info .native-search-row .native-search-artist, #download-info .native-search-row [class*="artist"], #download-info .native-search-row [class*="subtitle"], #download-info .native-search-row small { display: block !important; max-width: 100% !important; margin: 3px 0 0 !important; overflow: hidden !important; color: #8E8E93 !important; font-size: 16px !important; font-weight: 500 !important; line-height: 1.3 !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+        #download-info .native-search-row .native-search-action-form { position: absolute !important; top: 50% !important; right: 8px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; width: auto !important; min-width: 96px !important; margin: 0 !important; padding: 0 !important; transform: translateY(-50%) !important; background: transparent !important; }
+        #download-info .native-search-row .native-search-download { position: absolute !important; top: 50% !important; right: 8px !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; width: auto !important; min-width: 96px !important; height: 40px !important; min-height: 40px !important; margin: 0 !important; padding: 0 14px !important; border: 0 !important; border-radius: 999px !important; background: #F62442 !important; color: #FFFFFF !important; font-size: 14px !important; font-weight: 700 !important; line-height: 1 !important; white-space: nowrap !important; box-shadow: none !important; transform: translateY(-50%) !important; }
+        #download-info .native-search-row .native-search-download svg { display: none !important; }
+        #download-info .native-download-progress { display: flex !important; align-items: center !important; gap: 9px !important; width: 100% !important; min-height: 16px !important; margin: 8px 0 0 !important; padding: 0 !important; background: transparent !important; }
+        #download-info .native-download-progress[hidden] { display: none !important; }
+        #download-info .native-download-progress-track { display: block !important; flex: 1 1 auto !important; height: 6px !important; min-width: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; border: 0 !important; border-radius: 999px !important; background: #39393D !important; }
+        #download-info .native-download-progress-fill { display: block !important; width: 0; height: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: inherit !important; background: #F62442 !important; transition: width 140ms linear !important; }
+        #download-info .native-download-progress-label { display: block !important; flex: 0 0 36px !important; width: 36px !important; margin: 0 !important; padding: 0 !important; background: transparent !important; color: #A1A1A6 !important; font-size: 12px !important; font-weight: 650 !important; line-height: 1 !important; text-align: right !important; white-space: nowrap !important; }
         #download-info [data-native-hidden-progress] { display: none !important; }
         .cf-turnstile { margin-top: 8px; }
         ::selection { background: #F62442; color: var(--native-white); }
@@ -167,7 +183,7 @@ const TRACK_PAGE_HTML = `
             <div class="control control-btn">
               <button class="button is-paste" id="paste" type="button" onclick="onPaste()">Paste from clipboard</button>
               <button class="button is-paste" id="clear" type="button" onclick="onClear()" style="display:none">Clear link</button>
-              <button class="button is-download" type="submit"><svg class="download-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 6.5v10m0 0 4-4m-4 4-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></button>
+              <button class="button is-download" type="submit"><svg class="search-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="2"/><path d="m16 16 4.2 4.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Search</span></button>
             </div>
             <div class="progress-url"><div class="spinner"></div></div>
           </form>
@@ -361,21 +377,478 @@ const webAudioLinkBridge = `
           card.insertBefore(backdrop, card.firstChild);
         }
       }
+
+      var nativeResults = Array.from(root.children).find(function (element) {
+        return element.getAttribute('data-native-search-layout') === 'flat';
+      }) || null;
+      var searchHeading = nativeResults
+        ? nativeResults.querySelector('[data-native-search-results-heading]')
+        : root.querySelector('[data-native-search-results-heading]');
+      var searchHeadingText = '';
+      if (!searchHeading) {
+        Array.from(root.querySelectorAll('h1, h2, h3, h4, p, span, strong, div')).forEach(function (element) {
+          var text = (element.innerText || element.textContent || '').trim();
+          if (text.toLowerCase().indexOf('search results for:') === -1) return;
+          if (!searchHeading || text.length < searchHeadingText.length) {
+            searchHeading = element;
+            searchHeadingText = text;
+          }
+        });
+      }
+      if (searchHeading) {
+        var searchCard = searchHeading;
+        while (searchCard.parentElement && searchCard.parentElement !== root) searchCard = searchCard.parentElement;
+        if (searchCard === searchHeading && searchCard.parentElement === root) searchCard = root;
+        root.style.setProperty('position', 'static', 'important');
+        root.style.setProperty('left', 'auto', 'important');
+        root.style.setProperty('transform', 'none', 'important');
+        root.style.setProperty('width', '100%', 'important');
+        root.style.setProperty('max-width', 'none', 'important');
+        root.style.setProperty('margin-left', '0', 'important');
+        root.style.setProperty('margin-right', '0', 'important');
+        root.style.setProperty('overflow', 'visible', 'important');
+        searchCard.classList.add('native-search-results');
+        searchCard.style.setProperty('background', 'transparent', 'important');
+        searchCard.style.setProperty('background-image', 'none', 'important');
+        searchCard.style.setProperty('color', '#F5F5F7', 'important');
+        searchCard.style.setProperty('border', '0', 'important');
+        searchCard.style.setProperty('box-shadow', 'none', 'important');
+        searchCard.style.setProperty('position', 'static', 'important');
+        searchCard.style.setProperty('left', 'auto', 'important');
+        searchCard.style.setProperty('transform', 'none', 'important');
+        searchCard.style.setProperty('width', '100%', 'important');
+        searchCard.style.setProperty('max-width', 'none', 'important');
+        searchCard.style.setProperty('margin-left', '0', 'important');
+        searchCard.style.setProperty('margin-right', '0', 'important');
+
+        function expandResultsPath(element) {
+          var ancestor = element.parentElement;
+          while (ancestor && ancestor !== root) {
+            ancestor.style.setProperty('width', '100%', 'important');
+            ancestor.style.setProperty('max-width', 'none', 'important');
+            ancestor.style.setProperty('min-width', '0', 'important');
+            ancestor.style.setProperty('margin-left', '0', 'important');
+            ancestor.style.setProperty('margin-right', '0', 'important');
+            ancestor.style.setProperty('overflow', 'visible', 'important');
+            ancestor.style.setProperty('flex', '1 1 100%', 'important');
+            ancestor.style.setProperty('grid-column', '1 / -1', 'important');
+            ancestor = ancestor.parentElement;
+          }
+        }
+
+        searchHeading.classList.add('native-search-heading');
+        searchHeading.setAttribute('data-native-search-results-heading', 'true');
+        if (searchHeading.textContent.trim() !== 'Results') searchHeading.textContent = 'Results';
+        searchHeading.style.setProperty('position', 'static', 'important');
+        searchHeading.style.setProperty('left', 'auto', 'important');
+        searchHeading.style.setProperty('transform', 'none', 'important');
+        searchHeading.style.setProperty('width', '100%', 'important');
+        searchHeading.style.setProperty('max-width', 'none', 'important');
+        searchHeading.style.setProperty('margin-left', '0', 'important');
+        searchHeading.style.setProperty('margin-right', '0', 'important');
+        expandResultsPath(searchHeading);
+
+        var searchActionSelector = 'a, button, input[type="button"], input[type="submit"]';
+        function isSearchDownloadAction(control) {
+          var label = (control.value || control.getAttribute('aria-label') || control.textContent || '')
+            .replace(/\\s+/g, ' ').trim();
+          return /^download(?:\\s|$)/i.test(label);
+        }
+        function containsSearchDownloadAction(element) {
+          if (element.matches && element.matches(searchActionSelector) && isSearchDownloadAction(element)) return true;
+          return Array.from(element.querySelectorAll(searchActionSelector)).some(isSearchDownloadAction);
+        }
+        function containsSearchGraphic(element) {
+          return (element.matches && element.matches('img, svg, i, canvas, [role="img"]'))
+            || !!element.querySelector('img, svg, i, canvas, [role="img"]');
+        }
+        var headingBranch = searchHeading;
+        var decorativeVisual = null;
+        while (headingBranch && headingBranch !== root && !decorativeVisual) {
+          var previous = headingBranch.previousElementSibling;
+          while (previous && !decorativeVisual) {
+            var previousText = (previous.innerText || '').trim();
+            if (!previousText && !containsSearchDownloadAction(previous) && containsSearchGraphic(previous)) {
+              decorativeVisual = previous;
+              var visualParent = decorativeVisual.parentElement;
+              while (visualParent && visualParent !== root) {
+                var parentText = (visualParent.innerText || '').trim();
+                if (visualParent.contains(searchHeading) || parentText || containsSearchDownloadAction(visualParent)) break;
+                decorativeVisual = visualParent;
+                visualParent = visualParent.parentElement;
+              }
+              break;
+            }
+            previous = previous.previousElementSibling;
+          }
+          headingBranch = headingBranch.parentElement;
+        }
+        var headingTop = searchHeading.getBoundingClientRect().top;
+        var largestDecorativeGraphic = null;
+        var largestDecorativeGraphicArea = 0;
+        Array.from(root.querySelectorAll('div, section, article, figure, span, img, svg, i, canvas, [role="img"]')).forEach(function (element) {
+          if (element === searchHeading || element.contains(searchHeading)
+            || element.classList.contains('native-search-row') || element.closest('.native-search-row')
+            || containsSearchDownloadAction(element)) return;
+          var bounds = element.getBoundingClientRect();
+          if (bounds.width < 100 || bounds.height < 100 || bounds.bottom > headingTop + 12) return;
+          if ((element.innerText || '').trim()) return;
+          if (!element.matches('img, svg, i, canvas, [role="img"]')
+            && !element.querySelector('img, svg, i, canvas, [role="img"]')) return;
+          var area = bounds.width * bounds.height;
+          if (area > largestDecorativeGraphicArea) {
+            largestDecorativeGraphic = element;
+            largestDecorativeGraphicArea = area;
+          }
+        });
+        if (largestDecorativeGraphic) {
+          largestDecorativeGraphic.style.setProperty('display', 'none', 'important');
+        }
+        if (decorativeVisual) decorativeVisual.style.setProperty('display', 'none', 'important');
+
+        var searchActions = Array.from(root.querySelectorAll(searchActionSelector)).filter(isSearchDownloadAction);
+        var searchRows = [];
+        searchActions.forEach(function (control) {
+          var current = control.parentElement;
+          var row = null;
+          while (current && current !== root) {
+            var parent = current.parentElement;
+            var currentText = (current.innerText || current.textContent || '').replace(/\\s+/g, ' ').trim();
+            var currentActions = Array.from(current.querySelectorAll(searchActionSelector)).filter(isSearchDownloadAction).length;
+            if (parent && currentActions === 1 && currentText.length > 18 && currentText.length < 260) {
+              var siblingResultCount = Array.from(parent.children).filter(function (sibling) {
+                return sibling !== current && containsSearchDownloadAction(sibling);
+              }).length;
+              if (siblingResultCount > 0 || searchActions.length === 1) {
+                row = current;
+                break;
+              }
+            }
+            current = parent;
+          }
+
+          if (row && row !== root && searchRows.indexOf(row) === -1) {
+            var rowList = row.parentElement;
+            if (rowList && rowList !== searchCard) {
+              if (rowList.style.getPropertyValue('display') === 'block'
+                && rowList.style.getPropertyPriority('display') === 'important') rowList.style.removeProperty('display');
+              rowList.style.setProperty('width', '100%', 'important');
+              rowList.style.setProperty('max-width', 'none', 'important');
+              rowList.style.setProperty('margin-left', '0', 'important');
+              rowList.style.setProperty('margin-right', '0', 'important');
+            }
+            expandResultsPath(row);
+            row.classList.add('native-search-row');
+            row.style.setProperty('position', 'relative', 'important');
+            row.style.setProperty('left', 'auto', 'important');
+            row.style.setProperty('transform', 'none', 'important');
+            row.style.setProperty('display', 'block', 'important');
+            row.style.setProperty('width', '100%', 'important');
+            row.style.setProperty('max-width', 'none', 'important');
+            row.style.setProperty('margin-left', '0', 'important');
+            row.style.setProperty('margin-right', '0', 'important');
+            row.style.setProperty('height', 'auto', 'important');
+            row.style.setProperty('max-height', 'none', 'important');
+            row.style.setProperty('min-height', '72px', 'important');
+            row.style.setProperty('padding', '13px 108px 12px 8px', 'important');
+            row.style.setProperty('border-bottom', '1px solid #48484A', 'important');
+            row.style.setProperty('background', 'transparent', 'important');
+            row.style.setProperty('box-shadow', 'none', 'important');
+            searchRows.push(row);
+
+            Array.from(row.childNodes).forEach(function (node) {
+              if (node.nodeType === 3 && /^\\s*\\d+\\s*[:.)]?\\s*$/.test(node.textContent || '')) node.textContent = '';
+            });
+            Array.from(row.querySelectorAll('span, small, p, div, strong, b')).forEach(function (element) {
+              var text = (element.innerText || element.textContent || '').trim();
+              if (/^\\d+\\s*[:.)]?$/.test(text) || text === ':') element.style.setProperty('display', 'none', 'important');
+            });
+            Array.from(row.querySelectorAll('img, figure')).forEach(function (artwork) {
+              artwork.style.setProperty('display', 'none', 'important');
+              var frame = artwork.parentElement;
+              if (frame && frame !== row && frame.childElementCount <= 1) frame.style.setProperty('display', 'none', 'important');
+            });
+
+            var titleElement = Array.from(row.querySelectorAll('a, strong, b, h1, h2, h3, h4'))
+              .find(function (element) {
+                var text = (element.innerText || element.textContent || '').trim();
+                return !element.closest('form') && !element.matches(searchActionSelector)
+                  && text.length > 1 && !/^\\d+\\s*[:.)]?$/.test(text);
+              });
+            if (titleElement) titleElement.classList.add('native-search-title');
+
+            var artistElement = Array.from(row.querySelectorAll('[data-track-artist], [data-artist], [class*="artist"], [class*="subtitle"]'))
+              .find(function (element) {
+                return (element.innerText || element.textContent || '').trim().length > 0
+                  && !element.closest('form') && !element.matches(searchActionSelector);
+              });
+            if (!artistElement) {
+              var textLeaves = Array.from(row.querySelectorAll('a, strong, b, h1, h2, h3, h4, p, span, small, time, div'))
+                .filter(function (element) {
+                  var text = (element.innerText || element.textContent || '').trim();
+                  if (text.length < 2 || /^\\d+\\s*[:.)]?$/.test(text)
+                    || element.closest('form') || element.matches(searchActionSelector)
+                    || element.closest('.native-search-download')) return false;
+                  return !Array.from(element.querySelectorAll('a, strong, b, h1, h2, h3, h4, p, span, small, time, div'))
+                    .some(function (child) { return (child.innerText || child.textContent || '').trim().length > 0; });
+                });
+              var titleLeafIndex = titleElement ? textLeaves.findIndex(function (element) {
+                return element === titleElement || element.contains(titleElement) || titleElement.contains(element);
+              }) : -1;
+              artistElement = titleLeafIndex >= 0
+                ? textLeaves.slice(titleLeafIndex + 1)[0]
+                : textLeaves[1];
+            }
+            if (artistElement && artistElement !== titleElement) artistElement.classList.add('native-search-artist');
+          }
+
+          control.classList.add('native-search-download');
+          if (!control.getAttribute('aria-label')) control.setAttribute('aria-label', 'Download track');
+          var actionForm = control.closest('form');
+          control.style.setProperty('display', 'inline-flex', 'important');
+          control.style.setProperty('align-items', 'center', 'important');
+          control.style.setProperty('justify-content', 'center', 'important');
+          control.style.setProperty('position', actionForm ? 'static' : 'absolute', 'important');
+          control.style.setProperty('transform', actionForm ? 'none' : 'translateY(-50%)', 'important');
+          if (!actionForm) {
+            control.style.setProperty('top', '50%', 'important');
+            control.style.setProperty('right', '8px', 'important');
+          }
+          control.style.setProperty('width', 'auto', 'important');
+          control.style.setProperty('min-width', '96px', 'important');
+          control.style.setProperty('height', '40px', 'important');
+          control.style.setProperty('min-height', '40px', 'important');
+          control.style.setProperty('margin', '0', 'important');
+          control.style.setProperty('padding', '0 14px', 'important');
+          control.style.setProperty('border', '0', 'important');
+          control.style.setProperty('border-radius', '999px', 'important');
+          control.style.setProperty('background', '#F62442', 'important');
+          control.style.setProperty('background-image', 'none', 'important');
+          control.style.setProperty('color', '#FFFFFF', 'important');
+          control.style.setProperty('font-size', '14px', 'important');
+          control.style.setProperty('font-weight', '700', 'important');
+          control.style.setProperty('line-height', '1', 'important');
+          control.style.setProperty('white-space', 'nowrap', 'important');
+          control.style.setProperty('overflow', 'visible', 'important');
+          if (actionForm) {
+            actionForm.classList.add('native-search-action-form');
+            actionForm.style.setProperty('position', 'absolute', 'important');
+            actionForm.style.setProperty('top', '50%', 'important');
+            actionForm.style.setProperty('right', '8px', 'important');
+            actionForm.style.setProperty('display', 'inline-flex', 'important');
+            actionForm.style.setProperty('align-items', 'center', 'important');
+            actionForm.style.setProperty('justify-content', 'center', 'important');
+            actionForm.style.setProperty('width', 'auto', 'important');
+            actionForm.style.setProperty('min-width', '96px', 'important');
+            actionForm.style.setProperty('margin', '0', 'important');
+            actionForm.style.setProperty('padding', '0', 'important');
+            actionForm.style.setProperty('transform', 'translateY(-50%)', 'important');
+            actionForm.style.setProperty('background', 'transparent', 'important');
+          }
+        });
+
+        if (!nativeResults && searchRows.length) {
+          var flatResults = document.createElement('div');
+          flatResults.className = 'native-search-results';
+          flatResults.setAttribute('data-native-search-layout', 'flat');
+          flatResults.style.setProperty('display', 'block', 'important');
+          flatResults.style.setProperty('width', '100%', 'important');
+          flatResults.style.setProperty('max-width', 'none', 'important');
+          flatResults.style.setProperty('margin', '0', 'important');
+          flatResults.style.setProperty('padding', '0 0 8px', 'important');
+          flatResults.style.setProperty('overflow', 'visible', 'important');
+          flatResults.appendChild(searchHeading);
+          searchRows.forEach(function (row) { flatResults.appendChild(row); });
+          while (root.firstChild) root.removeChild(root.firstChild);
+          root.appendChild(flatResults);
+          searchCard = flatResults;
+        }
+
+        Array.from(searchCard.querySelectorAll('div, section, article, figure, header, footer, ul, ol')).forEach(function (element) {
+          if (element.classList.contains('native-search-row') || element.closest('.native-download-progress')) return;
+          element.style.setProperty('background-color', 'transparent', 'important');
+          element.style.setProperty('background-image', 'none', 'important');
+          element.style.setProperty('box-shadow', 'none', 'important');
+        });
+        Array.from(searchCard.querySelectorAll('*')).forEach(function (element) {
+          if (element.closest('.native-search-download') || element.closest('.native-download-progress')) return;
+          var className = (element.getAttribute('class') || '').toLowerCase();
+          var artistText = element.hasAttribute('data-track-artist') || className.indexOf('artist') !== -1
+            || className.indexOf('subtitle') !== -1 || element.matches('small, time');
+          element.style.setProperty('color', artistText ? '#8E8E93' : '#F5F5F7', 'important');
+        });
+      }
     }
+    function restoreInlineStyle(element, property, value, priority) {
+      if (value) element.style.setProperty(property, value, priority || '');
+      else element.style.removeProperty(property);
+    }
+    function finishNativeSearchDownload(active) {
+      if (!active || active.finished) return;
+      active.finished = true;
+      if (active.progressUi) active.progressUi.hidden = true;
+      (active.progressObservers || []).forEach(function (observer) { observer.disconnect(); });
+      if (active.button) {
+        active.button.removeEventListener('click', active.cancelHandler, true);
+        if (active.button.isConnected) {
+          active.button.innerHTML = active.originalHtml;
+          if (active.originalType === null) active.button.removeAttribute('type');
+          else active.button.setAttribute('type', active.originalType);
+          if (active.originalAriaLabel === null) active.button.removeAttribute('aria-label');
+          else active.button.setAttribute('aria-label', active.originalAriaLabel);
+          restoreInlineStyle(active.button, 'width', active.originalWidth, active.originalWidthPriority);
+          restoreInlineStyle(active.button, 'min-width', active.originalMinWidth, active.originalMinWidthPriority);
+          restoreInlineStyle(active.button, 'max-width', active.originalMaxWidth, active.originalMaxWidthPriority);
+          active.button.disabled = false;
+        }
+      }
+      Array.from(document.querySelectorAll('.button.is-download')).forEach(function (button) { button.disabled = false; });
+      if (window.__nativeActiveDownload === active) window.__nativeActiveDownload = null;
+    }
+    (function patchTrackDownloadRequest() {
+      var prototype = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+      if (!prototype || prototype.__nativeTrackDownloadPatched) return;
+      var originalOpen = prototype.open;
+      var originalSend = prototype.send;
+      prototype.open = function (method, url) {
+        this.__nativeTrackDownloadUrl = String(url || '');
+        return originalOpen.apply(this, arguments);
+      };
+      prototype.send = function () {
+        var active = window.__nativeActiveDownload;
+        if (active && /\\/action\\/track(?:[?#]|$)/.test(this.__nativeTrackDownloadUrl || '')) {
+          active.xhr = this;
+          this.addEventListener('loadend', function () { finishNativeSearchDownload(active); }, { once: true });
+        }
+        return originalSend.apply(this, arguments);
+      };
+      prototype.__nativeTrackDownloadPatched = true;
+    })();
+
     document.addEventListener('submit', function (event) {
       var form = event.target;
       if (!form || !form.matches || !form.matches('form[name="submitapurl"]')) return;
       var preview = form.closest('[data-single-preview]')
         || document.querySelector('#download-info [data-single-preview]');
-      if (!preview || preview.closest('.sm-collection')) return;
-      var playButton = preview.querySelector('[data-preview]');
+      var playButton = preview && !preview.closest('.sm-collection') ? preview.querySelector('[data-preview]') : null;
       if (playButton) playButton.setAttribute('data-native-downloading', 'true');
       var progressId = (form.dataset.progressBar || '').replace(/^progress/, '');
       if (progressId) {
         var progressSection = document.getElementById('process-section' + progressId);
-        if (progressSection) progressSection.setAttribute('data-native-hidden-progress', 'true');
+        var progressBar = document.getElementById('process-load' + progressId);
         var alertWrap = document.getElementById('alert' + progressId);
         alertWrap = alertWrap && alertWrap.closest('.alert-box');
+        var row = form.closest('.native-search-row');
+        var button = form.querySelector('.native-search-download') || form.querySelector('.button.is-download');
+        if (row && button) {
+          if (progressBar) {
+            if (progressSection) progressSection.setAttribute('data-native-hidden-progress', 'true');
+            progressBar.setAttribute('data-native-hidden-progress', 'true');
+          }
+          var progressUi = progressBar && row.querySelector('.native-download-progress');
+          if (progressBar && !progressUi) {
+            progressUi = document.createElement('div');
+            progressUi.className = 'native-download-progress';
+            progressUi.setAttribute('role', 'progressbar');
+            progressUi.setAttribute('aria-label', 'Download progress');
+            progressUi.setAttribute('aria-valuemin', '0');
+            progressUi.setAttribute('aria-valuemax', '100');
+            var track = document.createElement('div');
+            track.className = 'native-download-progress-track';
+            var fill = document.createElement('div');
+            fill.className = 'native-download-progress-fill';
+            var label = document.createElement('span');
+            label.className = 'native-download-progress-label';
+            track.appendChild(fill);
+            progressUi.appendChild(track);
+            progressUi.appendChild(label);
+            row.appendChild(progressUi);
+          }
+          if (progressUi) progressUi.hidden = false;
+
+          var fixedButtonWidth = button.getBoundingClientRect().width || 96;
+          var active = {
+            button: button,
+            row: row,
+            xhr: null,
+            progressUi: progressUi,
+            progressObservers: [],
+            originalHtml: button.innerHTML,
+            originalType: button.getAttribute('type'),
+            originalAriaLabel: button.getAttribute('aria-label'),
+            originalWidth: button.style.getPropertyValue('width'),
+            originalWidthPriority: button.style.getPropertyPriority('width'),
+            originalMinWidth: button.style.getPropertyValue('min-width'),
+            originalMinWidthPriority: button.style.getPropertyPriority('min-width'),
+            originalMaxWidth: button.style.getPropertyValue('max-width'),
+            originalMaxWidthPriority: button.style.getPropertyPriority('max-width'),
+            finished: false,
+          };
+          if (progressBar) {
+            var progressFill = progressUi.querySelector('.native-download-progress-fill');
+            var progressLabel = progressUi.querySelector('.native-download-progress-label');
+            function syncProgress() {
+              var rawValue = progressBar.getAttribute('aria-valuenow') || progressBar.style.width
+                || (progressBar.innerText || progressBar.textContent || '').trim();
+              var value = parseFloat(rawValue);
+              if (!isFinite(value)) value = 0;
+              value = Math.max(0, Math.min(100, value));
+              progressFill.style.width = value + '%';
+              progressLabel.textContent = Math.round(value) + '%';
+              progressUi.setAttribute('aria-valuenow', String(Math.round(value)));
+            }
+            syncProgress();
+            if (window.MutationObserver) {
+              var barObserver = new MutationObserver(syncProgress);
+              barObserver.observe(progressBar, { attributes: true, attributeFilter: ['style', 'aria-valuenow'], childList: true, characterData: true, subtree: true });
+              active.progressObservers.push(barObserver);
+              if (progressSection) {
+                var sectionStarted = progressSection.style.display === 'block';
+                var sectionObserver = new MutationObserver(function () {
+                  if (progressSection.style.display === 'block') sectionStarted = true;
+                  else if (sectionStarted && progressSection.style.display === 'none') finishNativeSearchDownload(active);
+                });
+                sectionObserver.observe(progressSection, { attributes: true, attributeFilter: ['style'] });
+                active.progressObservers.push(sectionObserver);
+              }
+              if (alertWrap) {
+                var errorObserver = new MutationObserver(function () {
+                  if (alertWrap.classList.contains('active')) finishNativeSearchDownload(active);
+                });
+                errorObserver.observe(alertWrap, { attributes: true, attributeFilter: ['class'] });
+                active.progressObservers.push(errorObserver);
+              }
+              var resultsRoot = document.getElementById('download-info');
+              if (resultsRoot) {
+                var rowObserver = new MutationObserver(function () {
+                  if (!row.isConnected) finishNativeSearchDownload(active);
+                });
+                rowObserver.observe(resultsRoot, { childList: true, subtree: true });
+                active.progressObservers.push(rowObserver);
+              }
+            }
+          }
+
+          active.cancelHandler = function (cancelEvent) {
+            cancelEvent.preventDefault();
+            cancelEvent.stopImmediatePropagation();
+            if (active.xhr && active.xhr.readyState !== 4) active.xhr.abort();
+            finishNativeSearchDownload(active);
+          };
+          window.__nativeActiveDownload = active;
+          button.style.setProperty('width', fixedButtonWidth + 'px', 'important');
+          button.style.setProperty('min-width', fixedButtonWidth + 'px', 'important');
+          button.style.setProperty('max-width', fixedButtonWidth + 'px', 'important');
+          button.innerHTML = 'Cancel';
+          button.type = 'button';
+          button.setAttribute('aria-label', 'Cancel download');
+          button.addEventListener('click', active.cancelHandler, true);
+          setTimeout(function () {
+            if (window.__nativeActiveDownload === active && button.isConnected) button.disabled = false;
+          }, 0);
+        } else if (progressSection && playButton) {
+          progressSection.setAttribute('data-native-hidden-progress', 'true');
+        }
         if (playButton && alertWrap && window.MutationObserver) {
           var resetObserver = new MutationObserver(function () {
             if (!alertWrap.classList.contains('active')) return;
@@ -849,6 +1322,8 @@ export const DownloaderScreen = ({
                   ref={trackWebViewRef}
                   source={trackWebViewSource}
                   originWhitelist={['*']}
+                  setBuiltInZoomControls={false}
+                  setDisplayZoomControls={false}
                   style={{ height: trackContentHeight, backgroundColor: colors.background }}
                   scrollEnabled={false}
                   showsVerticalScrollIndicator={false}
