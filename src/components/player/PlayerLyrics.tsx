@@ -125,9 +125,29 @@ const createDisplayLyrics = (lyrics: LyricLine[], durationMs: number) => {
 
 type LyricWordSpan = { start: number; end: number };
 
+const splitLyricGraphemes = (text: string) => {
+  const codePoints = Array.from(text);
+  const graphemes: string[] = [];
+  const isGraphemeExtender = /[\p{M}\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u{1F3FB}-\u{1F3FF}]/u;
+
+  codePoints.forEach((character) => {
+    const previousIndex = graphemes.length - 1;
+    const joinsPrevious = previousIndex >= 0 && (
+      isGraphemeExtender.test(character)
+      || character === '\u200D'
+      || graphemes[previousIndex].endsWith('\u200D')
+    );
+
+    if (joinsPrevious) graphemes[previousIndex] += character;
+    else graphemes.push(character);
+  });
+
+  return graphemes;
+};
+
 const getLyricWordSpans = (words: LyricWord[]): LyricWordSpan[] => {
   const gap = 0.8;
-  const widths = words.map((word) => Math.max(1, Array.from(word.text.trim()).length));
+  const widths = words.map((word) => Math.max(1, splitLyricGraphemes(word.text.trim()).length));
   const totalWidth = widths.reduce((total, width) => total + width, 0) + gap * Math.max(0, words.length - 1);
   let cursor = 0;
 
@@ -136,6 +156,19 @@ const getLyricWordSpans = (words: LyricWord[]): LyricWordSpan[] => {
     cursor += width + gap;
     return span;
   });
+};
+
+const getLyricCharacterSpans = (text: string, wordSpan: LyricWordSpan) => {
+  const characters = splitLyricGraphemes(text);
+  const wordWidth = wordSpan.end - wordSpan.start;
+
+  return characters.map((character, index) => ({
+    character,
+    span: {
+      start: wordSpan.start + wordWidth * (index / characters.length),
+      end: wordSpan.start + wordWidth * ((index + 1) / characters.length),
+    },
+  }));
 };
 
 const createLineWaveWords = (text: string, lineStartTimeMs: number, lineEndTimeMs: number | null) => {
@@ -193,33 +226,25 @@ const lineWavePositionAt = (
   return lastPoint.position;
 };
 
-const WaveLyricWord = ({
-  children,
+const WaveLyricCharacter = ({
+  character,
   span,
   wavePosition,
-  color,
-  fontSize,
-  rightToLeft,
-  gapAfter,
 }: {
-  children: React.ReactNode;
+  character: string;
   span: LyricWordSpan;
   wavePosition: SharedValue<number>;
-  color: string;
-  fontSize: number;
-  rightToLeft: boolean;
-  gapAfter: number;
 }) => {
   const waveTextStyle = useAnimatedStyle(() => {
     const edge = wavePosition.value;
     const width = Math.max(0.001, span.end - span.start);
-    const fade = Math.max(0.008, Math.min(0.045, width * 0.7));
-    const fillPosition = Math.max(0, Math.min(1, (edge - span.start + fade) / (width + fade * 2)));
-    const fill = fillPosition * fillPosition * (3 - 2 * fillPosition);
     const center = (span.start + span.end) / 2;
+    const fadeWidth = Math.max(0.018, width * 2.2);
+    const fillPosition = Math.max(0, Math.min(1, 0.5 + (edge - center) / fadeWidth));
+    const fill = fillPosition * fillPosition * (3 - 2 * fillPosition);
     const glowDistance = Math.abs(edge - center);
-    const glowPosition = Math.max(0, Math.min(1, 1 - glowDistance / (width / 2 + fade)));
-    const glow = glowPosition * glowPosition * (3 - 2 * glowPosition);
+    const glowRadius = Math.max(0.012, width * 1.25);
+    const glow = Math.exp(-0.5 * Math.pow(glowDistance / glowRadius, 2));
 
     return {
       color: interpolateColor(fill, [0, 1], ['rgba(255,255,255,0.34)', '#FFFFFF']),
@@ -232,6 +257,28 @@ const WaveLyricWord = ({
       textShadowRadius: interpolate(glow, [0, 1], [0, 10]),
     };
   });
+
+  return <Animated.Text style={waveTextStyle}>{character}</Animated.Text>;
+};
+
+const WaveLyricWord = ({
+  text,
+  span,
+  wavePosition,
+  color,
+  fontSize,
+  rightToLeft,
+  gapAfter,
+}: {
+  text: string;
+  span: LyricWordSpan;
+  wavePosition: SharedValue<number>;
+  color: string;
+  fontSize: number;
+  rightToLeft: boolean;
+  gapAfter: number;
+}) => {
+  const characterSpans = useMemo(() => getLyricCharacterSpans(text, span), [span, text]);
 
   const lineWaveStyle = useAnimatedStyle(() => {
     const distanceFromPeak = Math.abs(wavePosition.value - (span.start + span.end) / 2);
@@ -254,9 +301,16 @@ const WaveLyricWord = ({
       ]}
     >
       <Animated.Text
-        style={[{ color, fontSize, lineHeight: 32, fontWeight: '700' }, waveTextStyle]}
+        style={{ color, fontSize, lineHeight: 32, fontWeight: '700' }}
       >
-        {children}
+        {characterSpans.map(({ character, span: characterSpan }, index) => (
+          <WaveLyricCharacter
+            key={`character-${index}`}
+            character={character}
+            span={characterSpan}
+            wavePosition={wavePosition}
+          />
+        ))}
       </Animated.Text>
     </Animated.View>
   );
@@ -400,15 +454,14 @@ const renderVoiceWords = (
       ? (
         <WaveLyricWord
           key={`word-${wordIndex}`}
+          text={word.text}
           span={wordSpans[wordIndex]}
           wavePosition={wavePosition}
           color={wordColor}
           fontSize={fontSize}
           rightToLeft={rightToLeft}
           gapAfter={wordIndex < words.length - 1 && !nextStartsWithPunctuation ? fontSize * 0.28 : 0}
-        >
-          {wordContents}
-        </WaveLyricWord>
+        />
       )
       : <Text key={`word-${wordIndex}`} style={wordStyle}>{wordContents}</Text>;
   });
@@ -524,19 +577,14 @@ const ActiveLeadLyrics = ({
             {row.words.map(({ word, index }, wordIndex) => (
               <WaveLyricWord
                 key={`word-${index}`}
+                text={word.text}
                 span={wordSpans[index]}
                 wavePosition={wavePosition}
                 color={lyricWordColor(word, currentTimeMs, true, false, wordEndTime(words, index, lineEndTimeMs))}
                 fontSize={LYRIC_FONT_SIZE}
                 rightToLeft={rightToLeft}
                 gapAfter={wordIndex < row.words.length - 1 ? row.gap : 0}
-              >
-                {word.syllables?.some((syllable) => syllable.startTimeMs !== null)
-                  ? word.syllables.map((syllable, syllableIndex) => (
-                      <Text key={`syllable-${index}-${syllableIndex}`}>{syllable.text}</Text>
-                    ))
-                  : word.text}
-              </WaveLyricWord>
+              />
             ))}
           </View>
         ))}
