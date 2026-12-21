@@ -47,6 +47,10 @@ type LandscapePlayerLayoutProps = {
   hasLyrics: boolean;
   isLyricsLoading: boolean;
   lineSyncedWordWaveEnabled: boolean;
+  lyricCascadeEnabled: boolean;
+  lyricCascadeStrength: number;
+  activeWordMagnificationEnabled: boolean;
+  activeWordMagnificationStrength: number;
   isFavorite: boolean;
   canFavoriteTrack: boolean;
   isLiveRadio: boolean;
@@ -94,6 +98,10 @@ const LandscapePlayerLayout = ({
   hasLyrics,
   isLyricsLoading,
   lineSyncedWordWaveEnabled,
+  lyricCascadeEnabled,
+  lyricCascadeStrength,
+  activeWordMagnificationEnabled,
+  activeWordMagnificationStrength,
   isFavorite,
   canFavoriteTrack,
   isLiveRadio,
@@ -345,6 +353,10 @@ const LandscapePlayerLayout = ({
                   lyricsSource={track.lyricsSource}
                   lyricsFileUri={track.lyricsFileUri}
                   lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+                  lyricCascadeEnabled={lyricCascadeEnabled}
+                  lyricCascadeStrength={lyricCascadeStrength}
+                  activeWordMagnificationEnabled={activeWordMagnificationEnabled}
+                  activeWordMagnificationStrength={activeWordMagnificationStrength}
                   pauseAutoScroll={pauseAutoScroll}
                   viewportHeight={detailsViewportHeight}
                   scrollGesture={scrollGesture as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
@@ -532,6 +544,10 @@ const PlayerOverlayView = ({
   track,
   lyricsLoadingTrackId,
   lineSyncedWordWaveEnabled,
+  lyricCascadeEnabled,
+  lyricCascadeStrength,
+  activeWordMagnificationEnabled,
+  activeWordMagnificationStrength,
   isFavorite,
   isPlaying,
   durationSeconds,
@@ -571,6 +587,10 @@ const PlayerOverlayView = ({
   track: Track;
   lyricsLoadingTrackId: string | null;
   lineSyncedWordWaveEnabled: boolean;
+  lyricCascadeEnabled: boolean;
+  lyricCascadeStrength: number;
+  activeWordMagnificationEnabled: boolean;
+  activeWordMagnificationStrength: number;
   isFavorite: boolean;
   isPlaying: boolean;
   durationSeconds: number;
@@ -1412,6 +1432,10 @@ const PlayerOverlayView = ({
               hasLyrics={hasLyrics}
               isLyricsLoading={isLyricsLoading}
               lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+              lyricCascadeEnabled={lyricCascadeEnabled}
+              lyricCascadeStrength={lyricCascadeStrength}
+              activeWordMagnificationEnabled={activeWordMagnificationEnabled}
+              activeWordMagnificationStrength={activeWordMagnificationStrength}
               isFavorite={isFavorite}
               canFavoriteTrack={canFavoriteTrack}
               isLiveRadio={isLiveRadio}
@@ -2111,6 +2135,10 @@ const PlayerOverlayView = ({
                 lyricsSource={renderedTrack.lyricsSource}
                 lyricsFileUri={renderedTrack.lyricsFileUri}
                 lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+                lyricCascadeEnabled={lyricCascadeEnabled}
+                lyricCascadeStrength={lyricCascadeStrength}
+                activeWordMagnificationEnabled={activeWordMagnificationEnabled}
+                activeWordMagnificationStrength={activeWordMagnificationStrength}
                 pauseAutoScroll={pauseLyricsAutoScroll}
                 viewportHeight={lyricsViewportHeight}
                 scrollGesture={detailsScrollGesture}
@@ -2144,6 +2172,10 @@ const PlayerOverlayView = ({
                 lyricsSource={track.lyricsSource}
                 lyricsFileUri={track.lyricsFileUri}
                 lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+                lyricCascadeEnabled={lyricCascadeEnabled}
+                lyricCascadeStrength={lyricCascadeStrength}
+                activeWordMagnificationEnabled={activeWordMagnificationEnabled}
+                activeWordMagnificationStrength={activeWordMagnificationStrength}
                 pauseAutoScroll={pauseLyricsAutoScroll}
                 viewportHeight={lyricsViewportHeight}
                 scrollGesture={detailsScrollGesture}
@@ -2171,6 +2203,10 @@ const playerOverlayViewPropsAreEqual = (previous: PlayerOverlayViewProps, next: 
     previous.track !== next.track ||
     previous.lyricsLoadingTrackId !== next.lyricsLoadingTrackId ||
     previous.lineSyncedWordWaveEnabled !== next.lineSyncedWordWaveEnabled ||
+    previous.lyricCascadeEnabled !== next.lyricCascadeEnabled ||
+    previous.lyricCascadeStrength !== next.lyricCascadeStrength ||
+    previous.activeWordMagnificationEnabled !== next.activeWordMagnificationEnabled ||
+    previous.activeWordMagnificationStrength !== next.activeWordMagnificationStrength ||
     previous.isFavorite !== next.isFavorite ||
     previous.isPlaying !== next.isPlaying ||
     previous.onOpen !== next.onOpen ||

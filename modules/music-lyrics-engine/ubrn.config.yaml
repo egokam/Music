@@ -1,0 +1,28 @@
+rust:
+  repo: https://github.com/egokam/Music.git
+  branch: PcVersion
+  manifestPath: crates/lyrics-engine/Cargo.toml
+android:
+  cargoExtras:
+    - --jobs=1
+    - --features=mobile-bindings
+ios:
+  cargoExtras:
+    - --jobs=1
+    - --features=mobile-bindings
+jsi2:
+  ts: src/generated
+  androidTargets:
+    - arm64-v8a
+    - x86_64
+  minIosVersion: "15.1"
+  bundleIdPrefix: site.egokam.musiqapp
+turboModule:
+  ts: src/generated
+  entrypoint: src/generated/index.native.ts
+wasm2:
+  ts: src/generated-web
+  features:
+    - mobile-bindings
+  cargoExtras:
+    - --jobs=1

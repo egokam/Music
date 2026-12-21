@@ -13,6 +13,14 @@ type PlaybackActions = {
   playlists: PlaylistSummary[];
   lineSyncedWordWaveEnabled: boolean;
   setLineSyncedWordWaveEnabled: (enabled: boolean) => void;
+  lyricCascadeEnabled: boolean;
+  setLyricCascadeEnabled: (enabled: boolean) => void;
+  lyricCascadeStrength: number;
+  setLyricCascadeStrength: (strength: number) => void;
+  activeWordMagnificationEnabled: boolean;
+  setActiveWordMagnificationEnabled: (enabled: boolean) => void;
+  activeWordMagnificationStrength: number;
+  setActiveWordMagnificationStrength: (strength: number) => void;
   apiConnected: boolean;
   apiInitializing: boolean;
   isLoadingTracks: boolean;

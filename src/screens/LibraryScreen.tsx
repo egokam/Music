@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Animated, Easing, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
+import { Slider } from '@expo/ui/community/slider';
+import { BlurView } from 'expo-blur';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
@@ -30,6 +32,7 @@ import { PlaylistsScreen } from './PlaylistsScreen';
 import { SongsScreen } from './SongsScreen';
 import { AlbumsScreen } from './AlbumsScreen';
 import { ArtistsScreen } from './ArtistsScreen';
+import { PlayerLyricsMotionPreview } from '../components/player/PlayerLyrics';
 
 type LibraryStackParamList = {
   LibraryHome: undefined;
@@ -356,6 +359,126 @@ const LibraryHomeScreen = ({
   );
 };
 
+const LyricsCascadeStrengthSlider = ({
+  value,
+  onChange,
+  disabled,
+  isDark,
+  label,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  disabled: boolean;
+  isDark: boolean;
+  label: string;
+}) => {
+  return (
+    <Slider
+      value={value}
+      minimumValue={0}
+      maximumValue={100}
+      step={1}
+      disabled={disabled}
+      minimumTrackTintColor="#FA5265"
+      maximumTrackTintColor={isDark ? '#454545' : '#D1D1D6'}
+      thumbTintColor="#FFFFFF"
+      accessibilityLabel={label}
+      accessibilityHint="Adjust the lyric animation strength."
+      onValueChange={(nextValue) => onChange(Math.round(nextValue))}
+      style={{ width: '100%', height: 44, opacity: disabled ? 0.48 : 1 }}
+    />
+  );
+};
+
+const AnimatedStrengthDisclosure = ({ visible, children }: { visible: boolean; children: ReactNode }) => {
+  const [progress] = useState(() => new Animated.Value(visible ? 1 : 0));
+  const [contentHeight, setContentHeight] = useState(0);
+
+  useEffect(() => {
+    const animation = Animated.timing(progress, {
+      toValue: visible ? 1 : 0,
+      duration: 220,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [progress, visible]);
+
+  const animatedHeight = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, contentHeight],
+  });
+
+  return (
+    <Animated.View
+      pointerEvents={visible ? 'auto' : 'none'}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={{
+        height: animatedHeight,
+        opacity: progress,
+        overflow: 'hidden',
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }],
+      }}
+    >
+      <View
+        onLayout={(event) => {
+          const nextHeight = event.nativeEvent.layout.height;
+          setContentHeight((currentHeight) => Math.abs(currentHeight - nextHeight) < 1 ? currentHeight : nextHeight);
+        }}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0 }}
+      >
+        {children}
+      </View>
+    </Animated.View>
+  );
+};
+
+const LyricsMotionPreview = ({
+  cascadeEnabled,
+  cascadeStrength,
+  magnificationEnabled,
+  magnificationStrength,
+  lineSyncedWordWaveEnabled,
+  isDark,
+}: {
+  cascadeEnabled: boolean;
+  cascadeStrength: number;
+  magnificationEnabled: boolean;
+  magnificationStrength: number;
+  lineSyncedWordWaveEnabled: boolean;
+  isDark: boolean;
+}) => (
+  <View
+    accessible
+    accessibilityLabel="Looping lyrics preview for cascade and active word magnification"
+    style={{ height: 238, borderRadius: 23, overflow: 'hidden', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)', marginTop: 18, marginBottom: 20 }}
+  >
+    <LinearGradient
+      colors={isDark ? ['#38251F', '#695447', '#322427'] : ['#B89A83', '#DDD0C4', '#92817A']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+    <BlurView intensity={35} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+    <LinearGradient
+      pointerEvents="none"
+      colors={isDark ? ['rgba(0,0,0,0.24)', 'rgba(0,0,0,0.48)'] : ['rgba(255,255,255,0.06)', 'rgba(0,0,0,0.12)']}
+      style={StyleSheet.absoluteFill}
+    />
+    <View style={{ flex: 1, paddingHorizontal: 18, paddingVertical: 12, backgroundColor: 'transparent' }}>
+      <PlayerLyricsMotionPreview
+        lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+        lyricCascadeEnabled={cascadeEnabled}
+        lyricCascadeStrength={cascadeStrength}
+        activeWordMagnificationEnabled={magnificationEnabled}
+        activeWordMagnificationStrength={magnificationStrength}
+      />
+    </View>
+  </View>
+);
+
 const SettingsContent = ({
   navigation,
 }: {
@@ -369,6 +492,14 @@ const SettingsContent = ({
     deleteDownloadedTracks,
     lineSyncedWordWaveEnabled,
     setLineSyncedWordWaveEnabled,
+    lyricCascadeEnabled,
+    setLyricCascadeEnabled,
+    lyricCascadeStrength,
+    setLyricCascadeStrength,
+    activeWordMagnificationEnabled,
+    setActiveWordMagnificationEnabled,
+    activeWordMagnificationStrength,
+    setActiveWordMagnificationStrength,
   } = usePlaybackActions();
   const [isImportingFolder, setIsImportingFolder] = useState(false);
   const [isExportingLibrary, setIsExportingLibrary] = useState(false);
@@ -622,6 +753,78 @@ const SettingsContent = ({
             <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
               Prefer word-timed lyrics when LRC Checker compares results from enabled sources.
             </Text>
+            <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 }}>
+              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Cascading lyric flow</Text>
+              <Switch
+                value={lyricCascadeEnabled}
+                onValueChange={setLyricCascadeEnabled}
+                trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
+                thumbColor="#FFFFFF"
+                style={{ marginRight: -6, transform: [{ translateY: 11 }] }}
+                accessibilityLabel="Enable cascading lyric line movement"
+              />
+            </View>
+            <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+              Let nearby lines trail and settle as the active lyric moves.
+            </Text>
+            <AnimatedStrengthDisclosure visible={lyricCascadeEnabled}>
+              <View style={{ borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 7, marginTop: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Cascade strength</Text>
+                  <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '600' }}>{lyricCascadeStrength}%</Text>
+                </View>
+                <LyricsCascadeStrengthSlider
+                  value={lyricCascadeStrength}
+                  onChange={setLyricCascadeStrength}
+                  disabled={!lyricCascadeEnabled}
+                  isDark={isDark}
+                  label="Cascade strength"
+                />
+              </View>
+              <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+                Adjusts how far nearby lines trail and how long they take to settle.
+              </Text>
+            </AnimatedStrengthDisclosure>
+            <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 }}>
+              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Active word magnification</Text>
+              <Switch
+                value={activeWordMagnificationEnabled}
+                onValueChange={setActiveWordMagnificationEnabled}
+                trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
+                thumbColor="#FFFFFF"
+                style={{ marginRight: -6, transform: [{ translateY: 11 }] }}
+                accessibilityLabel="Scale and raise the active lyric word"
+              />
+            </View>
+            <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+              Gently scale and raise the active word as it is sung.
+            </Text>
+            <AnimatedStrengthDisclosure visible={activeWordMagnificationEnabled}>
+              <View style={{ borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 7, marginTop: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Magnification strength</Text>
+                  <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '600' }}>{activeWordMagnificationStrength}%</Text>
+                </View>
+                <LyricsCascadeStrengthSlider
+                  value={activeWordMagnificationStrength}
+                  onChange={setActiveWordMagnificationStrength}
+                  disabled={!activeWordMagnificationEnabled}
+                  isDark={isDark}
+                  label="Active word magnification strength"
+                />
+              </View>
+              <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+                Controls how much the active word scales up and rises.
+              </Text>
+            </AnimatedStrengthDisclosure>
+            <LyricsMotionPreview
+              cascadeEnabled={lyricCascadeEnabled}
+              cascadeStrength={lyricCascadeStrength}
+              magnificationEnabled={activeWordMagnificationEnabled}
+              magnificationStrength={activeWordMagnificationStrength}
+              lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+              isDark={isDark}
+            />
 
             <Text style={{ color: colors.text, fontSize: 19, fontWeight: '700', marginTop: 27, marginBottom: 13 }}>
               Library
@@ -3292,7 +3495,11 @@ export const LibraryScreen = () => (
     }}
   >
     <Stack.Screen name="LibraryHome" component={LibraryHomeScreen} />
-    <Stack.Screen name="ProfileSettings" component={ProfileSettingsScreen} />
+    <Stack.Screen
+      name="ProfileSettings"
+      component={ProfileSettingsScreen}
+      options={{ gestureEnabled: false, fullScreenGestureEnabled: false }}
+    />
     <Stack.Screen name="Providers" component={ProvidersScreen} options={{ animation: 'slide_from_right', animationDuration: 280 }} />
     <Stack.Screen name="Account" component={AccountScreen} />
     <Stack.Screen name="EditPassword" component={EditPasswordScreen} />

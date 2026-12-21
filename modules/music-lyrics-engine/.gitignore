@@ -1,0 +1,4 @@
+rust_modules/
+android/src/main/jniLibs/
+ios/*.xcframework/
+src/generated-web/*.wasm
