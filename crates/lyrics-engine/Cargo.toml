@@ -1,0 +1,23 @@
+[package]
+name = "lyrics-engine"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+description = "Shared lyric timing and karaoke progress engine"
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+default = []
+mobile-bindings = ["dep:uniffi"]
+
+[dependencies]
+uniffi = { version = "0.31", optional = true, default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uniffi-runtime-wasm = "=0.31.0-8"
+uniffi_core = { version = "0.31", features = ["wasm-unstable-single-threaded"] }
+
+[lints]
+workspace = true

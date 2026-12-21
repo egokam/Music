@@ -22,6 +22,7 @@ jiff.workspace = true
 log.workspace = true
 logic.workspace = true
 lyrics.workspace = true
+lyrics-engine.workspace = true
 moka.workspace = true
 music.workspace = true
 notify.workspace = true

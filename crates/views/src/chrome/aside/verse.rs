@@ -13,6 +13,7 @@ use gpui::{
     AnyElement, Bounds, Div, FontWeight, Pixels, ScrollHandle, SharedString, Size, SpringConfig,
     Stateful, Window, div, ease_in_out, point, px, relative, size, svg,
 };
+use lyrics_engine::{TimedLine, TimedWord};
 use music::{LyricsLane, LyricsLine, LyricsWord, Voice};
 use state::RomanizationScripts;
 use ui::{Motion, Motioned as _, Springs, Text, Vacancy, ease_out_expo, mix, snapped};
@@ -104,16 +105,6 @@ const SWELL_SPREAD: f32 = 0.35;
 /// How long, in seconds, the last letter of a swollen syllable waits after the first before it
 /// settles back.
 const SWELL_WAVE: f32 = 0.15;
-/// How much faster than its song's usual pace the karaoke fill may run. A word timed faster
-/// than this, often by a slip in the timings, is spread into the words after it instead of
-/// flashing past.
-const PACE_HEADROOM: f32 = 2.;
-/// The pace limit never drops below this many letters a second, so a slow ballad still fills a
-/// quick word at a natural speed.
-const PACE_LEAST: f32 = 10.;
-/// The furthest the fill may fall behind the singing while it keeps to the pace limit. A word
-/// that would need more runs faster instead.
-const PACE_LAG: Duration = Duration::from_millis(400);
 /// How far past the ends of a karaoke row its outer slices reach, relative to the verse size, so
 /// a glyph hanging over the start or end of the row is never clipped.
 const SLICE_BLEED: f32 = 0.5;
@@ -359,10 +350,22 @@ pub(super) fn karaoke_lane(
     let Wrapped {
         fragments, spoken, ..
     } = plan;
-    let windows = (0..words.len())
-        .map(|word| karaoke_window(line_start, words, word))
-        .collect::<Vec<_>>();
-    let windows = paced(windows, words, sung.pace);
+    let timing_words = words.iter().map(timed_word).collect::<Vec<_>>();
+    let windows = lyrics_engine::paced_windows(
+        Some(milliseconds(line_start)),
+        &timing_words,
+        None,
+        sung.pace.is_finite().then_some(f64::from(sung.pace)),
+    )
+    .into_iter()
+    .flatten()
+    .map(|window| {
+        (
+            Duration::from_secs_f64(window.start_ms / 1000.),
+            Duration::from_secs_f64(window.end_ms / 1000.),
+        )
+    })
+    .collect::<Vec<_>>();
     let sweep = |word: usize| match windows.get(word) {
         Some(&(start, end)) => progress_between(start, end, position),
         None => 0.,
@@ -958,7 +961,7 @@ fn revealed(
         key(start.as_secs_f32() + span * leave, offset);
     }
     // the rows were measured at the active size, and a verse drawn smaller scales them down
-    let front = px(monotone(&keys, position.as_secs_f32())) * fit;
+    let front = px(lyrics_engine::monotone(&keys, position.as_secs_f32())) * fit;
     let offset = offset * fit;
 
     // The soft edge keeps one width the whole way across the row, centred on the front. The
@@ -975,50 +978,6 @@ fn revealed(
         share: 1.,
         soft: fade,
     }
-}
-
-/// The value at `at` of a monotone cubic through the rising (time, value) pairs of `keys`, which
-/// never overshoots a key. It is 0 before the first key and the last value after the last.
-fn monotone(keys: &[(f32, f32)], at: f32) -> f32 {
-    let (Some(&(first, _)), Some(&(end, last))) = (keys.first(), keys.last()) else {
-        return 0.;
-    };
-    if at <= first {
-        return 0.;
-    }
-    if at >= end {
-        return last;
-    }
-    let segment = keys.windows(2).position(|pair| at < pair[1].0).unwrap_or(0);
-    let slope = |index: usize| {
-        let (t0, x0) = keys[index];
-        let (t1, x1) = keys[index + 1];
-        (x1 - x0) / (t1 - t0).max(f32::EPSILON)
-    };
-    let span = |index: usize| keys[index + 1].0 - keys[index].0;
-    // the tangent at a key, the weighted harmonic mean of the slopes on either side, as PCHIP
-    // takes it, and flat at both ends and wherever the value stops changing
-    let tangent = |index: usize| {
-        if index == 0 || index + 1 >= keys.len() {
-            return 0.;
-        }
-        let (before, after) = (slope(index - 1), slope(index));
-        if before <= 0. || after <= 0. {
-            return 0.;
-        }
-        let (left, right) = (span(index - 1), span(index));
-        let (w1, w2) = (2. * right + left, right + 2. * left);
-        (w1 + w2) / (w1 / before + w2 / after)
-    };
-    let (t0, x0) = keys[segment];
-    let (_, x1) = keys[segment + 1];
-    let h = span(segment).max(f32::EPSILON);
-    let s = ((at - t0) / h).clamp(0., 1.);
-    let (s2, s3) = (s * s, s * s * s);
-    (2. * s3 - 3. * s2 + 1.) * x0
-        + (s3 - 2. * s2 + s) * h * tangent(segment)
-        + (-2. * s3 + 3. * s2) * x1
-        + (s3 - s2) * h * tangent(segment + 1)
 }
 
 pub(super) fn secondary_lyrics_lane(
@@ -1113,70 +1072,39 @@ pub(super) fn romanized_lyrics_lane(text: String, size: Pixels, theme: &ui::Them
         .child(SharedString::from(text))
 }
 
-fn karaoke_window(line_start: Duration, words: &[LyricsWord], index: usize) -> Span {
-    let word = &words[index];
-    let start = match index {
-        0 => line_start.min(word.start),
-        _ => word.start,
-    };
-    let sung = word.end.max(start);
-    let end = match words.get(index + 1) {
-        // a rest after a word ends its sweep there rather than dragging it along
-        Some(next) => match sung > start {
-            true => next.start.max(start).min(sung),
-            false => next.start.max(start),
-        },
-        None => sung,
-    };
-    (start, end)
-}
-
-/// How many letters of a word the fill runs through, leaving out the spaces around it.
-fn letters_in(word: &LyricsWord) -> usize {
-    word.text.trim().chars().count().max(1)
-}
-
 /// The fastest the karaoke fill may run through `lines`, in letters a second: `PACE_HEADROOM`
 /// times the pace of the song's median word, and never below `PACE_LEAST`. Lyrics without word
 /// timings set no limit.
 pub(super) fn pace_limit(lines: &[LyricsLine]) -> f32 {
-    let mut paces = lines
+    let timed_lines = lines
         .iter()
-        .filter_map(|line| Some((line.start, line.words.as_deref()?)))
-        .flat_map(|(start, words)| {
-            (0..words.len()).map(move |index| {
-                let (from, to) = karaoke_window(start, words, index);
-                letters_in(&words[index]) as f32 / (to - from).as_secs_f32().max(0.01)
-            })
+        .map(|line| TimedLine {
+            start_ms: Some(milliseconds(line.start)),
+            end_ms: line.end.map(milliseconds),
+            words: line
+                .words
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(timed_word)
+                .collect(),
         })
         .collect::<Vec<_>>();
-    if paces.is_empty() {
-        return f32::INFINITY;
-    }
-    let middle = paces.len() / 2;
-    let (_, median, _) = paces.select_nth_unstable_by(middle, f32::total_cmp);
-    (*median * PACE_HEADROOM).max(PACE_LEAST)
+    lyrics_engine::pace_limit(&timed_lines).map_or(f32::INFINITY, |pace| pace as f32)
 }
 
-/// The fill windows of a line's words, retimed so the fill never runs faster than `pace` letters
-/// a second. A word too quick for it ends later, pushing the words after it along until a rest
-/// lets the fill catch up, and the fill never falls more than `PACE_LAG` behind the singing.
-fn paced(windows: Vec<Span>, words: &[LyricsWord], pace: f32) -> Vec<Span> {
-    if !pace.is_finite() {
-        return windows;
+/// Converts a model word to the shared engine's millisecond time base.
+fn timed_word(word: &LyricsWord) -> TimedWord {
+    TimedWord {
+        start_ms: Some(milliseconds(word.start)),
+        end_ms: Some(milliseconds(word.end)),
+        letters: word.text.trim().chars().count().max(1) as u32,
     }
-    let mut free = Duration::ZERO;
-    windows
-        .into_iter()
-        .zip(words)
-        .map(|((start, end), word)| {
-            let begin = start.max(free).min(start + PACE_LAG);
-            let least = Duration::from_secs_f32(letters_in(word) as f32 / pace);
-            let finish = (begin + least).min(end + PACE_LAG).max(end).max(begin);
-            free = finish;
-            (begin, finish)
-        })
-        .collect()
+}
+
+/// Expresses a playback duration in the engine's millisecond time base.
+fn milliseconds(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.
 }
 
 fn karaoke_parts(line: &str, words: &[LyricsWord]) -> Vec<(String, usize)> {
@@ -1907,7 +1835,8 @@ pub(super) fn own_sung_end(line: &LyricsLine) -> Option<Duration> {
 /// How long a line keeps its karaoke after its own words end: a paced fill may finish up to
 /// `PACE_LAG` late, and a swollen letter settles after that, before the line is drawn plain.
 fn karaoke_tail() -> Duration {
-    (PACE_LAG + Duration::from_secs_f32(SWELL_SETTLE + SWELL_WAVE)).max(Motion::Control.span())
+    (lyrics_engine::PACE_LAG + Duration::from_secs_f32(SWELL_SETTLE + SWELL_WAVE))
+        .max(Motion::Control.span())
 }
 
 pub(super) fn primary_karaoke_visible(line: &LyricsLine, active: bool, position: Duration) -> bool {
@@ -2017,13 +1946,14 @@ mod tests {
     use std::time::Duration;
 
     use gpui::px;
+    use lyrics_engine::{TimedWord, karaoke_window};
     use music::{LyricsLine, LyricsWord};
     use ui::{Motion, Springs};
 
     use super::{
         active_lyrics_row, anchored_lyrics_offset, background_line_singing, glyph_start,
-        karaoke_parts, karaoke_tail, karaoke_window, lag_spring, line_has_passed, line_row,
-        lyric_row_count, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
+        karaoke_parts, karaoke_tail, lag_spring, line_has_passed, line_row, lyric_row_count,
+        milliseconds, plain_lyrics_fragments, primary_karaoke_fade, primary_karaoke_visible,
         wrap_fragment_widths,
     };
 
@@ -2182,10 +2112,18 @@ mod tests {
                 text: text.to_owned(),
             });
 
-        assert_eq!(
-            karaoke_window(Duration::from_millis(1000), &words, 0),
-            (Duration::from_millis(1000), Duration::from_millis(1900))
-        );
+        let timed_words = words
+            .iter()
+            .map(|word| TimedWord {
+                start_ms: Some(milliseconds(word.start)),
+                end_ms: Some(milliseconds(word.end)),
+                letters: word.text.trim().chars().count().max(1) as u32,
+            })
+            .collect::<Vec<_>>();
+        let window = karaoke_window(Some(1000.), &timed_words, None, 0).unwrap();
+
+        assert_eq!(window.start_ms, 1000.);
+        assert_eq!(window.end_ms, 1900.);
     }
 
     #[test]

@@ -77,11 +77,6 @@ use crate::{
 /// How many dropped songs are read at once.
 const SONG_READS: usize = 8;
 const POSITION_INTERVAL: Duration = Duration::from_millis(500);
-const CLOCK_SETTLE: Duration = Duration::from_secs(1);
-/// How far a position report may be from the clock and still be eased in. A report further off
-/// means the clock was wrong rather than drifting, as when an engine started somewhere other
-/// than where it said, so the clock jumps to it.
-const CLOCK_JUMP: Duration = Duration::from_secs(2);
 /// Position reports that can still arrive from before a seek: one already in the channel and
 /// one for a packet decoded before the engine read the command. A successful seek keeps the
 /// engine busy, so more than this while one is in flight means it never left the old position.
@@ -176,57 +171,34 @@ struct Preloaded {
     segue: bool,
 }
 
-/// The position shown between the engine's reports. It runs on wall time from `reset` and is
-/// nudged toward each report by `correct`, spread over a moment so the progress bar and the
-/// lyrics glide instead of stepping. Parked, it holds `base`.
+/// Desktop adapter for the shared lyrics-engine clock. It runs from monotonic `Instant`s and
+/// converts them to the scalar clock used by the shared Mobile/Desktop implementation.
 struct LiveClock {
-    base: Duration,
-    since: Option<Instant>,
-    /// Seconds still to fold in from the last report, negative when the clock was ahead.
-    correction: f64,
-    /// Seconds over which the correction is folded in.
-    settle: f64,
+    inner: lyrics_engine::LiveClock,
+    origin: Instant,
 }
 
 impl LiveClock {
     fn new() -> Self {
         Self {
-            base: Duration::ZERO,
-            since: None,
-            correction: 0.,
-            settle: CLOCK_SETTLE.as_secs_f64(),
+            inner: lyrics_engine::LiveClock::default(),
+            origin: Instant::now(),
         }
     }
 
     /// Puts the clock at `at`, running from now or parked there.
     fn reset(&mut self, at: Duration, running: bool) {
-        self.base = at;
-        self.since = running.then(Instant::now);
-        self.correction = 0.;
-        self.settle = CLOCK_SETTLE.as_secs_f64();
+        self.reset_at(at, running, Instant::now());
     }
 
-    /// Folds a reported position in without a jump, unless it is more than `CLOCK_JUMP` off.
+    /// Folds a reported position in without a jump, unless it is more than two seconds off.
     fn correct(&mut self, toward: Duration) {
         self.correct_at(toward, Instant::now());
     }
 
     fn correct_at(&mut self, toward: Duration, now: Instant) {
-        let shown = self.at(now);
-        self.since = Some(now);
-        let gap = signed_gap(toward, shown);
-        // Eased in, a gap of a minute would hold the clock nearly still for that minute.
-        if gap.abs() > CLOCK_JUMP.as_secs_f64() {
-            self.base = toward;
-            self.correction = 0.;
-            self.settle = CLOCK_SETTLE.as_secs_f64();
-            return;
-        }
-        self.base = shown;
-        self.correction = gap;
-        // A negative correction is spread over longer than the discrepancy itself, which keeps
-        // the clock moving forward while it converges instead of ever snapping back.
-        self.settle = CLOCK_SETTLE.as_secs_f64() + self.correction.abs();
+        self.inner
+            .correct_at(toward.as_secs_f64(), self.elapsed(now));
     }
 
     fn now(&self) -> Duration {
@@ -234,28 +206,17 @@ impl LiveClock {
     }
 
     fn at(&self, now: Instant) -> Duration {
-        let Some(since) = self.since else {
-            return self.base;
-        };
-        let elapsed = now.saturating_duration_since(since).as_secs_f64();
-        let blend = (elapsed / self.settle).clamp(0., 1.);
-        shifted(self.base, elapsed + self.correction * blend)
+        Duration::try_from_secs_f64(self.inner.position_at(self.elapsed(now)))
+            .unwrap_or(Duration::MAX)
     }
-}
 
-/// Seconds from `from` to `to`, negative when `to` is earlier.
-fn signed_gap(to: Duration, from: Duration) -> f64 {
-    match to >= from {
-        true => (to - from).as_secs_f64(),
-        false => -(from - to).as_secs_f64(),
+    fn reset_at(&mut self, at: Duration, running: bool, now: Instant) {
+        self.inner
+            .reset_at(at.as_secs_f64(), running, 1., self.elapsed(now));
     }
-}
 
-/// `base` moved by `seconds`, never below zero.
-fn shifted(base: Duration, seconds: f64) -> Duration {
-    match seconds >= 0. {
-        true => base.saturating_add(Duration::from_secs_f64(seconds)),
-        false => base.saturating_sub(Duration::from_secs_f64(-seconds)),
+    fn elapsed(&self, now: Instant) -> f64 {
+        now.saturating_duration_since(self.origin).as_secs_f64()
     }
 }
 
@@ -4993,12 +4954,8 @@ mod tests {
     #[test]
     fn live_clock_does_not_jump_when_corrected() {
         let began = Instant::now();
-        let mut clock = LiveClock {
-            base: Duration::from_secs(10),
-            since: Some(began),
-            correction: 0.,
-            settle: 1.,
-        };
+        let mut clock = LiveClock::new();
+        clock.reset_at(Duration::from_secs(10), true, began);
         let corrected = began + Duration::from_millis(500);
         let before = clock.at(corrected);
 
@@ -5011,12 +4968,8 @@ mod tests {
     fn live_clock_slews_backward_corrections_without_reversing() {
         let began = Instant::now();
         let corrected = began + Duration::from_secs(1);
-        let mut clock = LiveClock {
-            base: Duration::from_secs(10),
-            since: Some(began),
-            correction: 0.,
-            settle: 1.,
-        };
+        let mut clock = LiveClock::new();
+        clock.reset_at(Duration::from_secs(10), true, began);
         clock.correct_at(Duration::from_secs(9), corrected);
 
         let samples = (0..=30).map(|step| clock.at(corrected + Duration::from_millis(step * 100)));
