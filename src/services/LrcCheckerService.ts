@@ -179,14 +179,34 @@ const hydrate = async () => {
         try {
           const value = JSON.parse(await storageFile.text()) as Partial<PersistedLrcCheckerState>;
           const savedRecords = value.records && typeof value.records === 'object' ? value.records : {};
-          const records = Object.fromEntries(Object.entries(savedRecords).map(([trackId, record]) => [
-            trackId,
-            record?.state === 'checking'
+          const legacyProviderTrackIds = new Set(Object.entries(savedRecords)
+            .filter(([, record]) => record?.result?.lyricsSource === 'spicy_lyrics_api')
+            .map(([trackId]) => trackId));
+          const records = Object.fromEntries(Object.entries(savedRecords).map(([trackId, record]) => {
+            const previousResults = Array.isArray(record?.previousResults)
+              ? record.previousResults
+                  .filter((track): track is Track => Boolean(track && typeof track.id === 'string'))
+                  .filter((track) => track.lyricsSource !== 'spicy_lyrics_api')
+                  .map(minimalTrack)
+              : undefined;
+            if (legacyProviderTrackIds.has(trackId)) {
+              return [trackId, {
+                ...record,
+                state: 'missing',
+                result: undefined,
+                pendingReview: false,
+                error: undefined,
+                excludedCandidateSignatures: [],
+                previousResults,
+              }];
+            }
+            return [trackId, record?.state === 'checking'
               ? {
                   ...record,
                   state: 'error',
                   pendingReview: record?.pendingReview === true,
                   error: 'Lookup interrupted; it will be retried.',
+                  previousResults,
                 }
               : {
                   ...record,
@@ -194,16 +214,14 @@ const hydrate = async () => {
                   excludedCandidateSignatures: Array.isArray(record?.excludedCandidateSignatures)
                     ? record.excludedCandidateSignatures.filter((signature): signature is string => typeof signature === 'string')
                     : undefined,
-                  previousResults: Array.isArray(record?.previousResults)
-                    ? record.previousResults.filter((track): track is Track => Boolean(track && typeof track.id === 'string')).map(minimalTrack)
-                    : undefined,
-                },
-          ])) as Record<string, LrcCheckerRecord>;
+                  previousResults,
+                }];
+          })) as Record<string, LrcCheckerRecord>;
           const scanTracks = Array.isArray(value.scanTracks)
             ? value.scanTracks.filter((track): track is Track => Boolean(track && typeof track.id === 'string')).map(minimalTrack)
             : [];
           const completedTrackIds = Array.isArray(value.completedTrackIds)
-            ? value.completedTrackIds.filter((trackId): trackId is string => typeof trackId === 'string')
+            ? value.completedTrackIds.filter((trackId): trackId is string => typeof trackId === 'string' && !legacyProviderTrackIds.has(trackId))
             : scanTracks.filter((track) => isCompleteRecord(records[track.id])).map((track) => track.id);
           persistedState = {
             version: 1,
@@ -220,6 +238,7 @@ const hydrate = async () => {
             scanTracks,
             completedTrackIds,
           };
+          if (legacyProviderTrackIds.size > 0) await persist().catch(() => undefined);
         } catch {
           persistedState = makeDefaultPersistedState();
         }
@@ -409,7 +428,6 @@ const recordFromResult = (result: Track): LrcCheckerRecord => {
   const hasPlainLyrics = Boolean(result.plainLyrics?.trim() || result.lyrics?.some((line) => line.text.trim()));
   const isLocal = ['local_ttml', 'local_lrc', 'local_text', 'embedded_lrc', 'embedded_text', 'embedded_musiqapp', 'saved_lrc']
     .includes(result.lyricsSource ?? '');
-  const isSpicyCache = result.lyricsSource === 'spicy_lyrics_api';
   const isCandidate = hasTimedLyrics || hasPlainLyrics;
   const issues = result.lyricsLookupIssues ?? [];
 
@@ -424,7 +442,6 @@ const recordFromResult = (result: Track): LrcCheckerRecord => {
   }
 
   if (isLocal) return { state: hasTimedLyrics ? 'synced' : hasPlainLyrics ? 'plain' : 'missing' };
-  if (isSpicyCache) return { state: hasTimedLyrics ? 'synced' : hasPlainLyrics ? 'plain' : 'missing', result };
   if (isCandidate) return { state: 'candidate', result, ...(issues.length ? { error: issues.join(' ') } : {}) };
   if (issues.length) return { state: 'error', error: issues.join(' ') };
   return { state: 'missing' };

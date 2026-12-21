@@ -1,25 +1,23 @@
 import { File } from 'expo-file-system';
 import { parse as parseYaml } from 'yaml';
-import type { LyricsAttribution, LyricsFormat, LyricLine, LyricSyllable, LyricVoice, LyricWord, PlaylistSummary, Track } from '../types';
+import type { LyricsAttribution, LyricsFormat, LyricLine, LyricSyllable, LyricWord, PlaylistSummary, Track } from '../types';
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
-import { OfflineMusicService, type SpicyLyricsCacheEntry } from './OfflineMusicService';
+import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
+import {
+  isLyricsProviderConfigured,
+  lyricsProviderServerUrl,
+  LyricsProviderSettingsService,
+  type LyricsProviderOrderId,
+} from './LyricsProviderSettingsService';
 
 /** Local library boundary kept under the old service name for screen compatibility. */
 
 let apiToken = '';
-let spicyLyricsClientKey = '';
-const SPICY_LYRICS_API_BASE = 'https://api.spicylyrics.org/v1';
-const SPICY_API_MIN_REQUEST_INTERVAL_MS = 1_000;
-let spicyLyricsEnabled = false;
-let spicyLyricsAutoDownloadAllowed = false;
-let spicyLyricsCooldownUntil = 0;
-let spicyLyricsPrefetchGeneration = 0;
-let spicyLyricsPrefetchRunning = false;
-let spicyLyricsResumeTimer: ReturnType<typeof setTimeout> | null = null;
-const spicyLyricsPrefetchQueue: Track[] = [];
-const spicyLyricsPrefetchQueuedIds = new Set<string>();
-const spicyLyricsLookups = new Map<string, Promise<SpicyLyricsCacheEntry | null>>();
+const sleep = (durationMs: number) => new Promise<void>((resolve) => setTimeout(resolve, durationMs));
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+
 type EmbeddedLyricsLookup = {
   text: string;
   format: 'ttml' | 'line' | 'plain';
@@ -27,8 +25,6 @@ type EmbeddedLyricsLookup = {
   attribution?: LyricsAttribution;
 } | null;
 const embeddedLyricsLookups = new Map<string, Promise<EmbeddedLyricsLookup>>();
-let spicyApiRequestQueue: Promise<void> = Promise.resolve();
-let lastSpicyApiRequestAt = 0;
 
 // Compatibility no-ops: local files never need a pairing code or auth header.
 export const setMusicApiToken = (token: string) => { apiToken = token.trim(); };
@@ -114,7 +110,7 @@ const mergeTrackChanges = (track: Track, changes: TrackEditChanges): Track => {
   };
 };
 
-const withoutSpicyApiLyrics = (track: Track): Track => track.lyricsSource === 'spicy_lyrics_api'
+const withoutLegacyApiLyrics = (track: Track): Track => track.lyricsSource === 'spicy_lyrics_api'
   ? {
       ...track,
       syncedLyrics: undefined,
@@ -588,8 +584,15 @@ const providerAttribution = (provider: string): LyricsAttribution => {
     'Better Lyrics': { name: 'Better Lyrics', url: 'https://better-lyrics.boidu.dev/' },
     'lrc.red': { name: 'lrc.red', url: 'https://lrc.red/' },
     'LiriQo': { name: 'LiriQo', url: 'https://github.com/AlFarrizi-Studio/Liriqo' },
-    'Spicy Lyrics': { name: 'Spicy Lyrics', url: 'https://spicylyrics.org/' },
-  };
+    'Unison': { name: 'Unison', url: 'https://unison.betterlyrics.org/' },
+    'Kugou': { name: 'Kugou', url: 'https://www.kugou.com/' },
+    'NetEase': { name: 'NetEase', url: 'https://music.163.com/' },
+    'Spotify': { name: 'Spotify', url: 'https://open.spotify.com/' },
+    'YouTube Music': { name: 'YouTube Music', url: 'https://music.youtube.com/' },
+    'Subsonic': { name: 'Subsonic', url: 'https://www.subsonic.org/' },
+    'Jellyfin': { name: 'Jellyfin', url: 'https://jellyfin.org/' },
+    'Plex': { name: 'Plex', url: 'https://www.plex.tv/' },
+      };
   const info = details[provider];
   return { provider: info?.name ?? provider, ...(info ? { providerUrl: info.url } : {}) };
 };
@@ -958,7 +961,7 @@ const resolveLocalLyrics = async (track: Track) => {
 };
 
 const resolveEmbeddedLyricsOnly = (track: Track) => {
-  const cleanTrack = withoutSpicyApiLyrics(track);
+  const cleanTrack = withoutLegacyApiLyrics(track);
   return readEmbeddedLyrics(cleanTrack, withoutNonEmbeddedLyrics(cleanTrack));
 };
 
@@ -1112,6 +1115,12 @@ const qualityForLyrics = (track: Track) => {
   return 0;
 };
 
+const hasWordSyncedLyrics = (track: Track) => track.lyricsFormat === 'word'
+  || Boolean(track.lyrics?.some((line) => line.words?.some((word) => (
+    word.startTimeMs !== null || word.endTimeMs !== null
+    || word.syllables?.some((syllable) => syllable.startTimeMs !== null || syllable.endTimeMs !== null)
+  ))));
+
 type LyricsCoverage = {
   score: number;
   isTimed: boolean;
@@ -1260,10 +1269,33 @@ const providerPriorityForLyrics = (track: Track) => {
     return 1;
   }
 
-  if (/\b(lrclib|liriqo|lrc\s*red|lrc\s*mux|better\s*lyrics|lyrically|unison|spicy\s*lyrics)\b/.test(provider)) {
+  if (/\b(lrclib|liriqo|lrc\s*red|lrc\s*mux|better\s*lyrics|lyrically|unison)\b/.test(provider)) {
     return 0;
   }
   return -1;
+};
+
+const lyricsProviderOrderRank = (track: Track, order: LyricsProviderOrderId[]) => {
+  const source = `${track.lyricsAttribution?.provider ?? ''} ${track.lyricsSource ?? ''}`
+    .toLocaleLowerCase()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (/\b(embedded|sidecar|local)\b/.test(source)) return -1;
+
+  const providerId: LyricsProviderOrderId | undefined =
+    /\bnetease\b/.test(source) ? 'netease'
+      : /\bsubsonic\b/.test(source) ? 'subsonic'
+        : /\bjellyfin\b/.test(source) ? 'jellyfin'
+          : /\bplex\b/.test(source) ? 'plex'
+            : /\bunison\b/.test(source) ? 'unison'
+              : /\b(lrc\s*red|apple\s*music)\b/.test(source) ? 'lrc-red'
+                : /\bspotify\b/.test(source) ? 'spotify'
+                  : /\byoutube\s*music\b/.test(source) ? 'youtube-music'
+                    : /\blrclib\b/.test(source) ? 'lrclib'
+                      : /\bkugou\b/.test(source) ? 'kugou'
+                        : undefined;
+  return providerId ? order.indexOf(providerId) : Number.MAX_SAFE_INTEGER;
 };
 
 const compareLyricsCandidates = (
@@ -1271,9 +1303,21 @@ const compareLyricsCandidates = (
   right: Track,
   leftCoverage: LyricsCoverage,
   rightCoverage: LyricsCoverage,
+  preferWordSynced: boolean,
+  providerOrder: LyricsProviderOrderId[],
 ) => {
+  if (preferWordSynced) {
+    const wordPriority = Number(hasWordSyncedLyrics(right)) - Number(hasWordSyncedLyrics(left));
+    if (wordPriority) return wordPriority;
+  }
   if (leftCoverage.isTimed !== rightCoverage.isTimed) return Number(rightCoverage.isTimed) - Number(leftCoverage.isTimed);
-  if (leftCoverage.score !== rightCoverage.score) return rightCoverage.score - leftCoverage.score;
+  const leftProviderRank = lyricsProviderOrderRank(left, providerOrder);
+  const rightProviderRank = lyricsProviderOrderRank(right, providerOrder);
+  const providerOrderPriority = leftProviderRank === rightProviderRank
+    || leftProviderRank === Number.MAX_SAFE_INTEGER && rightProviderRank === Number.MAX_SAFE_INTEGER
+    ? 0
+    : leftProviderRank - rightProviderRank;
+  if (providerOrderPriority) return providerOrderPriority;
   const appleMusicTtmlPriority = Number(isAppleMusicTtml(right)) - Number(isAppleMusicTtml(left));
   if (appleMusicTtmlPriority) return appleMusicTtmlPriority;
   const formatPriority = qualityForLyrics(right) - qualityForLyrics(left);
@@ -1500,26 +1544,259 @@ const betterLyricsParams = (track: Track) => {
   return params;
 };
 
-const searchBetterLyricsForTrack = async (track: Track, onIssue: (message: string) => void) => {
-  if (!track.title.trim() || !track.artist.trim()) return [] as Track[];
-  const candidates: Track[] = [];
-  for (const endpoint of ['/getLyrics', '/qq/getLyrics', '/kugou/getLyrics']) {
-    const provider = 'Better Lyrics';
-    try {
-      const record = await fetchProviderJson(
-        provider,
-        `https://api.betterlyrics.org${endpoint}?${betterLyricsParams(track).toString()}`,
-        700,
-        { 'User-Agent': 'Musiqapp/2.0.1 (+https://github.com/egokam/MusicLocal)' },
-      );
-      if (!record) continue;
-      const candidate = candidateFromPayload(track, record, provider);
-      if (candidate) candidates.push(candidate);
-    } catch (error) {
-      onIssue(error instanceof Error ? error.message : `Better Lyrics ${endpoint} could not be reached.`);
-    }
+const searchKugouForTrack = async (track: Track, onIssue: (message: string) => void) => {
+  if (!track.title.trim() || !track.artist.trim()) return null;
+  try {
+    const record = await fetchProviderJson(
+      'Kugou',
+      `https://api.betterlyrics.org/kugou/getLyrics?${betterLyricsParams(track).toString()}`,
+      700,
+      { 'User-Agent': 'Musiqapp/2.0.1 (+https://github.com/egokam/MusicLocal)' },
+    );
+    return record ? candidateFromPayload(track, record, 'Kugou') : null;
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Kugou lyrics could not be reached.');
+    return null;
   }
-  return candidates;
+};
+
+const searchUnisonForTrack = async (track: Track, onIssue: (message: string) => void) => {
+  if (!track.title.trim() || !track.artist.trim()) return null;
+  const params = new URLSearchParams({ song: track.title.trim(), artist: track.artist.trim() });
+  const duration = durationSecondsForTrack(track);
+  if (duration) params.set('duration', String(Math.round(duration)));
+  try {
+    const payload = await fetchProviderJson('Unison', `https://unison.betterlyrics.org/lyrics?${params.toString()}`, 700);
+    return payload ? candidateFromPayload(track, payload, 'Unison') : null;
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Unison lyrics could not be reached.');
+    return null;
+  }
+};
+
+const searchSubsonicForTrack = async (
+  track: Track,
+  connection: { serverUrl?: string; username?: string; password?: string } | undefined,
+  onIssue: (message: string) => void,
+) => {
+  const base = lyricsProviderServerUrl(connection?.serverUrl);
+  if (!base || !connection?.username || !connection.password) {
+    onIssue('Connect a secure Subsonic server in Providers to search this source.');
+    return null;
+  }
+  const params = new URLSearchParams({ u: connection.username, p: connection.password, v: '1.16.1', c: 'Musiqapp', f: 'json', artist: track.artist, title: track.title });
+  try {
+    const response = await fetchProviderJson('Subsonic', `${base}/rest/getLyrics.view?${params.toString()}`, 700);
+    const envelope = asRecord(response?.['subsonic-response']);
+    const sheet = asRecord(envelope?.lyrics);
+    const text = typeof sheet?.value === 'string' ? sheet.value : '';
+    return text ? candidateFromPayload(track, { lyrics: text }, 'Subsonic') : null;
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Subsonic lyrics could not be reached.');
+    return null;
+  }
+};
+
+const searchJellyfinForTrack = async (
+  track: Track,
+  connection: { serverUrl?: string; token?: string } | undefined,
+  onIssue: (message: string) => void,
+) => {
+  const base = lyricsProviderServerUrl(connection?.serverUrl);
+  if (!base || !connection?.token) {
+    onIssue('Connect a Jellyfin server in Providers to search this source.');
+    return null;
+  }
+  const params = new URLSearchParams({ SearchTerm: track.title, IncludeItemTypes: 'Audio', Recursive: 'true', Fields: 'Artists,RunTimeTicks', Limit: '8' });
+  const headers = { 'X-Emby-Token': connection.token };
+  try {
+    const payload = await fetchProviderJson('Jellyfin', `${base}/Items?${params.toString()}`, 700, headers);
+    const items = Array.isArray(payload?.Items) ? payload.Items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+    const match = items.find((item) => {
+      const title = typeof item.Name === 'string' ? item.Name : '';
+      const artists = Array.isArray(item.Artists) ? item.Artists.filter((artist): artist is string => typeof artist === 'string').join(', ') : typeof item.AlbumArtist === 'string' ? item.AlbumArtist : '';
+      return trackTextMatches(title, track.title) && trackTextMatches(artists, track.artist);
+    });
+    if (!match || typeof match.Id !== 'string') return null;
+    const lyrics = await fetchProviderJson('Jellyfin', `${base}/Audio/${encodeURIComponent(match.Id)}/Lyrics`, 700, headers);
+    const entries = Array.isArray(lyrics?.Lyrics) ? lyrics.Lyrics.map(asRecord).filter(Boolean) : [];
+    const lines = entries.flatMap((entry) => {
+      if (!entry || typeof entry.Text !== 'string' || !entry.Text.trim()) return [];
+      const start = typeof entry.Start === 'number' ? entry.Start : typeof entry.StartTicks === 'number' ? entry.StartTicks / 10_000 : null;
+      const end = typeof entry.End === 'number' ? entry.End : null;
+      return [{ text: entry.Text, start, end }];
+    });
+    return lines.length ? candidateFromPayload(track, { lines }, 'Jellyfin') : null;
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Jellyfin lyrics could not be reached.');
+    return null;
+  }
+};
+
+const searchPlexForTrack = async (
+  track: Track,
+  connection: { serverUrl?: string; token?: string } | undefined,
+  onIssue: (message: string) => void,
+) => {
+  const base = lyricsProviderServerUrl(connection?.serverUrl);
+  if (!base || !connection?.token) {
+    onIssue('Connect a secure Plex server in Providers to search this source.');
+    return null;
+  }
+  const params = new URLSearchParams({ query: track.title, type: '10' });
+  const headers = { 'X-Plex-Token': connection.token, Accept: 'application/json' };
+  try {
+    const payload = await fetchProviderJson('Plex', `${base}/library/search?${params.toString()}`, 700, headers);
+    const container = asRecord(payload?.MediaContainer);
+    const metadata = Array.isArray(container?.Metadata) ? container.Metadata.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+    const match = metadata.find((item) => trackTextMatches(String(item.title ?? ''), track.title) && trackTextMatches(String(item.grandparentTitle ?? item.parentTitle ?? ''), track.artist));
+    if (!match || typeof match.ratingKey !== 'string' && typeof match.ratingKey !== 'number') return null;
+    const lyrics = await fetchProviderText('Plex', `${base}/library/metadata/${encodeURIComponent(String(match.ratingKey))}/lyrics`, 700, headers);
+    if (!lyrics) return null;
+    return candidateFromLrc(track, lyrics, 'Plex') ?? candidateFromPayload(track, { lyrics }, 'Plex');
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Plex lyrics could not be reached.');
+    return null;
+  }
+};
+
+const searchSpotifyForTrack = async (
+  track: Track,
+  accessToken: string | undefined,
+  onIssue: (message: string) => void,
+) => {
+  if (!accessToken) {
+    onIssue('Add a Spotify access token in Providers to search this source.');
+    return null;
+  }
+  try {
+    const query = new URLSearchParams({ q: `track:${track.title} artist:${track.artist}`, type: 'track', limit: '5' });
+    const search = await fetchProviderJson('Spotify', `https://api.spotify.com/v1/search?${query.toString()}`, 700, { Authorization: `Bearer ${accessToken}` });
+    const trackPage = asRecord(search?.tracks);
+    const items = Array.isArray(trackPage?.items) ? trackPage.items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+    const match = items.find((item) => {
+      const title = typeof item.name === 'string' ? item.name : '';
+      const artists = Array.isArray(item.artists) ? item.artists.map(asRecord).filter(Boolean).map((artist) => String(artist?.name ?? '')).join(', ') : '';
+      return trackTextMatches(title, track.title) && trackTextMatches(artists, track.artist);
+    });
+    if (typeof match?.id !== 'string') return null;
+    const payload = await fetchProviderJson('Spotify', `https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, 700, {
+      Authorization: `Bearer ${accessToken}`,
+      'App-Platform': 'WebPlayer',
+    });
+    const lyrics = asRecord(payload?.lyrics);
+    const lines = Array.isArray(lyrics?.lines) ? lyrics.lines.map(asRecord).filter((line): line is Record<string, unknown> => Boolean(line)) : [];
+    const syncType = String(lyrics?.syncType ?? '').toUpperCase();
+    if (syncType === 'UNSYNCED') {
+      const text = lines.map((line) => typeof line.words === 'string' ? line.words.trim() : '').filter(Boolean).join('\n');
+      return text ? candidateFromPayload(track, { plain: text }, 'Spotify') : null;
+    }
+    const parsedLines: LyricLine[] = lines.flatMap((line) => {
+      const text = typeof line.words === 'string' ? line.words.trim() : '';
+      const startMs = Number(line.startTimeMs);
+      const endValue = Number(line.endTimeMs);
+      if (!text || !Number.isFinite(startMs)) return [];
+      const syllables = Array.isArray(line.syllables) ? line.syllables.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+      const words: LyricWord[] = syllables.flatMap((syllable) => {
+        const word = typeof syllable.text === 'string' ? syllable.text : '';
+        const start = Number(syllable.startTimeMs);
+        const duration = Number(syllable.durationMs);
+        return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs: Number.isFinite(duration) ? start + duration : null }] : [];
+      });
+      return [{ timeMs: startMs, endTimeMs: Number.isFinite(endValue) ? endValue : null, text, ...(words.length ? { words } : {}) }];
+    });
+    if (!parsedLines.length) return null;
+    const worded = parsedLines.some((line) => line.words?.length);
+    return {
+      ...track,
+      lyrics: parsedLines,
+      syncedLyrics: lrcFromLyricLines(parsedLines) || undefined,
+      lyricsFormat: worded ? 'word' as const : 'line' as const,
+      lyricsTtml: worded ? serializeLyricsAsTtml(parsedLines) : undefined,
+      lyricsAvailable: true,
+      hasSyncedLyrics: true,
+      lyricsSource: 'Spotify',
+      lyricsAttribution: providerAttribution('Spotify'),
+    };
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'Spotify lyrics could not be reached.');
+    return null;
+  }
+};
+
+const parseNetEaseYrc = (track: Track, value: string): Track | null => {
+  const lyrics: LyricLine[] = value.split(/\r?\n/).flatMap((rawLine): LyricLine[] => {
+    const header = rawLine.match(/^\[(\d+),(\d+)\]/);
+    if (!header) return [];
+    const startMs = Number(header[1]);
+    const endMs = startMs + Number(header[2]);
+    const body = rawLine.slice(header[0].length);
+    const words: LyricWord[] = [];
+    let cursor = 0;
+    for (const token of body.matchAll(/\((\d+),(\d+),\d+\)/g)) {
+      const tokenIndex = token.index ?? 0;
+      const prefix = body.slice(cursor, tokenIndex);
+      if (prefix) words.push({ text: prefix, startTimeMs: null, endTimeMs: null });
+      const spokenStart = tokenIndex + token[0].length;
+      const nextToken = body.indexOf('(', spokenStart);
+      const text = body.slice(spokenStart, nextToken < 0 ? body.length : nextToken);
+      if (text) words.push({ text, startTimeMs: Number(token[1]), endTimeMs: Number(token[1]) + Number(token[2]) });
+      cursor = nextToken < 0 ? body.length : nextToken;
+      if (nextToken < 0) break;
+    }
+    if (cursor < body.length) words.push({ text: body.slice(cursor), startTimeMs: null, endTimeMs: null });
+    const text = words.map((word) => word.text).join('').trim();
+    if (!text) return [];
+    return [{ timeMs: startMs, endTimeMs: endMs, text, words: words.filter((word) => word.startTimeMs !== null) }];
+  });
+  if (!lyrics.length) return null;
+  return {
+    ...track,
+    lyrics,
+    syncedLyrics: lrcFromLyricLines(lyrics) || undefined,
+    lyricsFormat: 'word',
+    lyricsTtml: serializeLyricsAsTtml(lyrics),
+    lyricsAvailable: true,
+    hasSyncedLyrics: true,
+    lyricsSource: 'NetEase',
+    lyricsAttribution: providerAttribution('NetEase'),
+  };
+};
+
+const searchNetEaseForTrack = async (track: Track, onIssue: (message: string) => void) => {
+  if (!track.title.trim() || !track.artist.trim()) return [] as Track[];
+  const searchParams = new URLSearchParams({ s: `${track.title.trim()} ${track.artist.trim()}`, type: '1', limit: '5' });
+  const headers = { 'User-Agent': 'Musiqapp/2.0.1 (+https://github.com/egokam/MusicLocal)', Referer: 'https://music.163.com' };
+  try {
+    const search = await fetchProviderJson('NetEase', `https://music.163.com/api/search/get?${searchParams.toString()}`, 700, headers);
+    const result = asRecord(search?.result);
+    const songs = Array.isArray(result?.songs) ? result.songs.map(asRecord).filter((song): song is Record<string, unknown> => Boolean(song)) : [];
+    const duration = durationSecondsForTrack(track);
+    const matches = songs.filter((song) => {
+      const title = typeof song.name === 'string' ? song.name : '';
+      const artists = Array.isArray(song.artists) ? song.artists.map(asRecord).filter(Boolean).map((artist) => typeof artist?.name === 'string' ? artist.name : '').join(', ') : '';
+      const songDuration = typeof song.duration === 'number' ? song.duration / 1000 : undefined;
+      return trackTextMatches(title, track.title)
+        && trackTextMatches(artists, track.artist)
+        && (!duration || !songDuration || Math.abs(duration - songDuration) <= 5);
+    }).slice(0, 3);
+    const candidates: Track[] = [];
+    for (const song of matches) {
+      if (typeof song.id !== 'number' && typeof song.id !== 'string') continue;
+      const params = new URLSearchParams({ id: String(song.id), cp: 'false', lv: '0', tv: '0', rv: '0', kv: '0', yv: '0', ytv: '0', yrv: '0' });
+      const sheet = await fetchProviderJson('NetEase', `https://music.163.com/api/song/lyric/v1?${params.toString()}`, 700, headers);
+      const lrc = asRecord(sheet?.lrc);
+      const yrc = asRecord(sheet?.yrc);
+      const yrcLyrics = typeof yrc?.lyric === 'string' ? parseNetEaseYrc(track, yrc.lyric) : null;
+      const lrcLyrics = typeof lrc?.lyric === 'string' ? candidateFromLrc(track, lrc.lyric, 'NetEase') : null;
+      if (yrcLyrics) candidates.push(yrcLyrics);
+      else if (lrcLyrics) candidates.push(lrcLyrics);
+    }
+    return candidates;
+  } catch (error) {
+    onIssue(error instanceof Error ? error.message : 'NetEase lyrics could not be reached.');
+    return [] as Track[];
+  }
 };
 
 const isrcJsonUrl = (value: unknown) => {
@@ -1637,361 +1914,14 @@ const searchLrcRedForTrack = async (track: Track, onIssue: (message: string) => 
   return candidates;
 };
 
-type SpicySearchResult = {
-  id?: string;
-  tier?: string;
-};
-
-type SpicyApiResponse = {
-  Body?: Record<string, unknown>;
-  Status?: number;
-};
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
-
-const trackLyricsSignature = (track: Track) => [
-  track.title.trim().toLocaleLowerCase(),
-  track.artist.trim().toLocaleLowerCase(),
-  track.album.trim().toLocaleLowerCase(),
-  track.durationSeconds ? Math.round(track.durationSeconds) : 0,
-].join('|');
-
-const spotifyIdFromTrack = (track: Track) => {
-  const candidates = [track.providerId, track.shareUrl].filter((value): value is string => Boolean(value));
-  for (const candidate of candidates) {
-    if (/^[A-Za-z0-9]{22}$/.test(candidate)) return candidate;
-    const match = candidate.match(/(?:spotify:track:|spotify\.com\/(?:intl-[^/]+\/)?track\/)([A-Za-z0-9]{22})(?:[/?#]|$)/i);
-    if (match) return match[1];
-  }
-  return undefined;
-};
-
-const spicyTimeToMs = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value * 1000)) : null;
-
-const wordsFromSpicySyllables = (syllables: unknown[]): LyricWord[] => {
-  const words: LyricWord[] = [];
-  let currentSyllables: LyricSyllable[] = [];
-
-  const flushWord = () => {
-    if (currentSyllables.length === 0) return;
-    const text = currentSyllables.map((syllable) => syllable.text).join('').trim();
-    if (text) {
-      const starts = currentSyllables
-        .map((syllable) => syllable.startTimeMs)
-        .filter((time): time is number => time !== null);
-      const ends = currentSyllables
-        .map((syllable) => syllable.endTimeMs)
-        .filter((time): time is number => time !== null);
-      words.push({
-        text,
-        startTimeMs: starts.length ? Math.min(...starts) : null,
-        endTimeMs: ends.length ? Math.max(...ends) : null,
-        syllables: currentSyllables,
-      });
-    }
-    currentSyllables = [];
-  };
-
-  syllables.forEach((value) => {
-    const syllable = asRecord(value);
-    const text = typeof syllable?.Text === 'string' ? syllable.Text.trim() : '';
-    if (!syllable || !text) return;
-    currentSyllables.push({
-      text,
-      startTimeMs: spicyTimeToMs(syllable.StartTime),
-      endTimeMs: spicyTimeToMs(syllable.EndTime),
-    });
-    // Spicy marks syllables that continue the current word. A false or absent
-    // flag ends the word, while retaining the source timing for karaoke fill.
-    if (syllable.IsPartOfWord !== true) flushWord();
-  });
-  flushWord();
-  return words;
-};
-
-const lyricsPartFromSpicy = (value: unknown): LyricVoice => {
-  const part = asRecord(value);
-  if (!part) return { text: '', timeMs: null };
-  const syllables = Array.isArray(part.Syllables) ? part.Syllables : [];
-  const words = wordsFromSpicySyllables(syllables);
-  const text = words.length
-    ? words.map((word) => word.text).join(' ').replace(/\s+([,.;!?…])/g, '$1').trim()
-    : [part.Text, part.TransliteratedText, part.TranslatedText]
-        .find((candidate): candidate is string => typeof candidate === 'string' && candidate.trim().length > 0)?.trim() ?? '';
-  const firstWordTime = words.find((word) => word.startTimeMs !== null)?.startTimeMs ?? null;
-  return {
-    text,
-    timeMs: spicyTimeToMs(part.StartTime) ?? firstWordTime,
-    ...(words.length ? { words } : {}),
-  };
-};
-
-const toLrcTimestamp = (seconds: number) => {
-  const centiseconds = Math.max(0, Math.floor(seconds * 100));
-  const minutes = Math.floor(centiseconds / 6000);
-  const remainingSeconds = Math.floor((centiseconds % 6000) / 100);
-  const fraction = String(centiseconds % 100).padStart(2, '0');
-  return `[${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}.${fraction}]`;
-};
-
-const withoutLyricTiming = (words?: LyricWord[]) => words?.map((word) => ({
-  ...word,
-  startTimeMs: null,
-  endTimeMs: null,
-  syllables: word.syllables?.map((syllable) => ({ ...syllable, startTimeMs: null, endTimeMs: null })),
-}));
-
-const contributorFrom = (value: unknown) => {
-  const contributor = asRecord(value);
-  if (!contributor || typeof contributor.username !== 'string' || typeof contributor.url !== 'string') return undefined;
-  return { username: contributor.username, url: contributor.url };
-};
-
-const lyricsAttributionFrom = (body: Record<string, unknown>): LyricsAttribution => {
-  const source = typeof body.source === 'string' ? body.source : '';
-  const provider = source === 'spicy_lyrics'
-    ? 'Spicy Lyrics'
-    : source === 'apple_music'
-      ? 'Apple Music'
-      : source === 'spotify'
-        ? 'Spotify'
-        : source || 'Unknown source';
-  const uploadAttribution = asRecord(body.UploadAttribution);
-  return {
-    provider,
-    ...(uploadAttribution ? {
-      uploader: contributorFrom(uploadAttribution.Uploader),
-      maker: contributorFrom(uploadAttribution.Maker),
-    } : {}),
-  };
-};
-
-const cacheEntryFromResponse = (body: Record<string, unknown>, trackSignature: string, spotifyTrackId: string): SpicyLyricsCacheEntry | null => {
-  const content = Array.isArray(body.Content) ? body.Content : [];
-  const rows: LyricLine[] = [];
-  for (const item of content) {
-    const itemRecord = asRecord(item);
-    if (!itemRecord || (typeof itemRecord.Type === 'string' && itemRecord.Type !== 'Vocal')) continue;
-    const lead = lyricsPartFromSpicy(itemRecord.Lead);
-    if (!lead.text) continue;
-    const background: LyricVoice[] = Array.isArray(itemRecord.Background)
-      ? itemRecord.Background
-          .map(lyricsPartFromSpicy)
-          .filter((part) => part.text.length > 0)
-      : [];
-    rows.push({
-      timeMs: lead.timeMs ?? spicyTimeToMs(itemRecord.StartTime),
-      text: lead.text,
-      ...(lead.words ? { words: lead.words } : {}),
-      ...(background.length ? { background } : {}),
-    });
-  }
-  if (rows.length === 0) return null;
-
-  const type = typeof body.Type === 'string' ? body.Type.toLowerCase() : 'static';
-  const precision: NonNullable<SpicyLyricsCacheEntry['precision']> = type === 'syllable' || type === 'line'
-    ? type
-    : 'static';
-  const timedRows = precision !== 'static' ? rows.filter((row) => row.timeMs !== null) : [];
-  const lyrics = precision === 'static'
-    ? rows.map((line) => ({
-        ...line,
-        timeMs: null,
-        words: withoutLyricTiming(line.words),
-        background: line.background?.map((voice) => ({
-          ...voice,
-          timeMs: null,
-          words: withoutLyricTiming(voice.words),
-        })),
-      }))
-    : rows;
-  const syncedLyrics = timedRows.length
-    ? deduplicateSyncedLyrics(timedRows.map((row) => `${toLrcTimestamp(row.timeMs! / 1000)}${row.text}`).join('\n'))
-    : undefined;
-  const plainLyrics = syncedLyrics ? undefined : rows.map((row) => row.text).join('\n');
-  if (!syncedLyrics && !plainLyrics) return null;
-
-  return {
-    cachedAt: Date.now(),
-    trackSignature,
-    spotifyTrackId,
-    precision,
-    syncedLyrics,
-    plainLyrics,
-    lyrics,
-    source: typeof body.source === 'string' ? body.source : undefined,
-    sourceVia: typeof body.source_via === 'string' ? body.source_via : undefined,
-    attribution: lyricsAttributionFrom(body),
-  };
-};
-
-const fetchSpicyJson = (path: string): Promise<{ status: number; data?: SpicyApiResponse }> => {
-  const operation = spicyApiRequestQueue.then(async () => {
-    if (Date.now() < spicyLyricsCooldownUntil) return { status: 429 };
-    const waitForSlot = SPICY_API_MIN_REQUEST_INTERVAL_MS - (Date.now() - lastSpicyApiRequestAt);
-    if (waitForSlot > 0) await sleep(waitForSlot);
-    lastSpicyApiRequestAt = Date.now();
-    const response = await fetch(`${SPICY_LYRICS_API_BASE}${path}`, {
-      headers: { Authorization: `Bearer ${spicyLyricsClientKey}`, Accept: 'application/json' },
-    });
-    if (response.status === 429 || response.status === 503) {
-      const retryAfter = Number(response.headers.get('retry-after'));
-      spicyLyricsCooldownUntil = Date.now() + (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 60_000);
-    } else if (response.status === 401 || response.status === 403) {
-      spicyLyricsCooldownUntil = Number.POSITIVE_INFINITY;
-    } else if (response.status === 500 || response.status === 502) {
-      spicyLyricsCooldownUntil = Date.now() + 60_000;
-    }
-    if (!response.ok) return { status: response.status };
-    return { status: response.status, data: await response.json() as SpicyApiResponse };
-  });
-  spicyApiRequestQueue = operation.then(() => undefined, () => undefined);
-  return operation;
-};
-
-const requestSpicyLyrics = async (
-  track: Track,
-  forceOnline = false,
-  bypassIgnore = false,
-  onLookupError?: (message: string) => void,
-): Promise<SpicyLyricsCacheEntry | null> => {
-  if (!spicyLyricsClientKey || !spicyLyricsEnabled || !track.title.trim() || !track.artist.trim()) return null;
-  if (!bypassIgnore && await OfflineMusicService.isSpicyLyricsIgnored(track.id)) return null;
-  const trackSignature = trackLyricsSignature(track);
-  let legacyCachedEntry: SpicyLyricsCacheEntry | null = null;
-  if (!forceOnline) {
-    const cached = await OfflineMusicService.getSpicyLyricsCache(track.id, trackSignature);
-    if (cached?.noLyrics || cached?.precision) return cached;
-    // Earlier cache versions flattened the API response to LRC and lost its
-    // word timings. Refresh those entries once so karaoke timing is restored.
-    if (cached) legacyCachedEntry = cached;
-  }
-  if (Date.now() < spicyLyricsCooldownUntil) return legacyCachedEntry;
-
-  try {
-    let spotifyTrackId = spotifyIdFromTrack(track) ?? legacyCachedEntry?.spotifyTrackId;
-    if (!spotifyTrackId) {
-      const searchParams = new URLSearchParams({ title: track.title.trim(), artist: track.artist.trim() });
-      if (track.album.trim()) searchParams.set('album', track.album.trim());
-      if (track.durationSeconds && track.durationSeconds > 0) searchParams.set('duration', String(track.durationSeconds));
-      const search = await fetchSpicyJson(`/tracks/search?${searchParams.toString()}`);
-      if (search.status === 404) {
-        const miss = { cachedAt: Date.now(), trackSignature, noLyrics: true };
-        if (spicyLyricsEnabled) await OfflineMusicService.setSpicyLyricsCache(track.id, miss);
-        return legacyCachedEntry ?? miss;
-      }
-      if (search.status !== 200) {
-        onLookupError?.(`Spicy Lyrics returned HTTP ${search.status}.`);
-        return legacyCachedEntry;
-      }
-      const body = asRecord(search.data?.Body);
-      const results = Array.isArray(body?.results) ? body.results as SpicySearchResult[] : [];
-      const exactMatch = results.find((result) => result.tier === 'exact' && typeof result.id === 'string');
-      spotifyTrackId = exactMatch?.id;
-      if (!spotifyTrackId) {
-        if (legacyCachedEntry) return legacyCachedEntry;
-        if (spicyLyricsEnabled) {
-          await OfflineMusicService.setSpicyLyricsCache(track.id, {
-            cachedAt: Date.now(), trackSignature, noLyrics: true,
-          });
-        }
-        return { cachedAt: Date.now(), trackSignature, noLyrics: true };
-      }
-    }
-
-    const lyricsResponse = await fetchSpicyJson(`/lyrics/${encodeURIComponent(spotifyTrackId)}`);
-    if (lyricsResponse.status === 404) {
-      if (legacyCachedEntry) return legacyCachedEntry;
-      const miss = { cachedAt: Date.now(), trackSignature, spotifyTrackId, noLyrics: true };
-      if (spicyLyricsEnabled) await OfflineMusicService.setSpicyLyricsCache(track.id, miss);
-      return miss;
-    }
-    if (lyricsResponse.status !== 200) {
-      onLookupError?.(`Spicy Lyrics returned HTTP ${lyricsResponse.status}.`);
-      return legacyCachedEntry;
-    }
-    const body = asRecord(lyricsResponse.data?.Body);
-    if (!body) {
-      onLookupError?.('Spicy Lyrics returned an invalid response.');
-      return legacyCachedEntry;
-    }
-    const entry = cacheEntryFromResponse(body, trackSignature, spotifyTrackId);
-    if (!entry) {
-      if (legacyCachedEntry) return legacyCachedEntry;
-      const miss = { cachedAt: Date.now(), trackSignature, spotifyTrackId, noLyrics: true };
-      if (spicyLyricsEnabled) await OfflineMusicService.setSpicyLyricsCache(track.id, miss);
-      return miss;
-    }
-    if (spicyLyricsEnabled) await OfflineMusicService.setSpicyLyricsCache(track.id, entry);
-    return entry;
-  } catch {
-    spicyLyricsCooldownUntil = Date.now() + 60_000;
-    onLookupError?.('Spicy Lyrics could not be reached.');
-    return legacyCachedEntry;
-  }
-};
-
-const getSpicyLyricsEntry = (track: Track, forceOnline: boolean) => {
-  const inFlight = spicyLyricsLookups.get(track.id);
-  if (inFlight && !forceOnline) return inFlight;
-  const lookup = requestSpicyLyrics(track, forceOnline).finally(() => {
-    if (spicyLyricsLookups.get(track.id) === lookup) spicyLyricsLookups.delete(track.id);
-  });
-  spicyLyricsLookups.set(track.id, lookup);
-  return lookup;
-};
-
-const applySpicyLyricsEntry = (local: Track, entry: SpicyLyricsCacheEntry, syncedOnly: boolean): Track => {
-  if (entry.noLyrics || (!entry.syncedLyrics && (!entry.plainLyrics || syncedOnly))) return local;
-  return {
-    ...local,
-    syncedLyrics: entry.syncedLyrics,
-    plainLyrics: entry.plainLyrics,
-    lyrics: entry.lyrics?.length ? entry.lyrics : parseLyrics(entry.syncedLyrics, entry.plainLyrics),
-    lyricsFormat: entry.precision === 'syllable'
-      ? 'word'
-      : entry.precision === 'line'
-        ? 'line'
-        : 'plain',
-    lyricsAvailable: Boolean(entry.syncedLyrics || entry.plainLyrics),
-    hasSyncedLyrics: Boolean(entry.syncedLyrics),
-    hasPlainLyrics: Boolean(entry.plainLyrics),
-    lyricsSource: 'spicy_lyrics_api',
-    lyricsAttribution: entry.attribution,
-  };
-};
-
 const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures: string[] = []): Promise<Track> => {
   const candidates: Track[] = [];
   const searchedProviders: string[] = [];
   const issues: string[] = [];
+  const preferences = await LyricsProviderSettingsService.get();
   const addIssue = (provider: string, message: string) => {
     issues.push(`${provider}: ${message}`);
   };
-
-  if (spicyLyricsEnabled && spicyLyricsClientKey) {
-    const provider = 'Spicy Lyrics';
-    try {
-      const entry = await requestSpicyLyrics(track, true, false, (message) => addIssue(provider, message));
-      searchedProviders.push(provider);
-      if (entry && !entry.noLyrics) {
-        const candidate = applySpicyLyricsEntry(withoutSpicyApiLyrics(track), entry, false);
-        if (hasRenderableLyrics(candidate)) candidates.push(candidate);
-      }
-    } catch (error) {
-      searchedProviders.push(provider);
-      addIssue(provider, error instanceof Error ? error.message : 'The request failed.');
-    }
-  } else {
-    addIssue(
-      'Spicy Lyrics',
-      spicyLyricsClientKey
-        ? 'Skipped because Spicy Lyrics is disabled in Profile.'
-        : 'Skipped because no Spicy Lyrics client key is configured.',
-    );
-  }
 
   const attempt = async (provider: string, search: () => Promise<Track | Track[] | null>) => {
     searchedProviders.push(provider);
@@ -2007,12 +1937,32 @@ const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures:
   // Query independent providers together, then compare every returned result.
   // This keeps TTML-first selection without making the user wait for the sum of
   // each provider's response time.
-  await Promise.all([
-    attempt('LiriQo', () => searchLiriQoForTrack(track, (message) => addIssue('LiriQo', message))),
-    attempt('Better Lyrics', () => searchBetterLyricsForTrack(track, (message) => addIssue('Better Lyrics', message))),
-    attempt('lrc.red', () => searchLrcRedForTrack(track, (message) => addIssue('lrc.red', message))),
-    attempt('LRCLIB', () => searchLrclibForTrack(track, (message) => addIssue('LRCLIB', message))),
-  ]);
+  const searches: Promise<void>[] = [];
+  if (preferences.enabled['local-files']) searches.push(attempt('Local files', async () => {
+    const local = await resolveLocalLyrics(withoutLegacyApiLyrics(track));
+    return hasRenderableLyrics(local) ? local : null;
+  }));
+  if (preferences.enabled['youtube-music']) searches.push(attempt('YouTube Music', async () => {
+    const found = await searchLiriQoForTrack(track, (message) => addIssue('YouTube Music', message));
+    return found.flatMap((candidate) => {
+      const upstream = candidate.lyricsAttribution?.provider.match(/(?:·|\bvia\b)\s*(.+)$/i)?.[1]?.trim();
+      const isYouTubeMusic = /youtube\s*music/i.test(upstream ?? '');
+      if (isYouTubeMusic) {
+        return [{ ...candidate, lyricsSource: 'YouTube Music', lyricsAttribution: providerAttribution('YouTube Music') }];
+      }
+      return [];
+    });
+  }));
+  if (preferences.enabled['lrc-red']) searches.push(attempt('lrc.red', () => searchLrcRedForTrack(track, (message) => addIssue('lrc.red', message))));
+  if (preferences.enabled.lrclib) searches.push(attempt('LRCLIB', () => searchLrclibForTrack(track, (message) => addIssue('LRCLIB', message))));
+  if (preferences.enabled.unison) searches.push(attempt('Unison', () => searchUnisonForTrack(track, (message) => addIssue('Unison', message))));
+  if (preferences.enabled.kugou) searches.push(attempt('Kugou', () => searchKugouForTrack(track, (message) => addIssue('Kugou', message))));
+  if (preferences.enabled.netease) searches.push(attempt('NetEase', () => searchNetEaseForTrack(track, (message) => addIssue('NetEase', message))));
+  if (preferences.enabled.subsonic && isLyricsProviderConfigured('subsonic', preferences.connections)) searches.push(attempt('Subsonic', () => searchSubsonicForTrack(track, preferences.connections.subsonic, (message) => addIssue('Subsonic', message))));
+  if (preferences.enabled.jellyfin && isLyricsProviderConfigured('jellyfin', preferences.connections)) searches.push(attempt('Jellyfin', () => searchJellyfinForTrack(track, preferences.connections.jellyfin, (message) => addIssue('Jellyfin', message))));
+  if (preferences.enabled.plex && isLyricsProviderConfigured('plex', preferences.connections)) searches.push(attempt('Plex', () => searchPlexForTrack(track, preferences.connections.plex, (message) => addIssue('Plex', message))));
+  if (preferences.enabled.spotify && isLyricsProviderConfigured('spotify', preferences.connections)) searches.push(attempt('Spotify', () => searchSpotifyForTrack(track, preferences.connections.spotify?.token, (message) => addIssue('Spotify', message))));
+  await Promise.all(searches);
 
   const excluded = new Set(excludedCandidateSignatures);
   const availableCandidates = candidates.filter((candidate) => {
@@ -2029,6 +1979,8 @@ const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures:
     right.candidate,
     left.coverage,
     right.coverage,
+    preferences.preferWordSynced,
+    preferences.order,
   ));
   const bestCandidate = rankedCandidates[0];
   let result: Track;
@@ -2040,7 +1992,7 @@ const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures:
   } else if (excluded.size > 0) {
     addIssue('Lyrics Checker', 'No different lyrics version was found. Previous results were skipped.');
     result = {
-      ...withoutSpicyApiLyrics(track),
+      ...withoutLegacyApiLyrics(track),
       syncedLyrics: undefined,
       plainLyrics: undefined,
       lyrics: undefined,
@@ -2053,183 +2005,26 @@ const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures:
       lyricsAttribution: undefined,
     };
   } else {
-    result = await resolveLocalLyrics(withoutSpicyApiLyrics(track));
+    result = {
+      ...withoutLegacyApiLyrics(track),
+      syncedLyrics: undefined,
+      plainLyrics: undefined,
+      lyrics: undefined,
+      lyricsTtml: undefined,
+      lyricsFormat: undefined,
+      lyricsAvailable: false,
+      hasSyncedLyrics: false,
+      hasPlainLyrics: false,
+      lyricsSource: undefined,
+      lyricsAttribution: undefined,
+    };
   }
   return withLookupProviders(result, searchedProviders, [...new Set(issues)]);
-};
-
-const sleep = (durationMs: number) => new Promise<void>((resolve) => setTimeout(resolve, durationMs));
-
-const runSpicyLyricsPrefetch = async (generation: number) => {
-  if (spicyLyricsPrefetchRunning) return;
-  spicyLyricsPrefetchRunning = true;
-  try {
-    while (
-      spicyLyricsEnabled
-      && spicyLyricsClientKey
-      && spicyLyricsAutoDownloadAllowed
-      && generation === spicyLyricsPrefetchGeneration
-      && spicyLyricsPrefetchQueue.length > 0
-    ) {
-      const track = spicyLyricsPrefetchQueue.shift();
-      if (!track) continue;
-      spicyLyricsPrefetchQueuedIds.delete(track.id);
-      await getSpicyLyricsEntry(track, false);
-      if (Date.now() < spicyLyricsCooldownUntil) {
-        if (!spicyLyricsPrefetchQueuedIds.has(track.id)) {
-          spicyLyricsPrefetchQueuedIds.add(track.id);
-          spicyLyricsPrefetchQueue.unshift(track);
-        }
-        break;
-      }
-    }
-  } finally {
-    spicyLyricsPrefetchRunning = false;
-    if (
-      spicyLyricsEnabled
-      && spicyLyricsClientKey
-      && spicyLyricsAutoDownloadAllowed
-      && spicyLyricsPrefetchQueue.length > 0
-    ) {
-      if (spicyLyricsResumeTimer) clearTimeout(spicyLyricsResumeTimer);
-      if (Date.now() < spicyLyricsCooldownUntil && Number.isFinite(spicyLyricsCooldownUntil)) {
-        const retryDelay = Math.min(spicyLyricsCooldownUntil - Date.now(), 2_147_000_000);
-        spicyLyricsResumeTimer = setTimeout(() => {
-          spicyLyricsResumeTimer = null;
-          void runSpicyLyricsPrefetch(spicyLyricsPrefetchGeneration);
-        }, retryDelay);
-      } else if (spicyLyricsCooldownUntil !== Number.POSITIVE_INFINITY) {
-        void runSpicyLyricsPrefetch(spicyLyricsPrefetchGeneration);
-      }
-    }
-  }
 };
 
 export { parseLyrics };
 
 export const MusicCatalogService = {
-  async validateSpicyLyricsClientKey(key: string): Promise<void> {
-    const normalizedKey = key.trim();
-    if (!normalizedKey.startsWith('sl_pk_') || normalizedKey.length <= 'sl_pk_'.length) {
-      throw new Error('Enter a publishable key beginning with sl_pk_.');
-    }
-
-    const query = new URLSearchParams({ title: 'Never Gonna Give You Up', artist: 'Rick Astley' });
-    const operation = spicyApiRequestQueue.then(async () => {
-      const waitForSlot = SPICY_API_MIN_REQUEST_INTERVAL_MS - (Date.now() - lastSpicyApiRequestAt);
-      if (waitForSlot > 0) await sleep(waitForSlot);
-      lastSpicyApiRequestAt = Date.now();
-
-      let response: Response;
-      try {
-        response = await fetch(`${SPICY_LYRICS_API_BASE}/tracks/search?${query.toString()}`, {
-          headers: { Authorization: `Bearer ${normalizedKey}`, Accept: 'application/json' },
-        });
-      } catch {
-        throw new Error('Could not reach Spicy Lyrics to verify the key. Check your connection and Client access settings, then try again.');
-      }
-
-      if (response.status === 401 || response.status === 403) {
-        throw new Error('Spicy Lyrics rejected this key. Check the key and its Client access settings, then try again.');
-      }
-      if (response.status === 429 || response.status === 503) {
-        throw new Error('Spicy Lyrics is temporarily unavailable or rate limited. Try again shortly.');
-      }
-      if (!response.ok) {
-        throw new Error(`Spicy Lyrics could not verify the key (HTTP ${response.status}). Try again.`);
-      }
-
-      const payload = asRecord(await response.json());
-      const body = asRecord(payload?.Body);
-      if (!body || !Array.isArray(body.results)) {
-        throw new Error('Spicy Lyrics returned an unexpected response. Try again.');
-      }
-    });
-    spicyApiRequestQueue = operation.then(() => undefined, () => undefined);
-    await operation;
-  },
-
-  setSpicyLyricsClientKey(key: string): boolean {
-    const normalizedKey = key.trim();
-    spicyLyricsClientKey = normalizedKey.startsWith('sl_pk_') ? normalizedKey : '';
-    spicyLyricsCooldownUntil = 0;
-    this.cancelSpicyLyricsPrefetch();
-    return Boolean(spicyLyricsClientKey);
-  },
-
-  isSpicyLyricsConfigured(): boolean {
-    return Boolean(spicyLyricsClientKey);
-  },
-
-  async getCachedSpicyLyricsEntries(tracks: Track[]): Promise<{ trackId: string; entry: SpicyLyricsCacheEntry }[]> {
-    return OfflineMusicService.getSpicyLyricsCaches(
-      tracks.map((track) => ({ trackId: track.id, trackSignature: trackLyricsSignature(track) })),
-    );
-  },
-
-  async checkSpicyLyrics(track: Track): Promise<boolean> {
-    if (!spicyLyricsClientKey) throw new Error('Add a Spicy Lyrics client key in Profile first.');
-    if (!spicyLyricsEnabled) throw new Error('Turn on Spicy Lyrics in Profile to search online.');
-    if (!track.title.trim() || !track.artist.trim()) throw new Error('This track is missing a title or artist.');
-    if (spicyLyricsCooldownUntil === Number.POSITIVE_INFINITY) {
-      throw new Error('Spicy Lyrics rejected this API key. Check the key in Profile.');
-    }
-    if (Date.now() < spicyLyricsCooldownUntil) {
-      throw new Error('Spicy Lyrics is temporarily rate limited. Try checking again in a minute.');
-    }
-
-    let lookupError = '';
-    const entry = await requestSpicyLyrics(track, true, true, (message) => { lookupError = message; });
-    if (lookupError) throw new Error(lookupError);
-    if (!entry) throw new Error('Spicy Lyrics did not return a result. Check your connection and try again.');
-    return !entry.noLyrics && Boolean(entry.syncedLyrics || entry.plainLyrics || entry.lyrics?.length);
-  },
-
-  async renewSpicyLyrics(track: Track): Promise<boolean> {
-    const cached = await OfflineMusicService.getSpicyLyricsCache(track.id, trackLyricsSignature(track));
-    if (cached && !cached.noLyrics && await OfflineMusicService.renewSpicyLyricsCache(track.id)) return true;
-
-    const refreshed = await requestSpicyLyrics(track, true, true);
-    return Boolean(refreshed && !refreshed.noLyrics && (refreshed.syncedLyrics || refreshed.plainLyrics || refreshed.lyrics?.length));
-  },
-
-  setSpicyLyricsEnabled(enabled: boolean): void {
-    spicyLyricsEnabled = enabled;
-    if (!enabled) this.cancelSpicyLyricsPrefetch();
-  },
-
-  setSpicyLyricsAutoDownloadAllowed(allowed: boolean): void {
-    const wasAllowed = spicyLyricsAutoDownloadAllowed;
-    spicyLyricsAutoDownloadAllowed = allowed;
-    if (
-      allowed
-      && !wasAllowed
-      && spicyLyricsEnabled
-      && spicyLyricsClientKey
-      && spicyLyricsPrefetchQueue.length > 0
-    ) {
-      void runSpicyLyricsPrefetch(spicyLyricsPrefetchGeneration);
-    }
-  },
-
-  cancelSpicyLyricsPrefetch(): void {
-    spicyLyricsPrefetchGeneration += 1;
-    spicyLyricsPrefetchQueue.length = 0;
-    spicyLyricsPrefetchQueuedIds.clear();
-    if (spicyLyricsResumeTimer) clearTimeout(spicyLyricsResumeTimer);
-    spicyLyricsResumeTimer = null;
-  },
-
-  prefetchSpicyLyrics(tracks: Track[]): void {
-    if (!spicyLyricsEnabled || !spicyLyricsClientKey) return;
-    tracks.forEach((track) => {
-      if (spicyLyricsPrefetchQueuedIds.has(track.id)) return;
-      spicyLyricsPrefetchQueuedIds.add(track.id);
-      spicyLyricsPrefetchQueue.push(track);
-    });
-    if (spicyLyricsPrefetchQueue.length > 0) void runSpicyLyricsPrefetch(spicyLyricsPrefetchGeneration);
-  },
-
   async searchTracks(query = '', _page = 1): Promise<Track[]> {
     return (await localTracks()).filter((track) => matchesQuery(track, query));
   },
@@ -2322,30 +2117,15 @@ export const MusicCatalogService = {
     await OfflineMusicService.removeDownloadedTracks([track.id]);
   },
 
-  async getLyrics(track: Track, syncedOnly = false, forceOnline = false, allowSpicyApi = true): Promise<Track> {
-    const cleanTrack = withoutSpicyApiLyrics(track);
-    if (allowSpicyApi && !spicyLyricsEnabled) return resolveLocalLyrics(cleanTrack);
-    if (allowSpicyApi && spicyLyricsEnabled && spicyLyricsClientKey) {
-      try {
-        if (await OfflineMusicService.isSpicyLyricsIgnored(track.id)) return resolveLocalLyrics(cleanTrack);
-        const entry = await getSpicyLyricsEntry(track, forceOnline);
-        const stillIgnored = await OfflineMusicService.isSpicyLyricsIgnored(track.id);
-        if (spicyLyricsEnabled && !stillIgnored && entry && !entry.noLyrics) {
-          const apiTrack = applySpicyLyricsEntry(cleanTrack, entry, syncedOnly);
-          if (apiTrack.lyricsSource === 'spicy_lyrics_api' && hasRenderableLyrics(apiTrack)) return apiTrack;
-        }
-      } catch {
-        // A cache or API failure must not prevent local files and embedded tags from being checked.
-      }
-      return resolveLocalLyrics(cleanTrack);
-    }
-    const result = await resolveLocalLyrics(cleanTrack);
-    if (forceOnline) return lookupLyricsOnline(track, result, syncedOnly);
+  async getLyrics(track: Track, syncedOnly = false, forceOnline = false): Promise<Track> {
+    const cleanTrack = withoutLegacyApiLyrics(track);
+    const local = await resolveLocalLyrics(cleanTrack);
+    if (forceOnline) return lookupLyricsOnline(cleanTrack, local, syncedOnly);
     if (
-      hasRenderableLyrics(result)
-      && (!syncedOnly || Boolean(result.hasSyncedLyrics || result.syncedLyrics?.trim()))
-    ) return result;
-    return lookupLyricsOnline(track, result, syncedOnly);
+      hasRenderableLyrics(local)
+      && (!syncedOnly || Boolean(local.hasSyncedLyrics || local.syncedLyrics?.trim()))
+    ) return local;
+    return lookupLyricsOnline(cleanTrack, local, syncedOnly);
   },
 
   async getEmbeddedLyrics(track: Track): Promise<Track> {

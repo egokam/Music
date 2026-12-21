@@ -11,7 +11,6 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
-import * as Network from 'expo-network';
 import { CustomTabBar } from './src/components/navigation/CustomTabBar';
 import { PlayerOverlay } from './src/components/player/PlayerOverlay';
 import { publishPlayerPlaybackStatus, type PlayerPlaybackStatus } from './src/services/PlayerStatusStore';
@@ -36,9 +35,6 @@ type SystemVolumeManager = typeof import('react-native-volume-manager').VolumeMa
 
 const Tab = createBottomTabNavigator();
 const playbackCountsFile = new File(Paths.document, 'musiqapp-play-counts.json');
-const spicyLyricsPreferenceKey = 'musiqapp-spicy-lyrics-enabled';
-const spicyLyricsAutoDownloadOverCellularPreferenceKey = 'musiqapp-spicy-lyrics-over-cellular';
-const spicyLyricsApiKeyStorageKey = 'musiqapp-spicy-lyrics-client-key';
 const lineSyncedWordWavePreferenceKey = 'musiqapp-line-synced-word-wave-enabled';
 type PlaybackCounts = Record<string, number>;
 
@@ -273,9 +269,6 @@ function AppContent() {
   const [apiConnected, setApiConnected] = useState(true);
   const [apiInitializing, setApiInitializing] = useState(true);
   const [activeTrack, setActiveTrack] = useState<Track | null>(null);
-  const [spicyLyricsEnabled, setSpicyLyricsEnabledState] = useState(false);
-  const [spicyLyricsConfigured, setSpicyLyricsConfiguredState] = useState(false);
-  const [spicyLyricsAutoDownloadOverCellular, setSpicyLyricsAutoDownloadOverCellularState] = useState(false);
   const [lineSyncedWordWaveEnabled, setLineSyncedWordWaveEnabledState] = useState(true);
   const [lyricsLoadingTrackId, setLyricsLoadingTrackId] = useState<string | null>(null);
   const [isLoadingTracks, setIsLoadingTracks] = useState(true);
@@ -344,8 +337,6 @@ function AppContent() {
   const handledFinishedTrack = useRef<string | null>(null);
   const loadingAudiusMixPages = useRef(new Set<string>());
   const systemVolumeManager = useRef<SystemVolumeManager | null>(null);
-  const networkStateRef = useRef<Network.NetworkState | null>(null);
-  const spicyLyricsAutoDownloadOverCellularRef = useRef(false);
   const librarySelectionBarContextValue = useMemo(
     () => ({
       bar: librarySelectionBar,
@@ -638,84 +629,6 @@ function AppContent() {
     }));
   }, []);
 
-  const setSpicyLyricsEnabled = useCallback((enabled: boolean, persistPreference = true) => {
-    setSpicyLyricsEnabledState(enabled);
-    MusicCatalogService.setSpicyLyricsEnabled(enabled);
-    if (persistPreference) {
-      void SecureStore.setItemAsync(spicyLyricsPreferenceKey, enabled ? 'true' : 'false').catch(() => undefined);
-    }
-    if (enabled) {
-      MusicCatalogService.prefetchSpicyLyrics(downloadsRef.current);
-      const currentTrack = activeTrackRef.current;
-      if (currentTrack && currentTrack.provider !== 'radio' && currentTrack.provider !== 'quran') {
-        const libraryTrack = downloadsRef.current.find((track) => track.id === currentTrack.id) ?? currentTrack;
-        void MusicCatalogService.getLyrics(libraryTrack).then((updatedTrack) => {
-          if (activeTrackRef.current?.id !== currentTrack.id) return;
-          activeTrackRef.current = updatedTrack;
-          setActiveTrack(updatedTrack);
-        }).catch(() => undefined);
-      }
-    } else {
-      const currentTrack = activeTrackRef.current;
-      if (currentTrack?.lyricsSource === 'spicy_lyrics_api') {
-        const libraryTrack = downloadsRef.current.find((track) => track.id === currentTrack.id) ?? currentTrack;
-        void MusicCatalogService.getLyrics(libraryTrack).then((localTrack) => {
-          if (activeTrackRef.current?.id !== currentTrack.id) return;
-          activeTrackRef.current = localTrack;
-          setActiveTrack(localTrack);
-        }).catch(() => undefined);
-      }
-    }
-  }, []);
-
-  const updateSpicyLyricsAutoDownloadNetworkPolicy = useCallback((networkState: Network.NetworkState | null) => {
-    networkStateRef.current = networkState;
-    const isConnected = networkState?.isConnected === true && networkState.isInternetReachable !== false;
-    const isAllowedNetwork = networkState?.type === Network.NetworkStateType.WIFI
-      || (spicyLyricsAutoDownloadOverCellularRef.current && networkState?.type === Network.NetworkStateType.CELLULAR);
-    MusicCatalogService.setSpicyLyricsAutoDownloadAllowed(isConnected && isAllowedNetwork);
-  }, []);
-
-  const setSpicyLyricsAutoDownloadOverCellular = useCallback((enabled: boolean) => {
-    if (!spicyLyricsConfigured || !spicyLyricsEnabled) return;
-    spicyLyricsAutoDownloadOverCellularRef.current = enabled;
-    setSpicyLyricsAutoDownloadOverCellularState(enabled);
-    void SecureStore.setItemAsync(spicyLyricsAutoDownloadOverCellularPreferenceKey, enabled ? 'true' : 'false').catch(() => undefined);
-    updateSpicyLyricsAutoDownloadNetworkPolicy(networkStateRef.current);
-  }, [spicyLyricsConfigured, spicyLyricsEnabled, updateSpicyLyricsAutoDownloadNetworkPolicy]);
-
-  const setSpicyLyricsApiKey = useCallback(async (key: string) => {
-    const normalizedKey = key.trim();
-    if (normalizedKey && (!normalizedKey.startsWith('sl_pk_') || normalizedKey.length <= 'sl_pk_'.length)) {
-      throw new Error('Enter a publishable client key that starts with sl_pk_. Secret keys cannot be used in the app.');
-    }
-
-    if (normalizedKey) {
-      await SecureStore.setItemAsync(spicyLyricsApiKeyStorageKey, normalizedKey);
-      MusicCatalogService.setSpicyLyricsClientKey(normalizedKey);
-      setSpicyLyricsConfiguredState(true);
-      const savedPreference = await SecureStore.getItemAsync(spicyLyricsPreferenceKey).catch(() => null);
-      if (savedPreference !== 'false') setSpicyLyricsEnabled(true);
-      return;
-    }
-
-    await SecureStore.deleteItemAsync(spicyLyricsApiKeyStorageKey);
-    MusicCatalogService.setSpicyLyricsClientKey('');
-    setSpicyLyricsConfiguredState(false);
-  }, [setSpicyLyricsEnabled]);
-
-  const setSpicyLyricsIgnored = useCallback(async (trackId: string, ignored: boolean) => {
-    await OfflineMusicService.setSpicyLyricsIgnored(trackId, ignored);
-    const currentTrack = activeTrackRef.current;
-    if (currentTrack?.id !== trackId) return;
-
-    const libraryTrack = downloadsRef.current.find((track) => track.id === trackId) ?? currentTrack;
-    const updatedTrack = await MusicCatalogService.getLyrics(libraryTrack);
-    if (activeTrackRef.current?.id !== trackId) return;
-    activeTrackRef.current = updatedTrack;
-    setActiveTrack(updatedTrack);
-  }, []);
-
   const setLineSyncedWordWaveEnabled = useCallback((enabled: boolean) => {
     setLineSyncedWordWaveEnabledState(enabled);
     void SecureStore.setItemAsync(lineSyncedWordWavePreferenceKey, enabled ? 'true' : 'false').catch(() => undefined);
@@ -731,44 +644,22 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    let latestNetworkEvent = 0;
-    const subscription = Network.addNetworkStateListener((networkState) => {
-      latestNetworkEvent += 1;
-      updateSpicyLyricsAutoDownloadNetworkPolicy(networkState);
-    });
-    const initialReadRevision = latestNetworkEvent;
-    void Network.getNetworkStateAsync()
-      .then((networkState) => {
-        if (latestNetworkEvent === initialReadRevision) updateSpicyLyricsAutoDownloadNetworkPolicy(networkState);
-      })
-      .catch(() => updateSpicyLyricsAutoDownloadNetworkPolicy(null));
-    return () => subscription.remove();
-  }, [updateSpicyLyricsAutoDownloadNetworkPolicy]);
-
-  useEffect(() => {
+    for (const key of [
+      'musiqapp-spicy-lyrics-enabled',
+      'musiqapp-spicy-lyrics-over-cellular',
+      'musiqapp-spicy-lyrics-client-key',
+    ]) {
+      void SecureStore.deleteItemAsync(key).catch(() => undefined);
+    }
     let mounted = true;
     let backgroundLoadTimer: ReturnType<typeof setTimeout> | null = null;
     void Promise.all([
       OfflineMusicService.getIndexedDownloadedTracks(),
       loadPlaybackCounts(),
-      SecureStore.getItemAsync(spicyLyricsPreferenceKey).catch(() => null),
-      SecureStore.getItemAsync(spicyLyricsApiKeyStorageKey).catch(() => null),
       SecureStore.getItemAsync(lineSyncedWordWavePreferenceKey).catch(() => null),
-      SecureStore.getItemAsync(spicyLyricsAutoDownloadOverCellularPreferenceKey).catch(() => null),
-    ]).then(([savedTracks, savedPlayCounts, spicyLyricsPreference, spicyLyricsApiKey, lineSyncedWordWavePreference, spicyLyricsAutoDownloadOverCellularPreference]) => {
+    ]).then(([savedTracks, savedPlayCounts, lineSyncedWordWavePreference]) => {
       if (!mounted) return;
-      const hasSpicyLyricsKey = Boolean(spicyLyricsApiKey && MusicCatalogService.setSpicyLyricsClientKey(spicyLyricsApiKey));
-      const shouldUseSpicyLyrics = hasSpicyLyricsKey
-        ? spicyLyricsPreference !== 'false'
-        : spicyLyricsPreference === 'true';
-      const allowSpicyLyricsOverCellular = spicyLyricsAutoDownloadOverCellularPreference === 'true';
-      setSpicyLyricsConfiguredState(hasSpicyLyricsKey);
-      spicyLyricsAutoDownloadOverCellularRef.current = allowSpicyLyricsOverCellular;
-      setSpicyLyricsAutoDownloadOverCellularState(allowSpicyLyricsOverCellular);
-      updateSpicyLyricsAutoDownloadNetworkPolicy(networkStateRef.current);
       setLineSyncedWordWaveEnabledState(lineSyncedWordWavePreference !== 'false');
-      setSpicyLyricsEnabledState(shouldUseSpicyLyrics);
-      MusicCatalogService.setSpicyLyricsEnabled(shouldUseSpicyLyrics);
       playCountsRef.current = savedPlayCounts;
       setPlayCounts(savedPlayCounts);
       downloadsRef.current = savedTracks;
@@ -786,14 +677,7 @@ function AppContent() {
       // after the first screen has had a chance to render and accept input.
       backgroundLoadTimer = setTimeout(() => {
         if (!mounted) return;
-        void searchTracks().then(() => {
-          if (!mounted) return;
-          void OfflineMusicService.pruneSpicyLyricsCache()
-            .catch(() => undefined)
-            .then(() => {
-              if (mounted && shouldUseSpicyLyrics) MusicCatalogService.prefetchSpicyLyrics(downloadsRef.current);
-            });
-        });
+        void searchTracks();
         void loadPlaylists().catch(() => undefined);
         void LrcCheckerService.hydrate().catch(() => undefined);
         void NowPlayingWidgetService.initialize(savedTracks).catch(() => undefined);
@@ -807,9 +691,8 @@ function AppContent() {
     return () => {
       mounted = false;
       if (backgroundLoadTimer) clearTimeout(backgroundLoadTimer);
-      MusicCatalogService.cancelSpicyLyricsPrefetch();
     };
-  }, [loadPlaylists, searchTracks, updateSpicyLyricsAutoDownloadNetworkPolicy]);
+  }, [loadPlaylists, searchTracks]);
 
   const connectToLibrary = useCallback(async (value: string) => {
     // Pairing is intentionally retired in local mode. Keep the callback so old
@@ -835,7 +718,6 @@ function AppContent() {
     const shouldResolveLyrics = !isRadioTrack && !isQuranTrack && (
       Boolean(selectedTrack.localUri)
       || !hasLyrics
-      || spicyLyricsEnabled
     );
     setLyricsLoadingTrackId(shouldResolveLyrics && !hasLyrics ? selectedTrack.id : null);
     if (!isRadioTrack && !isQuranTrack) incrementPlayCount(selectedTrack.id);
@@ -848,9 +730,7 @@ function AppContent() {
           setActiveTrack(trackWithLyrics);
           downloadsRef.current = downloadsRef.current.map((saved) =>
             saved.id === trackWithLyrics.id
-              ? trackWithLyrics.lyricsSource === 'spicy_lyrics_api'
-                ? saved
-                : { ...saved, ...trackWithLyrics, localUri: saved.localUri }
+              ? { ...saved, ...trackWithLyrics, localUri: saved.localUri }
               : saved,
           );
           setDownloadedTracks(downloadsRef.current);
@@ -862,7 +742,7 @@ function AppContent() {
           ));
         });
     }
-  }, [incrementPlayCount, spicyLyricsEnabled]);
+  }, [incrementPlayCount]);
 
   const playSelectedTrack = useCallback((track: Track, nextQueue: Track[]) => {
     const offlineTrack = downloadsRef.current.find((saved) => saved.id === track.id);
@@ -1484,11 +1364,6 @@ function AppContent() {
   }, []);
 
   const saveTrackLyrics = useCallback(async (track: Track, syncedLyrics: string) => {
-    if (track.lyricsSource === 'spicy_lyrics_api') {
-      // The result is already cached through the Spicy API for in-app playback.
-      // Its terms do not allow exporting it into an audio file.
-      return track;
-    }
     if (!syncedLyrics.trim()) throw new Error('This result contains no lyric text.');
     const indexedTrack = downloadsRef.current.find((item) => item.id === track.id);
     const fileExists = (uri: string | undefined) => {
@@ -1577,7 +1452,6 @@ function AppContent() {
             false,
             true,
           );
-          await OfflineMusicService.setLocalLyricsOverride(sourceTrack.id);
           return updated;
         } finally {
           if (isActiveTrack && sourceTrack.localUri) {
@@ -1594,9 +1468,49 @@ function AppContent() {
       }
     }
     const updated = await updateTrackWithLyrics({ ...sourceTrack, lyricsSource }, syncedLyrics);
-    await OfflineMusicService.setLocalLyricsOverride(sourceTrack.id);
     return updated;
   }, [player, rebuildNativeQueue, updateTrackWithLyrics]);
+
+  const saveCheckedTrackLyrics = useCallback(async (track: Track, syncedLyrics: string) => {
+    if (!syncedLyrics.trim()) throw new Error('This result contains no lyric text.');
+
+    const fileExists = (uri: string | undefined) => {
+      if (!uri) return false;
+      try {
+        return new File(uri).exists;
+      } catch {
+        return false;
+      }
+    };
+    let libraryTrack = downloadsRef.current.find((item) => item.id === track.id && fileExists(item.localUri));
+    if (!libraryTrack) {
+      const refreshedTracks = await OfflineMusicService.refreshDownloadedTracks();
+      libraryTrack = refreshedTracks.find((item) => item.id === track.id && fileExists(item.localUri));
+      const refreshedWithFavoriteState = refreshedTracks.map((item) => ({
+        ...item,
+        isFavorite: favoriteIdsRef.current.has(item.id),
+      }));
+      downloadsRef.current = refreshedWithFavoriteState;
+      tracksRef.current = refreshedWithFavoriteState;
+      setDownloadedTracks(refreshedWithFavoriteState);
+      setTracks(refreshedWithFavoriteState);
+    }
+
+    if (!libraryTrack?.localUri) {
+      throw new Error('This track is not available as a local file. Import its MP3 into your library before applying lyrics.');
+    }
+    const audioFile = new File(libraryTrack.localUri);
+    if (audioFile.extension.toLowerCase() !== '.mp3') {
+      throw new Error('LRC Checker can permanently apply lyrics only to MP3 files. Import an MP3 version of this track, then try again.');
+    }
+
+    return saveTrackLyrics({
+      ...track,
+      id: libraryTrack.id,
+      localUri: libraryTrack.localUri,
+      fileExtension: libraryTrack.fileExtension,
+    }, syncedLyrics);
+  }, [saveTrackLyrics]);
 
   const updateTrack = useCallback(async (track: Track, changes: TrackEditChanges) => {
     const { lyrics, ...metadataChanges } = changes;
@@ -1649,7 +1563,6 @@ function AppContent() {
       try {
         await OfflineMusicService.replaceTrackAudio(track, preparedMp3Uri);
         const updated = await updateTrackWithLyrics({ ...track, lyricsSource: 'embedded_lrc' }, syncedLyrics, true);
-        await OfflineMusicService.setLocalLyricsOverride(track.id);
         return updated;
       } finally {
         if (isActiveTrack && track.localUri) {
@@ -1676,7 +1589,6 @@ function AppContent() {
       { ...namedTrack, lyricsSource: 'embedded_lrc' },
       syncedLyrics,
     );
-    await OfflineMusicService.setLocalLyricsOverride(updated.id);
     const trackWithFavoriteState = {
       ...updated,
       isFavorite: favoriteIdsRef.current.has(updated.id),
@@ -1700,10 +1612,10 @@ function AppContent() {
     try {
       let trackWithLyrics = track;
       try {
-        trackWithLyrics = await MusicCatalogService.getLyrics(track, true, false, false);
+        trackWithLyrics = await MusicCatalogService.getLyrics(track, true);
       } catch {
         try {
-          trackWithLyrics = await MusicCatalogService.getLyrics(track, false, false, false);
+          trackWithLyrics = await MusicCatalogService.getLyrics(track);
         } catch {
           // Lyrics are optional; the audio can still be saved for offline playback.
         }
@@ -1846,13 +1758,6 @@ function AppContent() {
     hasActiveTrack: Boolean(activeTrack),
     favoriteTracks,
     playlists,
-    spicyLyricsEnabled,
-    spicyLyricsConfigured,
-    spicyLyricsAutoDownloadOverCellular,
-    setSpicyLyricsEnabled,
-    setSpicyLyricsAutoDownloadOverCellular,
-    setSpicyLyricsApiKey,
-    setSpicyLyricsIgnored,
     lineSyncedWordWaveEnabled,
     setLineSyncedWordWaveEnabled,
     apiConnected,
@@ -1868,6 +1773,7 @@ function AppContent() {
     loadPlaylistTracks,
     checkTrackLyrics,
     saveTrackLyrics,
+    saveCheckedTrackLyrics,
     saveSynchronizedTrack,
     connectToLibrary,
     disconnectFromLibrary,
@@ -1902,17 +1808,11 @@ function AppContent() {
     importLocalAudioFile,
     importMusicFolder,
     downloadedTracks,
-    spicyLyricsEnabled,
-    spicyLyricsConfigured,
-    spicyLyricsAutoDownloadOverCellular,
-    setSpicyLyricsEnabled,
-    setSpicyLyricsAutoDownloadOverCellular,
-    setSpicyLyricsApiKey,
-    setSpicyLyricsIgnored,
     lineSyncedWordWaveEnabled,
     setLineSyncedWordWaveEnabled,
     favoriteTracks,
     checkTrackLyrics,
+    saveCheckedTrackLyrics,
     downloadingTrackIds,
     isLoadingTracks,
     apiConnected,

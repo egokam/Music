@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Animated, Easing, Image, Keyboard, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Alert, Animated, Easing, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
@@ -10,7 +10,6 @@ import { Directory } from 'expo-file-system';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { WebView } from 'react-native-webview';
-import { GlassSurface } from '../../glass';
 import { LibraryList } from '../components/library/LibraryList';
 import { TopBar } from '../components/library/TopBar';
 import { SkeletonBlock, SkeletonPulse } from '../components/Skeleton';
@@ -20,9 +19,10 @@ import type { SongMenuAnchor } from '../components/songs/SongListItem';
 import { usePlaybackActions } from '../contexts/PlaybackContext';
 import type { PlaylistSummary, Track } from '../types';
 import type { TrackEditChanges } from '../services/MusicCatalogService';
-import { getMusicApiHeaders, MusicCatalogService } from '../services/MusicCatalogService';
+import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
-import { OfflineMusicService, SPICY_LYRICS_CACHE_MAX_AGE_MS, type SpicyLyricsCacheEntry } from '../services/OfflineMusicService';
+import { OfflineMusicService } from '../services/OfflineMusicService';
+import { isLyricsProviderConfigured, LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
 import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
@@ -39,7 +39,7 @@ type LibraryStackParamList = {
   ChangeEmail: undefined;
   TwoFactor: undefined;
   AppIconPicker: undefined;
-  ApiLyrics: undefined;
+  Providers: undefined;
   ProfileWeb: { title: string; url: string };
   Songs: undefined;
   Albums: undefined;
@@ -367,36 +367,23 @@ const SettingsContent = ({
     importMusicFolder,
     downloadedTracks,
     deleteDownloadedTracks,
-    spicyLyricsEnabled,
-    spicyLyricsConfigured,
-    spicyLyricsAutoDownloadOverCellular,
-    apiInitializing,
-    setSpicyLyricsEnabled,
-    setSpicyLyricsAutoDownloadOverCellular,
-    setSpicyLyricsApiKey,
     lineSyncedWordWaveEnabled,
     setLineSyncedWordWaveEnabled,
   } = usePlaybackActions();
   const [isImportingFolder, setIsImportingFolder] = useState(false);
   const [isExportingLibrary, setIsExportingLibrary] = useState(false);
   const [isEmptyingLibrary, setIsEmptyingLibrary] = useState(false);
-  const [spicyLyricsKeyDraft, setSpicyLyricsKeyDraft] = useState('');
-  const [isSavingSpicyLyricsKey, setIsSavingSpicyLyricsKey] = useState(false);
-  const showSpicyLyricsKeyEntry = spicyLyricsEnabled || spicyLyricsConfigured;
-  // Seed from persisted state so returning to Settings does not replay the reveal.
-  const [spicyLyricsKeyEntryProgress] = useState(() => new Animated.Value(showSpicyLyricsKeyEntry ? 1 : 0));
-  const [lyricsExtrasProgress] = useState(() => new Animated.Value(spicyLyricsConfigured ? 1 : 0));
-  const [lyricsExtrasOpacity] = useState(() => new Animated.Value(
-    !spicyLyricsConfigured ? 0 : spicyLyricsEnabled ? 1 : 0.45,
-  ));
-  const lyricsSettingsAnimationReady = useRef(!apiInitializing);
+  const [preferWordSyncedLyrics, setPreferWordSyncedLyrics] = useState(true);
+  const [isSavingWordSyncPreference, setIsSavingWordSyncPreference] = useState(false);
   useFocusEffect(useCallback(() => {
+    let active = true;
     void refreshAccountSession();
+    void LyricsProviderSettingsService.get().then((settings) => {
+      if (active) setPreferWordSyncedLyrics(settings.preferWordSynced);
+    });
+    return () => { active = false; };
   }, [refreshAccountSession]));
   const settingSurface = isDark ? '#0D0D0A' : colors.surface;
-  const settingBorder = isDark ? '#191916' : colors.separator;
-  const settingInset = isDark ? '#171714' : '#FFFFFF';
-  const lyricAccentSurface = isDark ? '#261317' : '#FCE9EC';
   const profileScrollY = useMemo(() => new Animated.Value(0), []);
   const profileTopFadeOpacity = profileScrollY.interpolate({
     inputRange: [0, 10, 26],
@@ -407,124 +394,11 @@ const SettingsContent = ({
     () => Animated.event([{ nativeEvent: { contentOffset: { y: profileScrollY } } }], { useNativeDriver: true }),
     [profileScrollY],
   );
-  useLayoutEffect(() => {
-    if (apiInitializing || lyricsSettingsAnimationReady.current) return;
-
-    // SecureStore restores the verified key asynchronously. Snap to that saved
-    // state before the first paint; only later user changes should animate.
-    lyricsSettingsAnimationReady.current = true;
-    spicyLyricsKeyEntryProgress.setValue(showSpicyLyricsKeyEntry ? 1 : 0);
-    lyricsExtrasProgress.setValue(spicyLyricsConfigured ? 1 : 0);
-    lyricsExtrasOpacity.setValue(!spicyLyricsConfigured ? 0 : spicyLyricsEnabled ? 1 : 0.45);
-  }, [
-    apiInitializing,
-    lyricsExtrasOpacity,
-    lyricsExtrasProgress,
-    spicyLyricsConfigured,
-    spicyLyricsEnabled,
-    spicyLyricsKeyEntryProgress,
-    showSpicyLyricsKeyEntry,
-  ]);
-  useEffect(() => {
-    if (apiInitializing || !lyricsSettingsAnimationReady.current) return;
-    if (!spicyLyricsConfigured) {
-      lyricsExtrasProgress.setValue(0);
-      return;
-    }
-
-    const entrance = Animated.parallel([
-      Animated.timing(lyricsExtrasProgress, {
-        toValue: 1,
-        duration: 300,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-        isInteraction: false,
-      }),
-    ]);
-    entrance.start();
-    return () => entrance.stop();
-  }, [apiInitializing, lyricsExtrasProgress, spicyLyricsConfigured]);
-  useEffect(() => {
-    if (apiInitializing || !lyricsSettingsAnimationReady.current) return;
-    const entrance = Animated.timing(spicyLyricsKeyEntryProgress, {
-      toValue: showSpicyLyricsKeyEntry ? 1 : 0,
-      duration: 250,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-      isInteraction: false,
-    });
-    entrance.start();
-    return () => entrance.stop();
-  }, [apiInitializing, showSpicyLyricsKeyEntry, spicyLyricsKeyEntryProgress]);
-  useEffect(() => {
-    if (apiInitializing || !lyricsSettingsAnimationReady.current) return;
-    const targetOpacity = !spicyLyricsConfigured ? 0 : spicyLyricsEnabled ? 1 : 0.45;
-    const animation = Animated.timing(lyricsExtrasOpacity, {
-      toValue: targetOpacity,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-      isInteraction: false,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [apiInitializing, lyricsExtrasOpacity, spicyLyricsConfigured, spicyLyricsEnabled]);
   const appearanceOptions: { mode: AppearanceMode; title: string; icon: 'contrast-outline' | 'sunny-outline' | 'moon-outline' }[] = [
     { mode: 'automatic', title: 'Automatic', icon: 'contrast-outline' },
     { mode: 'light', title: 'Light', icon: 'sunny-outline' },
     { mode: 'dark', title: 'Dark', icon: 'moon-outline' },
   ];
-
-  const showSpicyLyricsKeyHelp = () => {
-    Alert.alert(
-      'Get a Spicy Lyrics client key',
-      'Open the Spicy Lyrics developer dashboard, create or open an application, then enable Client access and create a publishable client key beginning with sl_pk_. For this native app, allow requests without an Origin header in the key’s Client access settings. Never use a secret key beginning with sl_sk_ in the app.',
-      [
-        { text: 'Close', style: 'cancel' },
-        {
-          text: 'Open dashboard',
-          onPress: () => navigation.navigate('ProfileWeb', {
-            title: 'Spicy Lyrics Dashboard',
-            url: 'https://developers.spicylyrics.org/dashboard/applications',
-          }),
-        },
-      ],
-    );
-  };
-
-  const saveSpicyLyricsKey = async () => {
-    if (isSavingSpicyLyricsKey || !spicyLyricsKeyDraft.trim()) return;
-    setIsSavingSpicyLyricsKey(true);
-    try {
-      try {
-        await MusicCatalogService.validateSpicyLyricsClientKey(spicyLyricsKeyDraft);
-      } catch (error) {
-        Alert.alert('Could not verify API key', error instanceof Error ? error.message : 'Please check the key and try again.');
-        return;
-      }
-      await setSpicyLyricsApiKey(spicyLyricsKeyDraft);
-      setSpicyLyricsKeyDraft('');
-      Keyboard.dismiss();
-    } catch (error) {
-      Alert.alert('Could not save API key', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setIsSavingSpicyLyricsKey(false);
-    }
-  };
-
-  const removeSpicyLyricsKey = async () => {
-    if (isSavingSpicyLyricsKey) return;
-    setIsSavingSpicyLyricsKey(true);
-    try {
-      await setSpicyLyricsApiKey('');
-      setSpicyLyricsKeyDraft('');
-      Keyboard.dismiss();
-    } catch (error) {
-      Alert.alert('Could not delete API key', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setIsSavingSpicyLyricsKey(false);
-    }
-  };
 
   const emptyLibrary = async () => {
     if (downloadedTracks.length === 0) {
@@ -579,6 +453,22 @@ const SettingsContent = ({
       if (!/cancel/i.test(message)) Alert.alert('Could not export library', message);
     } finally {
       setIsExportingLibrary(false);
+    }
+  };
+
+  const updateWordSyncPreference = async (enabled: boolean) => {
+    if (isSavingWordSyncPreference) return;
+    const previous = preferWordSyncedLyrics;
+    setPreferWordSyncedLyrics(enabled);
+    setIsSavingWordSyncPreference(true);
+    try {
+      const current = await LyricsProviderSettingsService.get();
+      await LyricsProviderSettingsService.update({ ...current, preferWordSynced: enabled });
+    } catch {
+      setPreferWordSyncedLyrics(previous);
+      Alert.alert('Could not save lyric settings', 'Try changing this setting again.');
+    } finally {
+      setIsSavingWordSyncPreference(false);
     }
   };
 
@@ -688,126 +578,19 @@ const SettingsContent = ({
             <Text style={{ color: colors.text, fontSize: 19, fontWeight: '700', marginTop: 8, marginBottom: 13 }}>
               Lyrics
             </Text>
-            <View style={{ borderRadius: 17, backgroundColor: settingSurface, padding: 8, marginBottom: 8 }}>
-              <View style={{ minHeight: 31, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <TouchableOpacity
-                  onPress={showSpicyLyricsKeyHelp}
-                  accessibilityRole="button"
-                  accessibilityLabel="Spicy Lyrics key information and options"
-                  style={{ flex: 1, justifyContent: 'center' }}
-                >
-                  <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>Spicy lyrics</Text>
-                </TouchableOpacity>
-                <Switch
-                  value={spicyLyricsEnabled}
-                  onValueChange={(enabled) => {
-                    if (!enabled && !spicyLyricsConfigured) setSpicyLyricsKeyDraft('');
-                    setSpicyLyricsEnabled(enabled);
-                  }}
-                  trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
-                  thumbColor="#FFFFFF"
-                  accessibilityLabel="Enable Spicy Lyrics lookup and the 30-day offline lyrics cache"
-                />
-              </View>
-              <Animated.View
-                pointerEvents={showSpicyLyricsKeyEntry ? 'auto' : 'none'}
-                style={{
-                  height: spicyLyricsKeyEntryProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 33] }),
-                  opacity: spicyLyricsKeyEntryProgress,
-                  marginTop: spicyLyricsKeyEntryProgress.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }),
-                  transform: [{ translateY: spicyLyricsKeyEntryProgress.interpolate({ inputRange: [0, 1], outputRange: [-7, 0] }) }],
-                  overflow: 'hidden',
-                }}
-              >
-                <View style={{ height: 33, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                  <TextInput
-                    value={spicyLyricsKeyDraft}
-                    onChangeText={setSpicyLyricsKeyDraft}
-                    placeholder={spicyLyricsConfigured ? 'API key saved' : 'Sl_pk...'}
-                    placeholderTextColor={isDark ? '#D1D1D1' : '#C7C7CC'}
-                    secureTextEntry={!spicyLyricsConfigured}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    spellCheck={false}
-                    editable={!isSavingSpicyLyricsKey && !spicyLyricsConfigured}
-                    accessibilityLabel="Spicy Lyrics publishable client key"
-                    style={{ flex: 1, minHeight: 31, borderRadius: 13, backgroundColor: isDark ? '#646464' : '#FFFFFF', color: colors.text, paddingHorizontal: 11, fontSize: 13 }}
-                  />
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (spicyLyricsConfigured) void removeSpicyLyricsKey();
-                    else if (spicyLyricsKeyDraft.trim()) void saveSpicyLyricsKey();
-                    else Alert.alert('Enter an API key', 'Paste your Spicy Lyrics publishable key, then tap Done.');
-                    }}
-                  disabled={isSavingSpicyLyricsKey}
-                    accessibilityRole="button"
-                    accessibilityLabel={spicyLyricsConfigured ? 'Delete saved Spicy Lyrics API key' : 'Check and save Spicy Lyrics API key'}
-                    activeOpacity={0.78}
-                  style={{ width: spicyLyricsConfigured ? 58 : 43, minHeight: 31, borderRadius: 12, backgroundColor: '#FA5265', alignItems: 'center', justifyContent: 'center', opacity: isSavingSpicyLyricsKey ? 0.7 : 1 }}
-                  >
-                    {isSavingSpicyLyricsKey
-                      ? <ActivityIndicator color="white" size="small" />
-                      : <Text style={{ color: 'white', fontSize: 12, fontWeight: '700' }}>{spicyLyricsConfigured ? 'Delete' : 'Done'}</Text>}
-                  </TouchableOpacity>
-                </View>
-              </Animated.View>
-            </View>
-
-            {spicyLyricsConfigured ? (
-              <Animated.View
-                pointerEvents={spicyLyricsEnabled ? 'auto' : 'none'}
-                style={{
-                  opacity: lyricsExtrasOpacity,
-                  transform: [
-                    { translateY: lyricsExtrasProgress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
-                    { scale: lyricsExtrasProgress.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1] }) },
-                  ],
-                }}
-              >
-                <View style={{ borderRadius: 17, backgroundColor: settingSurface, padding: 13, marginBottom: 9 }}>
-                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Automatic lyrics downloads</Text>
-                  <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 3 }}>
-                    Choose whether API lyrics can be saved over cellular data.
-                  </Text>
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-                    {([
-                      { title: 'Wi-Fi only', icon: 'wifi-outline' as const, overCellular: false },
-                      { title: 'Over cellular', icon: 'cellular-outline' as const, overCellular: true },
-                    ]).map((option) => {
-                      const isSelected = spicyLyricsAutoDownloadOverCellular === option.overCellular;
-                      const isEnabled = spicyLyricsConfigured && spicyLyricsEnabled;
-                      return (
-                        <TouchableOpacity
-                          key={option.title}
-                          onPress={() => setSpicyLyricsAutoDownloadOverCellular(option.overCellular)}
-                          disabled={!isEnabled}
-                          accessibilityRole="radio"
-                          accessibilityState={{ disabled: !isEnabled, selected: isSelected }}
-                          accessibilityLabel={`Automatic lyrics downloads: ${option.title}`}
-                          activeOpacity={0.75}
-                          style={{ flex: 1, minHeight: 41, borderRadius: 13, borderWidth: 1, borderColor: isSelected ? '#FA5265' : settingBorder, backgroundColor: isSelected ? lyricAccentSurface : settingInset, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: isEnabled ? 1 : 0.55 }}
-                        >
-                          <ThemedIonicons name={option.icon} size={15} color={isSelected ? '#FA5265' : colors.secondaryText} />
-                          <Text style={{ color: colors.text, fontSize: 12, fontWeight: isSelected ? '700' : '600' }}>{option.title}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-                <TouchableOpacity
-                  onPress={() => navigation.navigate('ApiLyrics')}
-                  disabled={!spicyLyricsEnabled}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled: !spicyLyricsEnabled }}
-                  accessibilityLabel="Manage downloaded API lyrics"
-                  activeOpacity={0.78}
-                  style={{ minHeight: 55, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, marginBottom: 8, flexDirection: 'row', alignItems: 'center' }}
-                >
-                  <Text style={{ flex: 1, color: colors.text, fontSize: 15, fontWeight: '600' }}>Manage downloaded lyrics</Text>
-                  <ThemedIonicons name="chevron-forward" size={19} color={colors.secondaryText} />
-                </TouchableOpacity>
-              </Animated.View>
-            ) : null}
+            <TouchableOpacity
+              onPress={() => navigation.navigate('Providers')}
+              accessibilityRole="button"
+              accessibilityLabel="View lyric providers"
+              activeOpacity={0.74}
+              style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+            >
+              <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>Providers</Text>
+              <ThemedIonicons name="chevron-forward" size={20} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 16, marginTop: 0, marginBottom: 12 }}>
+              View the online sources and local lyrics checked by LRC Checker.
+            </Text>
 
             <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Line synced word wave</Text>
@@ -822,6 +605,22 @@ const SettingsContent = ({
             </View>
             <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
               Animate line-synced lyrics with a moving word highlight. Word-timed lyrics stay animated.
+            </Text>
+            <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
+              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Prioritize word-synced lyrics</Text>
+              <Switch
+                value={preferWordSyncedLyrics}
+                onValueChange={(enabled) => void updateWordSyncPreference(enabled)}
+                disabled={isSavingWordSyncPreference}
+                trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
+                thumbColor="#FFFFFF"
+                style={{ marginRight: -6, transform: [{ translateY: 11 }] }}
+                accessibilityLabel="Prioritize word-synced lyrics in LRC Checker results"
+                accessibilityState={{ checked: preferWordSyncedLyrics, disabled: isSavingWordSyncPreference }}
+              />
+            </View>
+            <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+              Prefer word-timed lyrics when LRC Checker compares results from enabled sources.
             </Text>
 
             <Text style={{ color: colors.text, fontSize: 19, fontWeight: '700', marginTop: 27, marginBottom: 13 }}>
@@ -1027,6 +826,207 @@ const AccountSubpageFrame = ({
         <LinearGradient colors={colors.scrollFade} locations={[0, 0.32, 0.68, 1]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFill} />
       </Animated.View>
     </SafeAreaView>
+  );
+};
+
+const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackParamList, 'Providers'>) => {
+  const { colors, isDark } = useAppearanceTheme();
+  const cardSurface = isDark ? '#0D0D0D' : colors.surface;
+  const [settings, setSettings] = useState<LyricsProviderSettings | null>(null);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [configProvider, setConfigProvider] = useState<'subsonic' | 'jellyfin' | 'plex' | 'spotify' | null>(null);
+  const [configDraft, setConfigDraft] = useState({ serverUrl: '', username: '', password: '', token: '' });
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void LyricsProviderSettingsService.get().then((saved) => {
+      if (active) setSettings(saved);
+    });
+    return () => { active = false; };
+  }, []));
+
+  const updateSettings = async (key: string, update: (current: LyricsProviderSettings) => LyricsProviderSettings) => {
+    if (savingKey) return;
+    setSavingKey(key);
+    try {
+      const next = update(settings ?? await LyricsProviderSettingsService.get());
+      setSettings(next);
+      await LyricsProviderSettingsService.update(next);
+    } catch {
+      Alert.alert('Could not save lyric settings', 'Try changing this setting again.');
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const openProviderConfig = (id: 'subsonic' | 'jellyfin' | 'plex' | 'spotify') => {
+    const current = resolvedSettings.connections[id];
+    setConfigDraft({ serverUrl: current?.serverUrl ?? '', username: current?.username ?? '', password: current?.password ?? '', token: current?.token ?? '' });
+    setConfigProvider(id);
+  };
+
+  const resolvedSettings = settings ?? {
+    enabled: Object.fromEntries(LYRICS_PROVIDER_DEFINITIONS.map(({ id, defaultEnabled }) => [id, defaultEnabled])) as Record<LyricsProviderId, boolean>,
+    order: [...LYRICS_PROVIDER_DEFAULT_ORDER] as LyricsProviderOrderId[],
+    preferWordSynced: true,
+    connections: {},
+  };
+  const orderedProviders = resolvedSettings.order
+    .map((id) => LYRICS_PROVIDER_DEFINITIONS.find((provider) => provider.id === id))
+    .filter((provider): provider is (typeof LYRICS_PROVIDER_DEFINITIONS)[number] => Boolean(provider));
+  const reorderProvider = (from: number, to: number) => {
+    if (from === to || savingKey !== null) return;
+    const order = [...resolvedSettings.order];
+    const [provider] = order.splice(from, 1);
+    if (!provider) return;
+    order.splice(to, 0, provider);
+    void updateSettings('provider-order', (current) => ({ ...current, order }));
+  };
+  const providerDragResponders = new Map< string, ReturnType<typeof PanResponder.create>>();
+  orderedProviders.forEach((provider, index) => {
+    providerDragResponders.set(provider.id, PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dy) > 5 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_event, gesture) => {
+        const rowHeight = 62;
+        const target = Math.max(0, Math.min(orderedProviders.length - 1, index + Math.round(gesture.dy / rowHeight)));
+        reorderProvider(index, target);
+      },
+    }));
+  });
+  const configReady = configProvider
+    ? isLyricsProviderConfigured(configProvider, {
+      ...resolvedSettings.connections,
+      [configProvider]: configDraft,
+    })
+    : false;
+
+  return (
+    <AccountSubpageFrame onBack={navigation.goBack} title="Providers">
+      <View style={{ marginTop: 30, borderRadius: 16, backgroundColor: cardSurface, paddingHorizontal: 14, overflow: 'hidden' }}>
+        {orderedProviders.map((provider, index) => {
+          const configure = ['subsonic', 'jellyfin', 'plex', 'spotify'].includes(provider.id)
+            ? () => openProviderConfig(provider.id as 'subsonic' | 'jellyfin' | 'plex' | 'spotify')
+            : undefined;
+          const isConfigured = isLyricsProviderConfigured(provider.id, resolvedSettings.connections);
+          const isEnabled = resolvedSettings.enabled[provider.id] && isConfigured;
+          return (
+            <View key={provider.id} style={{ minHeight: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
+              <View
+                {...providerDragResponders.get(provider.id)?.panHandlers}
+                accessible
+                accessibilityRole="button"
+                accessibilityLabel={`Reorder ${provider.name}`}
+                accessibilityHint="Drag up or down to change provider priority"
+                style={{ width: 18, height: 40, alignItems: 'center', justifyContent: 'center', opacity: 0.75 }}
+              >
+                <View style={{ flexDirection: 'row', width: 12, justifyContent: 'space-between' }}>
+                  {[0, 1].map((column) => (
+                    <View key={column} style={{ alignItems: 'center' }}>
+                      {[0, 1, 2].map((dot) => (
+                        <View key={dot} style={{ width: 3, height: 3, borderRadius: 1.5, marginBottom: dot === 2 ? 0 : 2, backgroundColor: colors.mutedText }} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </View>
+              <Text numberOfLines={1} style={{ flex: 1, marginLeft: 12, color: colors.text, fontSize: 16, fontWeight: '500' }}>{provider.name}</Text>
+              {configure ? (
+                <TouchableOpacity
+                  onPress={configure}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Configure ${provider.name}`}
+                  style={{ width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <ThemedIonicons name="settings-outline" size={22} color={isConfigured ? colors.secondaryText : colors.mutedText} />
+                </TouchableOpacity>
+              ) : <View style={{ width: 42, height: 48 }} />}
+              <View style={{ width: 60, alignItems: 'flex-end', justifyContent: 'center' }}>
+                <Switch
+                  value={isEnabled}
+                  onValueChange={(enabled) => {
+                    if (enabled && !isConfigured) return;
+                    void updateSettings(provider.id, (current) => ({
+                      ...current,
+                      enabled: { ...current.enabled, [provider.id]: enabled },
+                    }));
+                  }}
+                  disabled={savingKey !== null || !isConfigured}
+                  trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
+                  thumbColor="#FFFFFF"
+                  style={{ transform: [{ scaleX: 1.06 }, { scaleY: 1.06 }] }}
+                  accessibilityLabel={`${provider.name} lyrics source`}
+                  accessibilityState={{ checked: isEnabled, disabled: savingKey !== null || !isConfigured }}
+                />
+              </View>
+              {index < orderedProviders.length - 1 ? (
+                <View style={{ position: 'absolute', left: 30, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: colors.separator }} />
+              ) : null}
+            </View>
+          );
+        })}
+      </View>
+      <Text style={{ color: colors.secondaryText, fontSize: 12, lineHeight: 17, marginTop: 12, marginHorizontal: 2 }}>
+        Disabled providers are skipped by LRC Checker. Configure Subsonic, Jellyfin, Plex, or Spotify before enabling them.
+      </Text>
+      <Modal visible={configProvider !== null} transparent animationType="fade" onRequestClose={() => setConfigProvider(null)}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={-190}
+        >
+          <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.66)' }}>
+            <View style={{ borderRadius: 22, padding: 20, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.separator }}>
+              <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800', marginBottom: 6 }}>
+                {configProvider ? `${configProvider[0].toUpperCase()}${configProvider.slice(1)} connection` : 'Provider connection'}
+              </Text>
+              <Text style={{ color: colors.secondaryText, fontSize: 13, lineHeight: 19, marginBottom: 15 }}>
+                {configProvider === 'spotify'
+                  ? 'Paste a Spotify access token. Spotify tokens expire; reconnect when this source stops returning results.'
+                  : 'Connection details are stored securely on this device. Use HTTPS, or HTTP only for a trusted local server.'}
+              </Text>
+              {configProvider !== 'spotify' ? (
+                <TextInput
+                  value={configDraft.serverUrl}
+                  onChangeText={(serverUrl) => setConfigDraft((current) => ({ ...current, serverUrl }))}
+                  placeholder="HTTPS server URL, or local HTTP URL"
+                  placeholderTextColor={colors.secondaryText}
+                  autoCapitalize="none"
+                  keyboardType="url"
+                  style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }}
+                />
+              ) : null}
+              {configProvider === 'subsonic' ? (
+                <>
+                  <TextInput value={configDraft.username} onChangeText={(username) => setConfigDraft((current) => ({ ...current, username }))} placeholder="Username" placeholderTextColor={colors.secondaryText} autoCapitalize="none" style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
+                  <TextInput value={configDraft.password} onChangeText={(password) => setConfigDraft((current) => ({ ...current, password }))} placeholder="Password" placeholderTextColor={colors.secondaryText} secureTextEntry style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
+                </>
+              ) : configProvider ? (
+                <TextInput value={configDraft.token} onChangeText={(token) => setConfigDraft((current) => ({ ...current, token }))} placeholder={configProvider === 'spotify' ? 'Spotify access token' : 'Server API token'} placeholderTextColor={colors.secondaryText} secureTextEntry autoCapitalize="none" style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
+              ) : null}
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                <TouchableOpacity onPress={() => setConfigProvider(null)} style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: cardSurface }}>
+                  <Text style={{ color: colors.text, fontWeight: '700' }}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  disabled={!configReady || savingKey !== null}
+                  onPress={() => {
+                    if (!configProvider) return;
+                    const current = resolvedSettings;
+                    const next = { ...current, connections: { ...current.connections, [configProvider]: { ...configDraft } } };
+                    void updateSettings(`connection-${configProvider}`, () => next).then(() => setConfigProvider(null));
+                  }}
+                  style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FA243C', opacity: !configReady || savingKey !== null ? 0.6 : 1 }}
+                >
+                  <Text style={{ color: 'white', fontWeight: '700' }}>Save</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </AccountSubpageFrame>
   );
 };
 
@@ -2752,698 +2752,6 @@ const AppIconPickerScreen = ({ navigation }: NativeStackScreenProps<LibraryStack
   );
 };
 
-type ApiLyricsRow = {
-  track: Track;
-  entry: SpicyLyricsCacheEntry | null;
-  ignored: boolean;
-};
-
-const hasCachedApiLyrics = (entry: SpicyLyricsCacheEntry | null): entry is SpicyLyricsCacheEntry => Boolean(
-  entry && !entry.noLyrics && (entry.syncedLyrics || entry.plainLyrics || entry.lyrics?.length),
-);
-
-const ApiLyricsScreen = ({
-  navigation,
-}: NativeStackScreenProps<LibraryStackParamList, 'ApiLyrics'>) => {
-  const { colors, isDark } = useAppearanceTheme();
-  const {
-    downloadedTracks,
-    setSpicyLyricsIgnored,
-    spicyLyricsConfigured,
-    spicyLyricsEnabled,
-  } = usePlaybackActions();
-  const [rows, setRows] = useState<ApiLyricsRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyTrackId, setBusyTrackId] = useState<string | null>(null);
-  const [busyTrackAction, setBusyTrackAction] = useState<'check' | 'renew' | null>(null);
-  const [busyAction, setBusyAction] = useState<'check-all' | 'renew-all' | 'renew-selected' | 'ignore-selected' | 'undo-ignore-selected' | null>(null);
-  const [checkProgress, setCheckProgress] = useState<{ completed: number; total: number } | null>(null);
-  const [message, setMessage] = useState('');
-  const [query, setQuery] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuOpacity] = useState(() => new Animated.Value(0));
-  const [menuScale] = useState(() => new Animated.Value(0.001));
-  const [menuTranslateY] = useState(() => new Animated.Value(-25));
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(() => new Set());
-  const lyricsScrollY = useMemo(() => new Animated.Value(0), []);
-  const lyricsTopFadeOpacity = lyricsScrollY.interpolate({
-    inputRange: [0, 10, 26],
-    outputRange: [0, 0.75, 1],
-    extrapolate: 'clamp',
-  });
-  const lyricsScrollHandler = useMemo(
-    () => Animated.event([{ nativeEvent: { contentOffset: { y: lyricsScrollY } } }], { useNativeDriver: true }),
-    [lyricsScrollY],
-  );
-  const canCheckOnline = spicyLyricsConfigured && spicyLyricsEnabled;
-  const actionsBusy = Boolean(busyAction || busyTrackId);
-
-  const openMenu = () => {
-    setMenuOpen(true);
-    menuOpacity.setValue(0);
-    menuScale.setValue(0.001);
-    menuTranslateY.setValue(-25);
-    Animated.parallel([
-      Animated.timing(menuOpacity, { toValue: 1, duration: 170, useNativeDriver: true }),
-      Animated.spring(menuScale, { toValue: 1, damping: 19, stiffness: 260, mass: 0.7, useNativeDriver: true }),
-      Animated.spring(menuTranslateY, { toValue: 0, damping: 19, stiffness: 260, mass: 0.7, useNativeDriver: true }),
-    ]).start();
-  };
-
-  const closeMenu = (afterClose?: () => void) => {
-    if (!menuOpen) {
-      afterClose?.();
-      return;
-    }
-    Animated.parallel([
-      Animated.timing(menuOpacity, { toValue: 0, duration: 120, useNativeDriver: true }),
-      Animated.spring(menuScale, { toValue: 0.001, damping: 20, stiffness: 300, mass: 0.65, useNativeDriver: true }),
-      Animated.spring(menuTranslateY, { toValue: -25, damping: 20, stiffness: 300, mass: 0.65, useNativeDriver: true }),
-    ]).start(({ finished }) => {
-      if (!finished) return;
-      setMenuOpen(false);
-      afterClose?.();
-    });
-  };
-
-  const loadRows = useCallback(async (showLoading = true) => {
-    if (showLoading) setLoading(true);
-    try {
-      const [entries, ignoredIds] = await Promise.all([
-        MusicCatalogService.getCachedSpicyLyricsEntries(downloadedTracks),
-        OfflineMusicService.getSpicyLyricsIgnoredTrackIds(),
-      ]);
-      const entriesById = new Map(entries.map(({ trackId, entry }) => [trackId, entry]));
-      const ignoredTrackIds = new Set(ignoredIds);
-      const nextRows = downloadedTracks.map((track) => {
-        const entry = entriesById.get(track.id) ?? null;
-        const ignored = ignoredTrackIds.has(track.id);
-        return { track, entry, ignored };
-      });
-      nextRows.sort((first, second) => {
-        const firstRank = hasCachedApiLyrics(first.entry) ? 0 : first.entry ? 1 : 2;
-        const secondRank = hasCachedApiLyrics(second.entry) ? 0 : second.entry ? 1 : 2;
-        if (firstRank !== secondRank) return firstRank - secondRank;
-        if (firstRank === 0 && first.entry && second.entry && first.entry.cachedAt !== second.entry.cachedAt) {
-          return second.entry.cachedAt - first.entry.cachedAt;
-        }
-        return first.track.title.localeCompare(second.track.title);
-      });
-      setRows(nextRows);
-    } catch {
-      setMessage('Could not load saved API lyrics. Pull to retry or reopen this page.');
-    } finally {
-      if (showLoading) setLoading(false);
-    }
-  }, [downloadedTracks]);
-
-  useFocusEffect(useCallback(() => {
-    void loadRows();
-  }, [loadRows]));
-
-  const renewLyrics = async (row: ApiLyricsRow) => {
-    if (actionsBusy) return;
-    setBusyTrackId(row.track.id);
-    setBusyTrackAction('renew');
-    setMessage('');
-    try {
-      const renewed = await MusicCatalogService.renewSpicyLyrics(row.track);
-      if (!renewed) throw new Error('The lyrics could not be renewed. Check your connection and the Spicy Lyrics setting.');
-      await loadRows(false);
-      setMessage(`${row.track.title} is renewed for another 30 days.`);
-    } catch (error) {
-      Alert.alert('Could not renew lyrics', error instanceof Error ? error.message : 'Check your connection and try again.');
-    } finally {
-      setBusyTrackId(null);
-      setBusyTrackAction(null);
-    }
-  };
-
-  const showCheckUnavailable = () => {
-    const detail = !spicyLyricsConfigured
-      ? 'Add a Spicy Lyrics client key in Profile first.'
-      : 'Turn on Spicy Lyrics in Profile to search online.';
-    Alert.alert('Online lyric checks are unavailable', detail);
-  };
-
-  const checkLyrics = async (row: ApiLyricsRow) => {
-    if (actionsBusy) return;
-    if (!canCheckOnline) {
-      showCheckUnavailable();
-      return;
-    }
-    setBusyTrackId(row.track.id);
-    setBusyTrackAction('check');
-    setMessage('');
-    try {
-      const found = await MusicCatalogService.checkSpicyLyrics(row.track);
-      await loadRows(false);
-      setMessage(found
-        ? `API lyrics found and saved for ${row.track.title}.`
-        : `No API lyrics were found for ${row.track.title}.`);
-    } catch (error) {
-      Alert.alert('Could not check lyrics', error instanceof Error ? error.message : 'Check your connection and try again.');
-    } finally {
-      setBusyTrackId(null);
-      setBusyTrackAction(null);
-    }
-  };
-
-  const checkTracks = async (tracksToCheck: Track[]) => {
-    if (actionsBusy) return;
-    if (!canCheckOnline) {
-      showCheckUnavailable();
-      return;
-    }
-    const uniqueTracks = [...new Map(tracksToCheck.map((track) => [track.id, track])).values()];
-    setMenuOpen(false);
-    if (uniqueTracks.length === 0) {
-      setMessage('There are no tracks to check.');
-      return;
-    }
-
-    setBusyAction('check-all');
-    setCheckProgress({ completed: 0, total: uniqueTracks.length });
-    setMessage('');
-    let foundCount = 0;
-    let noLyricsCount = 0;
-    let failedCount = 0;
-
-    for (let index = 0; index < uniqueTracks.length; index += 1) {
-      const track = uniqueTracks[index];
-      try {
-        if (await MusicCatalogService.checkSpicyLyrics(track)) foundCount += 1;
-        else noLyricsCount += 1;
-      } catch {
-        failedCount += 1;
-      }
-      setCheckProgress({ completed: index + 1, total: uniqueTracks.length });
-    }
-
-    await loadRows(false);
-    setBusyAction(null);
-    setCheckProgress(null);
-    setMessage(
-      `Checked ${uniqueTracks.length} track${uniqueTracks.length === 1 ? '' : 's'}: ${foundCount} with API lyrics, ${noLyricsCount} without${failedCount ? `, ${failedCount} could not be checked` : ''}.`,
-    );
-  };
-
-  const toggleIgnore = async (row: ApiLyricsRow, ignored: boolean) => {
-    if (actionsBusy) return;
-    setBusyTrackId(row.track.id);
-    setMessage('');
-    try {
-      await setSpicyLyricsIgnored(row.track.id, ignored);
-      await loadRows(false);
-      setMessage(ignored
-        ? `API lyrics ignored for ${row.track.title}. Local lyrics will be used.`
-        : `API lyrics enabled again for ${row.track.title}.`);
-    } catch (error) {
-      Alert.alert('Could not update lyrics preference', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setBusyTrackId(null);
-    }
-  };
-
-  const cacheStatus = (row: ApiLyricsRow) => {
-    if (!hasCachedApiLyrics(row.entry)) {
-      return row.entry ? 'Checked · no API lyrics found' : 'Not checked';
-    }
-    const expiresAt = row.entry.cachedAt + SPICY_LYRICS_CACHE_MAX_AGE_MS;
-    const precision = row.entry.precision === 'syllable'
-      ? 'Word-synced'
-      : row.entry.precision === 'line'
-        ? 'Line-synced'
-        : 'Static';
-    return `${precision} · expires ${new Date(expiresAt).toLocaleDateString()}`;
-  };
-
-  const filteredRows = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase();
-    if (!normalizedQuery) return rows;
-    return rows.filter(({ track }) => `${track.title} ${track.artist} ${track.album}`.toLocaleLowerCase().includes(normalizedQuery));
-  }, [query, rows]);
-
-  const selectedRows = useMemo(
-    () => rows.filter(({ track }) => selectedTrackIds.has(track.id)),
-    [rows, selectedTrackIds],
-  );
-  const selectedLyricsRows = useMemo(() => selectedRows.filter((row) => hasCachedApiLyrics(row.entry)), [selectedRows]);
-  const selectedNotIgnoredRows = useMemo(() => selectedRows.filter((row) => !row.ignored), [selectedRows]);
-  const selectedIgnoredRows = useMemo(() => selectedRows.filter((row) => row.ignored), [selectedRows]);
-  const allFilteredRowsSelected = filteredRows.length > 0 && filteredRows.every(({ track }) => selectedTrackIds.has(track.id));
-
-  const leaveSelectionMode = () => {
-    setSelectionMode(false);
-    setSelectedTrackIds(new Set());
-  };
-
-  const toggleSelected = (trackId: string) => {
-    setSelectedTrackIds((current) => {
-      const next = new Set(current);
-      if (next.has(trackId)) next.delete(trackId);
-      else next.add(trackId);
-      return next;
-    });
-  };
-
-  const toggleSelectAllFiltered = () => {
-    setSelectedTrackIds((current) => {
-      const next = new Set(current);
-      if (allFilteredRowsSelected) filteredRows.forEach(({ track }) => next.delete(track.id));
-      else filteredRows.forEach(({ track }) => next.add(track.id));
-      return next;
-    });
-  };
-
-  const renewAll = async () => {
-    if (actionsBusy) return;
-    const trackIds = rows.filter((row) => !row.ignored && hasCachedApiLyrics(row.entry)).map((row) => row.track.id);
-    setMenuOpen(false);
-    if (trackIds.length === 0) {
-      setMessage('There are no active API lyrics to renew.');
-      return;
-    }
-    setBusyAction('renew-all');
-    setMessage('');
-    try {
-      const renewedCount = await OfflineMusicService.renewSpicyLyricsCaches(trackIds);
-      await loadRows(false);
-      setMessage(`${renewedCount} track${renewedCount === 1 ? '' : 's'} renewed for another 30 days.`);
-    } catch (error) {
-      Alert.alert('Could not renew lyrics', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const renewSelected = async () => {
-    if (actionsBusy || selectedLyricsRows.length === 0) return;
-    setBusyAction('renew-selected');
-    setMessage('');
-    let renewedCount = 0;
-    for (const row of selectedLyricsRows) {
-      try {
-        if (await MusicCatalogService.renewSpicyLyrics(row.track)) renewedCount += 1;
-      } catch {
-        // Continue so one unavailable track does not stop the remaining renewals.
-      }
-    }
-    await loadRows(false);
-    setBusyAction(null);
-    leaveSelectionMode();
-    if (renewedCount === selectedLyricsRows.length) {
-      setMessage(`${renewedCount} track${renewedCount === 1 ? '' : 's'} renewed for another 30 days.`);
-    } else {
-      Alert.alert('Some lyrics could not be renewed', `${renewedCount} of ${selectedLyricsRows.length} selected tracks were renewed. Check your connection and Spicy Lyrics settings.`);
-    }
-  };
-
-  const ignoreSelected = async () => {
-    if (actionsBusy || selectedNotIgnoredRows.length === 0) return;
-    setBusyAction('ignore-selected');
-    setMessage('');
-    try {
-      for (const row of selectedNotIgnoredRows) await setSpicyLyricsIgnored(row.track.id, true);
-      await loadRows(false);
-      setMessage(`API lyrics ignored for ${selectedNotIgnoredRows.length} track${selectedNotIgnoredRows.length === 1 ? '' : 's'}. Local lyrics will be used.`);
-    } catch (error) {
-      Alert.alert('Could not ignore lyrics', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setBusyAction(null);
-      leaveSelectionMode();
-    }
-  };
-
-  const undoIgnoreSelected = async () => {
-    if (actionsBusy || selectedIgnoredRows.length === 0) return;
-    setBusyAction('undo-ignore-selected');
-    setMessage('');
-    try {
-      for (const row of selectedIgnoredRows) await setSpicyLyricsIgnored(row.track.id, false);
-      await loadRows(false);
-      setMessage(`API lyrics enabled again for ${selectedIgnoredRows.length} track${selectedIgnoredRows.length === 1 ? '' : 's'}.`);
-    } catch (error) {
-      Alert.alert('Could not restore API lyrics', error instanceof Error ? error.message : 'Please try again.');
-    } finally {
-      setBusyAction(null);
-      leaveSelectionMode();
-    }
-  };
-
-  const openCheckAllOptions = () => {
-    setMenuOpen(false);
-    if (!canCheckOnline) {
-      showCheckUnavailable();
-      return;
-    }
-    const tracksWithoutApiLyrics = rows.filter((row) => !hasCachedApiLyrics(row.entry)).map((row) => row.track);
-    Alert.alert(
-      'Check API lyrics',
-      'Choose whether to refresh every track or only look up tracks without saved API lyrics.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Only tracks without API lyrics', onPress: () => void checkTracks(tracksWithoutApiLyrics) },
-        { text: 'Recheck all tracks', onPress: () => void checkTracks(rows.map((row) => row.track)) },
-      ],
-    );
-  };
-
-  const listHeader = (
-    <View>
-      <Text style={{ color: 'white', fontSize: 28, fontWeight: '800', marginBottom: 6 }}>API lyrics</Text>
-      <Text style={{ color: '#A1A1A6', fontSize: 14, lineHeight: 20, marginBottom: 13 }}>
-        Check your library, keep API lyrics available offline for 30 days, or ignore them to use lyrics from your files.
-      </Text>
-      {!canCheckOnline ? (
-        <View style={{ borderRadius: 14, backgroundColor: '#211A1C', paddingHorizontal: 13, paddingVertical: 11, marginBottom: 14 }}>
-          <Text style={{ color: '#D8B5BA', fontSize: 12, lineHeight: 17 }}>
-            {!spicyLyricsConfigured ? 'Add a Spicy Lyrics key in Profile to check tracks.' : 'Turn on Spicy Lyrics in Profile to check tracks.'}
-          </Text>
-        </View>
-      ) : null}
-
-      <View style={{ minHeight: 50, borderRadius: 16, backgroundColor: '#1C1C1E', borderWidth: 1, borderColor: '#36363A', paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', marginBottom: 14 }}>
-        <ThemedIonicons name="search" size={20} color="#A1A1A6" />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search your library"
-          placeholderTextColor="#77777D"
-          returnKeyType="search"
-          accessibilityLabel="Search library tracks"
-          style={{ flex: 1, color: 'white', fontSize: 15, paddingVertical: 11, marginLeft: 10 }}
-        />
-        {query ? (
-          <TouchableOpacity onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={10}>
-            <ThemedIonicons name="close-circle" size={19} color="#77777D" />
-          </TouchableOpacity>
-        ) : null}
-      </View>
-
-      {selectionMode ? (
-        <View style={{ marginBottom: 16, padding: 11, borderRadius: 16, backgroundColor: '#1C1C1E', borderWidth: 1, borderColor: '#36363A' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <Text style={{ color: '#A1A1A6', fontSize: 13, fontWeight: '600', marginHorizontal: 4 }}>
-              {selectedRows.length ? `${selectedRows.length} selected` : 'Select tracks to manage'}
-            </Text>
-            <TouchableOpacity onPress={leaveSelectionMode} disabled={actionsBusy} accessibilityRole="button" accessibilityLabel="Cancel selection" style={{ paddingHorizontal: 9, paddingVertical: 6 }}>
-              <Text style={{ color: '#FA5265', fontSize: 14, fontWeight: '700' }}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity
-            onPress={toggleSelectAllFiltered}
-            disabled={actionsBusy || filteredRows.length === 0}
-            accessibilityRole="checkbox"
-            accessibilityLabel="Select all matching tracks"
-            accessibilityState={{ checked: allFilteredRowsSelected, disabled: actionsBusy || filteredRows.length === 0 }}
-            style={{ minHeight: 38, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, opacity: filteredRows.length ? 1 : 0.5 }}
-          >
-            <ThemedIonicons name={allFilteredRowsSelected ? 'checkbox' : 'square-outline'} size={20} color={allFilteredRowsSelected ? '#FA5265' : '#A1A1A6'} />
-            <Text style={{ color: 'white', fontSize: 13, fontWeight: '600', marginLeft: 9 }}>
-              Select all{query.trim() ? ' matching tracks' : ' tracks'} ({filteredRows.length})
-            </Text>
-          </TouchableOpacity>
-          {selectedRows.length > 0 ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-              <TouchableOpacity onPress={() => void renewSelected()} disabled={actionsBusy || selectedLyricsRows.length === 0} accessibilityRole="button" style={{ flexGrow: 1, flexBasis: '30%', minHeight: 42, borderRadius: 13, backgroundColor: '#2A171C', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: actionsBusy || selectedLyricsRows.length === 0 ? 0.45 : 1 }}>
-                {busyAction === 'renew-selected' ? <ActivityIndicator size="small" color="#FA5265" /> : <ThemedIonicons name="refresh-outline" size={17} color="#FA5265" />}
-                <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700', marginLeft: 5 }}>Renew</Text>
-              </TouchableOpacity>
-              {selectedNotIgnoredRows.length > 0 ? (
-                <TouchableOpacity onPress={() => void ignoreSelected()} disabled={actionsBusy} accessibilityRole="button" style={{ flexGrow: 1, flexBasis: '30%', minHeight: 42, borderRadius: 13, backgroundColor: '#2A171C', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: actionsBusy ? 0.45 : 1 }}>
-                  {busyAction === 'ignore-selected' ? <ActivityIndicator size="small" color="#FA5265" /> : <ThemedIonicons name="eye-off-outline" size={17} color="#FA5265" />}
-                  <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700', marginLeft: 5 }}>Ignore</Text>
-                </TouchableOpacity>
-              ) : null}
-              {selectedIgnoredRows.length > 0 ? (
-                <TouchableOpacity onPress={() => void undoIgnoreSelected()} disabled={actionsBusy} accessibilityRole="button" style={{ flexGrow: 1, flexBasis: '30%', minHeight: 42, borderRadius: 13, backgroundColor: '#202024', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: actionsBusy ? 0.45 : 1 }}>
-                  {busyAction === 'undo-ignore-selected' ? <ActivityIndicator size="small" color="#D1D1D6" /> : <ThemedIonicons name="eye-outline" size={17} color="#D1D1D6" />}
-                  <Text style={{ color: '#D1D1D6', fontSize: 12, fontWeight: '700', marginLeft: 5 }}>Undo ignore</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-
-      {message ? (
-        <Text accessibilityLiveRegion="polite" style={{ color: '#A1A1A6', fontSize: 13, lineHeight: 18, marginBottom: 14 }}>
-          {message}
-        </Text>
-      ) : null}
-      {checkProgress ? (
-        <View style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
-          <ActivityIndicator size="small" color="#FA5265" />
-          <Text style={{ color: '#A1A1A6', fontSize: 13, marginLeft: 10 }}>
-            Checking API lyrics · {checkProgress.completed} of {checkProgress.total}
-          </Text>
-        </View>
-      ) : null}
-    </View>
-  );
-
-  const renderApiLyricsRow = ({ item: row }: { item: ApiLyricsRow }) => {
-    const isBusy = busyTrackId === row.track.id;
-    const isChecking = isBusy && busyTrackAction === 'check';
-    const isRenewing = isBusy && busyTrackAction === 'renew';
-    const selected = selectedTrackIds.has(row.track.id);
-    const hasApiLyrics = hasCachedApiLyrics(row.entry);
-    const actionButtonBackground = isDark ? '#2A171C' : '#FCE9EC';
-
-    return (
-      <View style={{ borderRadius: 20, backgroundColor: selected ? '#241A1D' : '#1C1C1E', borderWidth: 1, borderColor: selected ? '#71303A' : '#36363A', padding: 14, marginBottom: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          {selectionMode ? (
-            <TouchableOpacity
-              onPress={() => toggleSelected(row.track.id)}
-              accessibilityRole="checkbox"
-              accessibilityLabel={`Select ${row.track.title}`}
-              accessibilityState={{ checked: selected }}
-              style={{ width: 32, height: 58, alignItems: 'center', justifyContent: 'center', marginRight: 8 }}
-            >
-              <ThemedIonicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={23} color={selected ? '#FA5265' : '#77777D'} />
-            </TouchableOpacity>
-          ) : null}
-          <View style={{ width: 58, height: 58, borderRadius: 13, overflow: 'hidden', backgroundColor: '#2A171C', alignItems: 'center', justifyContent: 'center' }}>
-            {row.track.artwork ? (
-              <Image
-                source={{ uri: row.track.artwork, ...(row.track.artwork.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }}
-                resizeMode="cover"
-                style={{ width: '100%', height: '100%' }}
-              />
-            ) : <ThemedIonicons name="musical-notes" size={23} color="#FA5265" />}
-          </View>
-          <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text numberOfLines={1} style={{ color: 'white', fontSize: 16, fontWeight: '700' }}>{row.track.title}</Text>
-            <Text numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 13, marginTop: 3 }}>{row.track.artist}</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
-              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: hasApiLyrics ? '#30D158' : '#737378', marginRight: 6 }} />
-              <Text numberOfLines={1} style={{ flex: 1, color: hasApiLyrics ? '#A1A1A6' : '#85858B', fontSize: 11 }}>{cacheStatus(row)}</Text>
-            </View>
-          </View>
-        </View>
-
-        {!selectionMode ? (
-          <View style={{ marginTop: 13, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#333337' }}>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <TouchableOpacity
-                onPress={() => void checkLyrics(row)}
-                disabled={actionsBusy || !canCheckOnline}
-                accessibilityRole="button"
-                accessibilityLabel={`Check API lyrics for ${row.track.title}`}
-                style={{ flex: 1, minHeight: 40, borderRadius: 20, backgroundColor: actionButtonBackground, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: actionsBusy || !canCheckOnline ? 0.48 : 1 }}
-              >
-                {isChecking ? <ActivityIndicator size="small" color="#FA5265" /> : <ThemedIonicons name="search-outline" size={17} color="#FA5265" />}
-                <Text style={{ color: '#FA5265', fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Check</Text>
-              </TouchableOpacity>
-              {hasApiLyrics ? (
-                <TouchableOpacity
-                  onPress={() => void renewLyrics(row)}
-                  disabled={actionsBusy}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Renew API lyrics for ${row.track.title}`}
-                  style={{ flex: 1, minHeight: 40, borderRadius: 20, backgroundColor: actionButtonBackground, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', opacity: actionsBusy ? 0.48 : 1 }}
-                >
-                  {isRenewing ? <ActivityIndicator size="small" color="#FA5265" /> : <ThemedIonicons name="refresh-outline" size={17} color="#FA5265" />}
-                  <Text style={{ color: '#FA5265', fontSize: 13, fontWeight: '700', marginLeft: 6 }}>Renew</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            <View style={{ minHeight: 39, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 7 }}>
-              <Text style={{ color: row.ignored ? '#FA5265' : '#A1A1A6', fontSize: 13, fontWeight: '600' }}>
-                {row.ignored ? 'Ignore API' : 'Use API lyrics'}
-              </Text>
-              <Switch
-                value={row.ignored}
-                onValueChange={(ignored) => void toggleIgnore(row, ignored)}
-                disabled={actionsBusy}
-                trackColor={{ false: '#48484A', true: '#FA5265' }}
-                thumbColor="#FFFFFF"
-                accessibilityLabel={row.ignored
-                  ? `Use API lyrics for ${row.track.title}`
-                  : `Ignore API lyrics for ${row.track.title}`}
-              />
-            </View>
-          </View>
-        ) : null}
-      </View>
-    );
-  };
-
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#000000' }} edges={['top', 'bottom']}>
-      <View style={{ position: 'absolute', top: 40, left: 0, right: 0, height: 56, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', zIndex: 40, elevation: 40 }}>
-        {Platform.OS === 'ios' ? (
-          <NativeBackButton onPress={navigation.goBack} accessibilityLabel="Back to settings" size={42} />
-        ) : (
-          <TouchableOpacity
-            onPress={navigation.goBack}
-            accessibilityRole="button"
-            accessibilityLabel="Back to settings"
-            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <ThemedIonicons name="chevron-back" size={23} color="white" />
-          </TouchableOpacity>
-        )}
-        <Text style={{ flex: 1, color: 'white', fontSize: 17, fontWeight: '700', textAlign: 'center' }}>
-          Downloaded lyrics
-        </Text>
-        <TouchableOpacity
-          onPress={() => menuOpen ? closeMenu() : openMenu()}
-          accessibilityRole="button"
-          accessibilityLabel="Downloaded lyrics options"
-          accessibilityState={{ expanded: menuOpen }}
-          style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <ThemedIonicons name="ellipsis-horizontal" size={22} color="white" />
-        </TouchableOpacity>
-      </View>
-
-      <Animated.FlatList<ApiLyricsRow>
-        style={StyleSheet.absoluteFill}
-        data={filteredRows}
-        keyExtractor={(row) => row.track.id}
-        renderItem={renderApiLyricsRow}
-        extraData={{ selectedTrackIds, selectionMode, busyTrackId, busyTrackAction, rows }}
-        ListHeaderComponent={listHeader}
-        refreshing={loading}
-        onRefresh={() => void loadRows()}
-        ListEmptyComponent={loading ? (
-          <View style={{ paddingVertical: 56, alignItems: 'center' }}>
-            <ActivityIndicator color="#FA5265" size="large" />
-            <Text style={{ color: '#8E8E93', fontSize: 14, marginTop: 14 }}>Loading your library…</Text>
-          </View>
-        ) : rows.length === 0 ? (
-          <View style={{ minHeight: 220, borderRadius: 22, backgroundColor: '#1C1C1E', borderWidth: 1, borderColor: '#36363A', padding: 24, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: '#2A171C', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-              <ThemedIonicons name="musical-notes-outline" size={27} color="#FA5265" />
-            </View>
-            <Text style={{ color: 'white', fontSize: 17, fontWeight: '700', textAlign: 'center' }}>Your library is empty</Text>
-            <Text style={{ color: '#8E8E93', fontSize: 14, lineHeight: 20, textAlign: 'center', marginTop: 7 }}>
-              Tracks added to your library will appear here so you can check their API lyrics.
-            </Text>
-          </View>
-        ) : query.trim() ? (
-          <View style={{ paddingVertical: 44, alignItems: 'center' }}>
-            <ThemedIonicons name="search-outline" size={30} color="#77777D" />
-            <Text style={{ color: '#A1A1A6', fontSize: 15, marginTop: 10 }}>No matching tracks</Text>
-          </View>
-        ) : undefined}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 116, paddingBottom: 170, flexGrow: 1 }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        onScroll={lyricsScrollHandler}
-        scrollEventThrottle={16}
-      />
-
-      <Animated.View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          top: -24,
-          left: 0,
-          right: 0,
-          height: 170,
-          zIndex: 30,
-          elevation: 30,
-          opacity: lyricsTopFadeOpacity,
-        }}
-      >
-        <LinearGradient
-          colors={colors.scrollFade}
-          locations={[0, 0.32, 0.68, 1]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </Animated.View>
-
-      {menuOpen ? (
-        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
-          <Pressable onPress={() => closeMenu()} accessibilityLabel="Close options" style={StyleSheet.absoluteFill} />
-          <Animated.View
-            style={{
-              position: 'absolute',
-              top: 62,
-              right: 18,
-              width: 240,
-              padding: 4,
-              borderRadius: 16,
-              backgroundColor: 'transparent',
-              borderWidth: 1,
-              borderColor: colors.separator,
-              shadowColor: '#000000',
-              shadowOpacity: 0.34,
-              shadowRadius: 18,
-              shadowOffset: { width: 0, height: 8 },
-              zIndex: 2,
-              elevation: 22,
-              transformOrigin: ['100%', 0, 0],
-              transform: [{ scale: menuScale }, { translateY: menuTranslateY }],
-            }}
-          >
-            <GlassSurface
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 16 }}
-              colorScheme={isDark ? 'dark' : 'light'}
-              fallbackColor={isDark ? 'rgba(37,37,39,0.98)' : 'rgba(242,242,247,0.98)'}
-            />
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                top: 1,
-                left: 1,
-                right: 1,
-                bottom: 1,
-                borderRadius: 15,
-                backgroundColor: isDark ? 'rgba(37,37,39,0.90)' : 'rgba(248,248,250,0.92)',
-              }}
-            />
-            <Animated.View style={{ opacity: menuOpacity }}>
-              <TouchableOpacity onPress={() => closeMenu(() => { void renewAll(); })} disabled={actionsBusy} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 11, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', opacity: actionsBusy ? 0.4 : 1 }}>
-                {busyAction === 'renew-all' ? <ActivityIndicator size="small" color={colors.accent} /> : <ThemedIonicons name="refresh-outline" size={19} color={colors.accent} />}
-                <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600', marginLeft: 9 }}>Renew all</Text>
-              </TouchableOpacity>
-              <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 11, backgroundColor: colors.separator }} />
-              <TouchableOpacity onPress={() => closeMenu(openCheckAllOptions)} disabled={actionsBusy} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 11, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', opacity: actionsBusy ? 0.4 : 1 }}>
-                {busyAction === 'check-all' ? <ActivityIndicator size="small" color={colors.accent} /> : <ThemedIonicons name="search-outline" size={19} color={colors.accent} />}
-                <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600', marginLeft: 9 }}>Check all</Text>
-              </TouchableOpacity>
-              <View style={{ height: StyleSheet.hairlineWidth, marginHorizontal: 11, backgroundColor: colors.separator }} />
-              <TouchableOpacity onPress={() => closeMenu(() => { setSelectionMode(true); setSelectedTrackIds(new Set()); })} disabled={actionsBusy} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 11, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', opacity: actionsBusy ? 0.4 : 1 }}>
-                <ThemedIonicons name="checkbox-outline" size={19} color={colors.text} />
-                <Text style={{ color: colors.text, fontSize: 14, fontWeight: '600', marginLeft: 9 }}>Select</Text>
-              </TouchableOpacity>
-            </Animated.View>
-          </Animated.View>
-        </View>
-      ) : null}
-    </SafeAreaView>
-  );
-};
-
 const ProfileWebScreen = ({
   navigation,
   route,
@@ -3936,7 +3244,7 @@ const LrcCheckerRoute = ({
     isLoadingTracks,
     loadAllTracks,
     checkTrackLyrics,
-    saveTrackLyrics,
+    saveCheckedTrackLyrics,
   } = usePlaybackActions();
 
   return (
@@ -3946,7 +3254,7 @@ const LrcCheckerRoute = ({
       isLoadingTracks={isLoadingTracks}
       onLoadAllTracks={loadAllTracks}
       onCheckTrack={checkTrackLyrics}
-      onSaveTrackLyrics={saveTrackLyrics}
+      onSaveTrackLyrics={saveCheckedTrackLyrics}
     />
   );
 };
@@ -3985,6 +3293,7 @@ export const LibraryScreen = () => (
   >
     <Stack.Screen name="LibraryHome" component={LibraryHomeScreen} />
     <Stack.Screen name="ProfileSettings" component={ProfileSettingsScreen} />
+    <Stack.Screen name="Providers" component={ProvidersScreen} options={{ animation: 'slide_from_right', animationDuration: 280 }} />
     <Stack.Screen name="Account" component={AccountScreen} />
     <Stack.Screen name="EditPassword" component={EditPasswordScreen} />
     <Stack.Screen name="ChangeEmail" component={ChangeEmailScreen} />
@@ -3994,7 +3303,6 @@ export const LibraryScreen = () => (
       component={AppIconPickerScreen}
       options={{ animation: 'slide_from_right', animationDuration: 280 }}
     />
-    <Stack.Screen name="ApiLyrics" component={ApiLyricsScreen} />
     <Stack.Screen name="ProfileWeb" component={ProfileWebScreen} />
     <Stack.Screen name="Songs" component={SongsRoute} />
     <Stack.Screen name="Albums" component={AlbumsRoute} />

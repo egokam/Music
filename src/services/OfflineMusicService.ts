@@ -1,46 +1,25 @@
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system';
-import * as FileSystem from 'expo-file-system/legacy';
 import { parseBuffer } from 'music-metadata';
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { Id3SynchronizedLyricsService, readEmbeddedMp3Lyrics, type EmbeddedMp3ArtworkPayload, type EmbeddedMp3LyricsPayload } from './Id3SynchronizedLyricsService';
 import { cacheArtworkForTrack } from './ArtworkService';
-import type { LyricsAttribution, LyricLine, Track } from '../types';
+import type { LyricsAttribution, Track } from '../types';
 
 // This directory stays inside the app's private Documents container.
 const downloadsDirectory = new Directory(Paths.document, 'Musiqapp');
 const indexFile = new File(downloadsDirectory, 'downloads.json');
 const pendingIndexFile = () => new File(downloadsDirectory, 'downloads.json.pending');
-const spicyLyricsCacheFile = new File(downloadsDirectory, 'spicy-lyrics-cache.json');
-const spicyLyricsIgnoredFile = new File(downloadsDirectory, 'spicy-lyrics-ignored.json');
-export const SPICY_LYRICS_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const SPICY_LYRICS_MISS_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-
-export type SpicyLyricsCacheEntry = {
-  cachedAt: number;
-  trackSignature: string;
-  spotifyTrackId?: string;
-  noLyrics?: boolean;
-  precision?: 'syllable' | 'line' | 'static';
-  syncedLyrics?: string;
-  plainLyrics?: string;
-  lyrics?: LyricLine[];
-  source?: string;
-  sourceVia?: string;
-  attribution?: LyricsAttribution;
-};
+const legacyLyricsCacheFiles = [
+  new File(downloadsDirectory, 'spicy-lyrics-cache.json'),
+  new File(downloadsDirectory, 'spicy-lyrics-ignored.json'),
+];
 
 let downloadedTracksCache: Track[] | null = null;
 let downloadedTracksLoad: Promise<Track[]> | null = null;
 let downloadedTracksRevision = 0;
 let indexWriteQueue: Promise<void> = Promise.resolve();
-let spicyLyricsCache: Record<string, SpicyLyricsCacheEntry> | null = null;
-let spicyLyricsCacheLoad: Promise<Record<string, SpicyLyricsCacheEntry>> | null = null;
-let spicyLyricsCacheWriteQueue: Promise<void> = Promise.resolve();
-let spicyLyricsIgnoredTrackIds: Set<string> | null = null;
-let spicyLyricsIgnoredLoad: Promise<Set<string>> | null = null;
-let spicyLyricsIgnoredWriteQueue: Promise<void> = Promise.resolve();
 
-const withoutSpicyApiLyrics = (track: Track): Track => track.lyricsSource === 'spicy_lyrics_api'
+const withoutLegacyApiLyrics = (track: Track): Track => track.lyricsSource === 'spicy_lyrics_api'
   ? {
       ...track,
       syncedLyrics: undefined,
@@ -51,6 +30,10 @@ const withoutSpicyApiLyrics = (track: Track): Track => track.lyricsSource === 's
       hasPlainLyrics: false,
       lyricsSource: undefined,
       lyricsAttribution: undefined,
+      lyricsTtml: undefined,
+      lyricsFormat: undefined,
+      lyricsLookupProviders: undefined,
+      lyricsLookupIssues: undefined,
     }
   : track;
 
@@ -58,10 +41,17 @@ const ensureDirectory = () => {
   if (!downloadsDirectory.exists) {
     downloadsDirectory.create({ idempotent: true, intermediates: true });
   }
+  for (const file of legacyLyricsCacheFiles) {
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      // Legacy cache cleanup must not block opening the saved music library.
+    }
+  }
 };
 
 const writeIndexToDisk = (tracks: Track[]) => {
-  const safeTracks = tracks.map(withoutSpicyApiLyrics);
+  const safeTracks = tracks.map(withoutLegacyApiLyrics);
   const contents = JSON.stringify(safeTracks);
   const operation = indexWriteQueue.then(async () => {
     ensureDirectory();
@@ -80,7 +70,7 @@ const writeIndexToDisk = (tracks: Track[]) => {
 
 const saveIndexedTracks = async (tracks: Track[]) => {
   downloadedTracksRevision += 1;
-  const safeTracks = tracks.map(withoutSpicyApiLyrics);
+  const safeTracks = tracks.map(withoutLegacyApiLyrics);
   downloadedTracksCache = safeTracks;
   try {
     await writeIndexToDisk(safeTracks);
@@ -124,7 +114,6 @@ const lyricSidecarsForTrack = (track: Track) => {
 };
 
 const lyricsPayloadFromTrack = (track: Track): EmbeddedMp3LyricsPayload | null => {
-  if (track.lyricsSource === 'spicy_lyrics_api') return null;
   if ((track.lyricsFormat === 'ttml' || track.lyricsFormat === 'word') && track.lyricsTtml?.trim()) {
     return {
       version: 1,
@@ -664,7 +653,7 @@ const parseTrackIndex = async (file: File): Promise<Track[] | null> => {
     const parsed = JSON.parse(await file.text()) as unknown;
     if (!Array.isArray(parsed)) return null;
     const tracks = parsed as Track[];
-    const safeTracks = tracks.map(withoutSpicyApiLyrics);
+    const safeTracks = tracks.map(withoutLegacyApiLyrics);
     if (safeTracks.some((track, index) => track !== tracks[index])) {
       await writeIndexToDisk(safeTracks);
     }
@@ -688,99 +677,6 @@ const readIndexedTracks = async (): Promise<Track[]> => {
     return pending;
   }
   return (await parseTrackIndex(indexFile)) ?? [];
-};
-
-const readSpicyLyricsCache = async (): Promise<Record<string, SpicyLyricsCacheEntry>> => {
-  if (spicyLyricsCache) return spicyLyricsCache;
-  if (spicyLyricsCacheLoad) return spicyLyricsCacheLoad;
-
-  const load = (async () => {
-    await spicyLyricsCacheWriteQueue;
-    if (!spicyLyricsCacheFile.exists) return {};
-    try {
-      const parsed = JSON.parse(await spicyLyricsCacheFile.text()) as Record<string, SpicyLyricsCacheEntry>;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  })();
-  spicyLyricsCacheLoad = load;
-  try {
-    spicyLyricsCache = await load;
-    return spicyLyricsCache;
-  } finally {
-    if (spicyLyricsCacheLoad === load) spicyLyricsCacheLoad = null;
-  }
-};
-
-const writeSpicyLyricsCache = async (nextCache: Record<string, SpicyLyricsCacheEntry>) => {
-  spicyLyricsCache = nextCache;
-  const snapshot = JSON.stringify(nextCache);
-  const operation = spicyLyricsCacheWriteQueue.then(async () => {
-    ensureDirectory();
-    await FileSystem.writeAsStringAsync(spicyLyricsCacheFile.uri, snapshot);
-  });
-  spicyLyricsCacheWriteQueue = operation.catch(() => undefined);
-  await operation;
-};
-
-const readSpicyLyricsIgnoredTrackIds = async (): Promise<Set<string>> => {
-  if (spicyLyricsIgnoredTrackIds) return spicyLyricsIgnoredTrackIds;
-  if (spicyLyricsIgnoredLoad) return spicyLyricsIgnoredLoad;
-
-  const load = (async () => {
-    await spicyLyricsIgnoredWriteQueue;
-    if (!spicyLyricsIgnoredFile.exists) return new Set<string>();
-    try {
-      const parsed = JSON.parse(await spicyLyricsIgnoredFile.text()) as unknown;
-      return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
-    } catch {
-      return new Set<string>();
-    }
-  })();
-  spicyLyricsIgnoredLoad = load;
-  try {
-    spicyLyricsIgnoredTrackIds = await load;
-    return spicyLyricsIgnoredTrackIds;
-  } finally {
-    if (spicyLyricsIgnoredLoad === load) spicyLyricsIgnoredLoad = null;
-  }
-};
-
-const writeSpicyLyricsIgnoredTrackIds = async (trackIds: Set<string>) => {
-  spicyLyricsIgnoredTrackIds = trackIds;
-  const snapshot = JSON.stringify([...trackIds].sort());
-  const operation = spicyLyricsIgnoredWriteQueue.then(async () => {
-    ensureDirectory();
-    await FileSystem.writeAsStringAsync(spicyLyricsIgnoredFile.uri, snapshot);
-  });
-  spicyLyricsIgnoredWriteQueue = operation.catch(() => undefined);
-  await operation;
-};
-
-const removeSpicyLyricsIgnoredTrackIds = async (trackIdsToRemove: string[]) => {
-  if (trackIdsToRemove.length === 0) return;
-  const ignored = await readSpicyLyricsIgnoredTrackIds();
-  let changed = false;
-  trackIdsToRemove.forEach((trackId) => {
-    if (ignored.delete(trackId)) changed = true;
-  });
-  if (changed) await writeSpicyLyricsIgnoredTrackIds(ignored);
-};
-
-const purgeSpicyLyricsCache = async (trackIdsToKeep?: Set<string>) => {
-  const current = await readSpicyLyricsCache();
-  const now = Date.now();
-  let changed = false;
-  for (const [trackId, entry] of Object.entries(current)) {
-    const age = now - entry.cachedAt;
-    const maxAge = entry.noLyrics ? SPICY_LYRICS_MISS_CACHE_MAX_AGE_MS : SPICY_LYRICS_CACHE_MAX_AGE_MS;
-    if (!Number.isFinite(entry.cachedAt) || age < 0 || age >= maxAge || (trackIdsToKeep && !trackIdsToKeep.has(trackId))) {
-      delete current[trackId];
-      changed = true;
-    }
-  }
-  if (changed) await writeSpicyLyricsCache(current);
 };
 
 const isArtworkUriAvailable = (uri: string | undefined) => {
@@ -993,117 +889,6 @@ export const OfflineMusicService = {
     return recovered.tracks;
   },
 
-  async getSpicyLyricsCache(trackId: string, trackSignature: string): Promise<SpicyLyricsCacheEntry | null> {
-    const cache = await readSpicyLyricsCache();
-    const entry = cache[trackId];
-    if (!entry) return null;
-    const maxAge = entry.noLyrics ? SPICY_LYRICS_MISS_CACHE_MAX_AGE_MS : SPICY_LYRICS_CACHE_MAX_AGE_MS;
-    const age = Date.now() - entry.cachedAt;
-    if (!Number.isFinite(entry.cachedAt) || age < 0 || age >= maxAge || entry.trackSignature !== trackSignature) {
-      delete cache[trackId];
-      await writeSpicyLyricsCache(cache);
-      return null;
-    }
-    return entry;
-  },
-
-  async getSpicyLyricsCaches(tracks: { trackId: string; trackSignature: string }[]): Promise<{ trackId: string; entry: SpicyLyricsCacheEntry }[]> {
-    const cache = await readSpicyLyricsCache();
-    const now = Date.now();
-    let changed = false;
-    const entries = tracks.flatMap(({ trackId, trackSignature }) => {
-      const entry = cache[trackId];
-      if (!entry) return [];
-      const maxAge = entry.noLyrics ? SPICY_LYRICS_MISS_CACHE_MAX_AGE_MS : SPICY_LYRICS_CACHE_MAX_AGE_MS;
-      const age = now - entry.cachedAt;
-      if (!Number.isFinite(entry.cachedAt) || age < 0 || age >= maxAge || entry.trackSignature !== trackSignature) {
-        delete cache[trackId];
-        changed = true;
-        return [];
-      }
-      return [{ trackId, entry }];
-    });
-    if (changed) await writeSpicyLyricsCache(cache);
-    return entries;
-  },
-
-  async setSpicyLyricsCache(trackId: string, entry: SpicyLyricsCacheEntry): Promise<void> {
-    const cache = await readSpicyLyricsCache();
-    cache[trackId] = entry;
-    await writeSpicyLyricsCache(cache);
-  },
-
-  async getSpicyLyricsIgnoredTrackIds(): Promise<string[]> {
-    return [...await readSpicyLyricsIgnoredTrackIds()];
-  },
-
-  async isSpicyLyricsIgnored(trackId: string): Promise<boolean> {
-    return (await readSpicyLyricsIgnoredTrackIds()).has(trackId);
-  },
-
-  async setSpicyLyricsIgnored(trackId: string, ignored: boolean): Promise<void> {
-    const ignoredIds = await readSpicyLyricsIgnoredTrackIds();
-    if (ignored) ignoredIds.add(trackId);
-    else ignoredIds.delete(trackId);
-    await writeSpicyLyricsIgnoredTrackIds(ignoredIds);
-  },
-
-  async renewSpicyLyricsCache(trackId: string): Promise<boolean> {
-    const cache = await readSpicyLyricsCache();
-    const entry = cache[trackId];
-    if (!entry || entry.noLyrics || (!entry.syncedLyrics && !entry.plainLyrics && !entry.lyrics?.length)) return false;
-    entry.cachedAt = Date.now();
-    await writeSpicyLyricsCache(cache);
-    return true;
-  },
-
-  async renewSpicyLyricsCaches(trackIds: string[]): Promise<number> {
-    if (trackIds.length === 0) return 0;
-    const cache = await readSpicyLyricsCache();
-    const now = Date.now();
-    let renewedCount = 0;
-    trackIds.forEach((trackId) => {
-      const entry = cache[trackId];
-      if (!entry || entry.noLyrics || (!entry.syncedLyrics && !entry.plainLyrics && !entry.lyrics?.length)) return;
-      entry.cachedAt = now;
-      renewedCount += 1;
-    });
-    if (renewedCount > 0) await writeSpicyLyricsCache(cache);
-    return renewedCount;
-  },
-
-  /** Keep a manually saved local lyric replacement ahead of Spicy API results. */
-  async setLocalLyricsOverride(trackId: string): Promise<void> {
-    const cache = await readSpicyLyricsCache();
-    if (cache[trackId]) {
-      delete cache[trackId];
-      await writeSpicyLyricsCache(cache);
-    }
-    const ignored = await readSpicyLyricsIgnoredTrackIds();
-    if (!ignored.has(trackId)) {
-      ignored.add(trackId);
-      await writeSpicyLyricsIgnoredTrackIds(ignored);
-    }
-  },
-
-  async pruneSpicyLyricsCache(trackIdsToKeep?: string[]): Promise<void> {
-    await purgeSpicyLyricsCache(trackIdsToKeep ? new Set(trackIdsToKeep) : undefined);
-  },
-
-  async removeSpicyLyricsCache(trackIds: string[]): Promise<void> {
-    if (trackIds.length === 0) return;
-    const cache = await readSpicyLyricsCache();
-    let changed = false;
-    trackIds.forEach((trackId) => {
-      if (cache[trackId]) {
-        delete cache[trackId];
-        changed = true;
-      }
-    });
-    if (changed) await writeSpicyLyricsCache(cache);
-    await removeSpicyLyricsIgnoredTrackIds(trackIds);
-  },
-
   async exportDownloadedTracksAsZip(destinationDirectory: Directory): Promise<{
     fileName: string;
     exportedCount: number;
@@ -1291,21 +1076,8 @@ export const OfflineMusicService = {
       idempotent: true,
     });
     const artwork = await cacheArtworkForTrack(audioFile, downloadsDirectory, track.id, track.artwork);
-    const isSpicyApiResult = track.lyricsSource === 'spicy_lyrics_api';
     const downloadedTrack: Track = {
       ...track,
-      ...(isSpicyApiResult ? {
-        syncedLyrics: undefined,
-        plainLyrics: undefined,
-        lyrics: undefined,
-        lyricsTtml: undefined,
-        lyricsFormat: undefined,
-        lyricsSource: undefined,
-        lyricsAttribution: undefined,
-        lyricsAvailable: false,
-        hasSyncedLyrics: false,
-        hasPlainLyrics: false,
-      } : {}),
       ...(artwork ? { artwork } : {}),
       localUri: audioFile.uri,
       lyricsFileUri: undefined,
@@ -2053,7 +1825,6 @@ export const OfflineMusicService = {
     }
 
     await saveIndexedTracks(remaining);
-    await this.removeSpicyLyricsCache(removedTrackIds);
     return { removedTrackIds, freedBytes };
   },
 

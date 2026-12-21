@@ -31,6 +31,14 @@ const hasTimedLyrics = (track: Track) => Boolean(
   || track.lyrics?.some((line) => line.timeMs !== null && line.text.trim()),
 );
 
+const isLocalMp3Track = (track: Track | null) => Boolean(
+  track?.localUri
+  && (
+    track.fileExtension?.replace(/^\./, '').toLowerCase() === 'mp3'
+    || /\.mp3(?:$|[?#])/i.test(track.localUri)
+  ),
+);
+
 const lyricsTextForTrack = (track: Track) => {
   if ((track.lyricsFormat === 'ttml' || track.lyricsFormat === 'word') && track.lyricsTtml?.trim()) {
     return track.lyricsTtml;
@@ -135,6 +143,7 @@ export const LrcCheckerScreen = ({
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const applyAllRunning = useRef(false);
   const reconcileAttempt = useRef('');
+  const reviewCanEmbed = isLocalMp3Track(reviewTrack);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
@@ -381,7 +390,6 @@ export const LrcCheckerScreen = ({
 
   const saveReview = async () => {
     if (!reviewTrack || !lyricsTextForTrack(reviewTrack).trim()) return;
-    if (reviewTrack.lyricsSource === 'spicy_lyrics_api') return;
     setIsSavingReview(true);
     try {
       const saved = await onSaveTrackLyrics(
@@ -481,7 +489,6 @@ export const LrcCheckerScreen = ({
     ?? reviewTrack?.plainLyrics?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 8)
     ?? [];
   const hasPreviousReview = Boolean(reviewTrack && scanSnapshot.records[reviewTrack.id]?.previousResults?.length);
-  const isSpicyReview = reviewTrack?.lyricsSource === 'spicy_lyrics_api';
   const isScanning = scanSnapshot.isScanning;
   const isStopping = scanSnapshot.isStopping;
   const isLoadingCatalog = scanSnapshot.isLoadingCatalog;
@@ -504,7 +511,7 @@ export const LrcCheckerScreen = ({
             <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
               <Text style={{ color: 'white', fontSize: 36, lineHeight: 42, fontWeight: '800' }}>LRC Checker</Text>
               <Text style={{ color: '#A1A1A6', fontSize: 15, lineHeight: 21, marginTop: 7 }}>
-                Spicy Lyrics is checked first, followed by LiriQo, Better Lyrics, lrc.red, and LRCLIB. Whole-track timing coverage ranks first; TTML and word timing break ties, with plain text last.
+                Enabled lyric sources are searched together. Results are ranked by timing coverage and precision, with word-synced matches prioritized when enabled in Providers.
               </Text>
 
               <View style={{ marginTop: 18, padding: 15, borderRadius: 18, backgroundColor: '#1C1C1E' }}>
@@ -721,31 +728,22 @@ export const LrcCheckerScreen = ({
               ))}
             </View>
             <Text style={{ color: '#8E8E93', fontSize: 12, lineHeight: 17, marginTop: 13 }}>
-              {reviewTrack?.lyricsSource === 'spicy_lyrics_api'
-                ? 'This Spicy Lyrics result is cached in the app for playback; service terms prevent embedding it in the audio file.'
-                : reviewTrack?.localUri && (
-                  reviewTrack.fileExtension?.toLowerCase() === '.mp3'
-                  || /\.mp3(?:$|[?#])/i.test(reviewTrack.localUri)
-                )
-                  ? `Review the ${reviewTrack.lyricsAttribution?.provider ?? 'lyrics'} match before applying it. The full ${reviewTrack.lyricsFormat === 'plain' ? 'plain text' : reviewTrack.lyricsFormat === 'line' ? 'timed LRC' : 'TTML'} will be embedded in the MP3 metadata for Musiqapp playback.`
-                  : reviewTrack?.localUri
-                    ? `Review the ${reviewTrack.lyricsAttribution?.provider ?? 'lyrics'} match before applying it. These lyrics will be stored with your local track for Musiqapp playback.`
-                    : 'Review the match before applying it. The lyrics will be saved in Musiqapp for this track.'}
+              {reviewCanEmbed
+                ? `Review the ${reviewTrack?.lyricsAttribution?.provider ?? 'lyrics'} match before applying it. The full ${reviewTrack?.lyricsFormat === 'plain' ? 'plain text' : reviewTrack?.lyricsFormat === 'line' ? 'timed LRC' : 'TTML'} will be embedded permanently in the MP3 metadata.`
+                : 'LRC Checker can apply lyrics only to a local MP3. Import an MP3 version of this track to embed lyrics permanently.'}
             </Text>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
               <TouchableOpacity onPress={discardReview} disabled={isSavingReview || isUndoingReview || retryingTrackId === reviewTrack?.id} style={{ flex: 0.8, height: 46, borderRadius: 23, backgroundColor: '#303033', alignItems: 'center', justifyContent: 'center', opacity: retryingTrackId === reviewTrack?.id ? 0.5 : 1 }}>
-                <Text style={{ color: 'white', fontSize: 14, fontWeight: '700' }}>{isSpicyReview ? 'Close' : 'Discard'}</Text>
+                <Text style={{ color: 'white', fontSize: 14, fontWeight: '700' }}>Discard</Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={retryReview} disabled={isSavingReview || isUndoingReview || retryingTrackId === reviewTrack?.id} accessibilityRole="button" accessibilityLabel="Retry with a different lyric version" style={{ flex: 1, height: 46, borderRadius: 23, backgroundColor: '#303033', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', opacity: retryingTrackId === reviewTrack?.id ? 0.75 : 1 }}>
                 {retryingTrackId === reviewTrack?.id ? <ActivityIndicator size="small" color="white" /> : <ThemedIonicons name="refresh" size={16} color="#FA5265" />}
                 <Text style={{ color: 'white', fontSize: 13, fontWeight: '700', marginLeft: 5 }}>Retry</Text>
               </TouchableOpacity>
-              {!isSpicyReview ? (
-                <TouchableOpacity onPress={() => void saveReview()} disabled={isSavingReview || isUndoingReview || retryingTrackId === reviewTrack?.id} style={{ flex: 0.9, height: 46, borderRadius: 23, backgroundColor: '#FA243C', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', opacity: retryingTrackId === reviewTrack?.id ? 0.5 : 1 }}>
-                  {isSavingReview ? <ActivityIndicator size="small" color="white" /> : null}
-                  <Text style={{ color: 'white', fontSize: 14, fontWeight: '700', marginLeft: isSavingReview ? 7 : 0 }}>Apply</Text>
-                </TouchableOpacity>
-              ) : null}
+              <TouchableOpacity onPress={() => void saveReview()} disabled={!reviewCanEmbed || isSavingReview || isUndoingReview || retryingTrackId === reviewTrack?.id} style={{ flex: 0.9, height: 46, borderRadius: 23, backgroundColor: '#FA243C', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', opacity: !reviewCanEmbed || retryingTrackId === reviewTrack?.id ? 0.5 : 1 }}>
+                {isSavingReview ? <ActivityIndicator size="small" color="white" /> : null}
+                <Text style={{ color: 'white', fontSize: 14, fontWeight: '700', marginLeft: isSavingReview ? 7 : 0 }}>Apply</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>

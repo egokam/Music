@@ -34,6 +34,8 @@ type PlayerLyricsProps = {
   scrollOffset: SharedValue<number>;
   onSeek: (seconds: number) => void;
   lyricsAttribution?: LyricsAttribution;
+  lyricsSource?: string;
+  lyricsFileUri?: string;
   lineSyncedWordWaveEnabled: boolean;
 };
 
@@ -84,6 +86,12 @@ const createEllipsisLine = (startTimeMs: number, endTimeMs: number): LyricLine =
   endTimeMs,
   text: '. . .',
 });
+
+const lyricStorageLabel = (source?: string, lyricsFileUri?: string) => {
+  if (source?.startsWith('embedded_')) return 'Lyrics source · Embedded';
+  if (lyricsFileUri || source?.startsWith('local_')) return 'Lyrics source · Sidecar';
+  return undefined;
+};
 
 const createDisplayLyrics = (lyrics: LyricLine[], durationMs: number) => {
   const timedLines = lyrics
@@ -251,7 +259,7 @@ const WaveLyricCharacter = ({
       textShadowColor: interpolateColor(
         glow,
         [0, 1],
-        ['rgba(250,82,101,0)', 'rgba(250,82,101,0.62)'],
+        ['rgba(250,82,101,0)', 'rgba(228, 212, 214, 0.62)'],
       ),
       textShadowOffset: { width: 0, height: 0 },
       textShadowRadius: interpolate(glow, [0, 1], [0, 10]),
@@ -717,6 +725,8 @@ const PlayerLyricsView = ({
   scrollOffset,
   onSeek,
   lyricsAttribution,
+  lyricsSource,
+  lyricsFileUri,
   durationMs,
   lineSyncedWordWaveEnabled,
 }: PlayerLyricsListProps) => {
@@ -753,6 +763,7 @@ const PlayerLyricsView = ({
       ? null
       : line.endTimeMs ?? endTimeByStart.get(line.timeMs) ?? null);
   }, [durationMs, lyrics]);
+  const sourceLabel = lyricStorageLabel(lyricsSource, lyricsFileUri);
   const animatedScrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollOffset.value = event.contentOffset.y;
@@ -966,29 +977,31 @@ const PlayerLyricsView = ({
               />
             ),
           )}
-          {lyricsAttribution ? (
+          {lyricsAttribution || sourceLabel ? (
             <View style={{ alignItems: 'flex-start', marginTop: 18, paddingBottom: 10 }}>
-              {lyricsAttribution.providerUrl?.startsWith('https://') ? (
-                <TouchableOpacity
-                  accessibilityRole="link"
-                  accessibilityLabel={`Open lyrics provider ${lyricsAttribution.provider}`}
-                  onPress={() => {
-                    if (lyricsAttribution.providerUrl?.startsWith('https://')) {
-                      void Linking.openURL(lyricsAttribution.providerUrl).catch(() => undefined);
-                    }
-                  }}
-                  style={{ paddingVertical: 2 }}
-                >
-                  <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 18 }}>
+              {lyricsAttribution ? (
+                lyricsAttribution.providerUrl?.startsWith('https://') ? (
+                  <TouchableOpacity
+                    accessibilityRole="link"
+                    accessibilityLabel={`Open lyrics provider ${lyricsAttribution.provider}`}
+                    onPress={() => {
+                      if (lyricsAttribution.providerUrl?.startsWith('https://')) {
+                        void Linking.openURL(lyricsAttribution.providerUrl).catch(() => undefined);
+                      }
+                    }}
+                    style={{ paddingVertical: 2 }}
+                  >
+                    <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 18 }}>
+                      Lyrics from {lyricsAttribution.provider || 'unknown source'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 12, lineHeight: 18 }}>
                     Lyrics from {lyricsAttribution.provider || 'unknown source'}
                   </Text>
-                </TouchableOpacity>
-              ) : (
-                <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 12, lineHeight: 18 }}>
-                  Lyrics from {lyricsAttribution.provider || 'unknown source'}
-                </Text>
-              )}
-              {lyricsAttribution.uploader ? (
+                )
+              ) : null}
+              {lyricsAttribution?.uploader ? (
                 <TouchableOpacity
                   accessibilityRole="link"
                   accessibilityLabel={`Open lyrics contributor ${lyricsAttribution.uploader.username}`}
@@ -1004,7 +1017,7 @@ const PlayerLyricsView = ({
                   </Text>
                 </TouchableOpacity>
               ) : null}
-              {lyricsAttribution.maker ? (
+              {lyricsAttribution?.maker ? (
                 <TouchableOpacity
                   accessibilityRole="link"
                   accessibilityLabel={`Open lyrics maker ${lyricsAttribution.maker.username}`}
@@ -1019,6 +1032,11 @@ const PlayerLyricsView = ({
                     Made by {lyricsAttribution.maker.username}
                   </Text>
                 </TouchableOpacity>
+              ) : null}
+              {sourceLabel ? (
+                <Text style={{ color: 'rgba(255,255,255,0.42)', fontSize: 10, lineHeight: 14, letterSpacing: 0.15, marginTop: 6 }}>
+                  {sourceLabel}
+                </Text>
               ) : null}
             </View>
           ) : null}
@@ -1040,6 +1058,8 @@ const areLyricsListPropsEqual = (previous: PlayerLyricsListProps, next: PlayerLy
   previous.scrollGesture === next.scrollGesture &&
   previous.scrollOffset === next.scrollOffset &&
   previous.lyricsAttribution === next.lyricsAttribution &&
+  previous.lyricsSource === next.lyricsSource &&
+  previous.lyricsFileUri === next.lyricsFileUri &&
   previous.onSeek === next.onSeek;
 
 const PlayerLyricsList = React.memo(PlayerLyricsView, areLyricsListPropsEqual);
@@ -1076,6 +1096,8 @@ export const PlayerLyrics = React.memo(PlayerLyricsStatusView, (previous, next) 
   previous.scrollGesture === next.scrollGesture &&
   previous.scrollOffset === next.scrollOffset &&
   previous.lyricsAttribution === next.lyricsAttribution &&
+  previous.lyricsSource === next.lyricsSource &&
+  previous.lyricsFileUri === next.lyricsFileUri &&
   previous.lineSyncedWordWaveEnabled === next.lineSyncedWordWaveEnabled &&
   previous.onSeek === next.onSeek,
 );

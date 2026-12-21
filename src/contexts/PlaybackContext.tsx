@@ -11,13 +11,6 @@ type PlaybackActions = {
   hasActiveTrack: boolean;
   favoriteTracks: Track[];
   playlists: PlaylistSummary[];
-  spicyLyricsEnabled: boolean;
-  spicyLyricsConfigured: boolean;
-  setSpicyLyricsEnabled: (enabled: boolean) => void;
-  spicyLyricsAutoDownloadOverCellular: boolean;
-  setSpicyLyricsAutoDownloadOverCellular: (enabled: boolean) => void;
-  setSpicyLyricsApiKey: (key: string) => Promise<void>;
-  setSpicyLyricsIgnored: (trackId: string, ignored: boolean) => Promise<void>;
   lineSyncedWordWaveEnabled: boolean;
   setLineSyncedWordWaveEnabled: (enabled: boolean) => void;
   apiConnected: boolean;
@@ -33,6 +26,7 @@ type PlaybackActions = {
   loadPlaylistTracks: (playlistId: string) => Promise<Track[]>;
   checkTrackLyrics: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>;
   saveTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
+  saveCheckedTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
   saveSynchronizedTrack: (
     track: Track,
     preparedMp3Uri: string,
