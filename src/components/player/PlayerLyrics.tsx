@@ -2,7 +2,7 @@
 /* eslint-disable react-hooks/immutability */
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Linking, ScrollView, Text, TouchableOpacity, View, type TextLayoutEvent } from 'react-native';
+import { Linking, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import MaskedView from '@react-native-masked-view/masked-view';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GestureDetector, type NativeGesture } from 'react-native-gesture-handler';
@@ -19,6 +19,8 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withDelay,
+  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -49,6 +51,13 @@ type LyricLineItemProps = {
   line: LyricLine;
   index: number;
   active: boolean;
+  activeLineIndex: number;
+  activeLinePosition: SharedValue<number>;
+  scrollPosition: SharedValue<number>;
+  scrollTarget: SharedValue<number>;
+  scrollCascadeEnabled: SharedValue<boolean>;
+  scrollOffset: SharedValue<number>;
+  viewportHeight: number;
   currentTimeMs: number;
   lineEndTimeMs: number | null;
   lineSyncedWordWaveEnabled: boolean;
@@ -60,11 +69,14 @@ const LYRIC_FONT_SIZE = 22;
 const LYRIC_ACTIVE_COLOR = '#FA5265';
 const LYRIC_WAVE_LEAD_MS = 70;
 const LYRIC_GAP_ELLIPSIS_THRESHOLD_MS = 2_000;
-const isRightToLeftText = (text: string) => {
-  const firstStrongCharacter = text.match(/[\u0590-\u08FF]|[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/)?.[0];
-  return Boolean(firstStrongCharacter && /[\u0590-\u08FF]/.test(firstStrongCharacter));
-};
-
+const LYRIC_ACTIVE_HANDOFF_MS = 200;
+const LYRIC_ACTIVE_FOCUS_WIDTH = 0.55;
+const LYRIC_SCROLL_ANCHOR = 0.38;
+const LYRIC_SCROLL_SPRING = { stiffness: 170, damping: 23, mass: 1 };
+const LYRIC_ROW_SPRING = { stiffness: 210, damping: 22, mass: 1 };
+const LYRIC_ROW_STAGGER = 35;
+const LYRIC_ROW_STAGGER_MAX = 140;
+const LYRIC_ROW_LAG = 0.28;
 const wordEndTime = (words: LyricWord[], index: number, fallbackEndTimeMs: number | null) =>
   words[index].endTimeMs ?? words[index + 1]?.startTimeMs ?? fallbackEndTimeMs;
 
@@ -238,24 +250,33 @@ const WaveLyricCharacter = ({
   character,
   span,
   wavePosition,
+  waveActivation,
 }: {
   character: string;
   span: LyricWordSpan;
   wavePosition: SharedValue<number>;
+  waveActivation?: SharedValue<number>;
 }) => {
   const waveTextStyle = useAnimatedStyle(() => {
     const edge = wavePosition.value;
+    const activation = waveActivation?.value ?? 1;
     const width = Math.max(0.001, span.end - span.start);
     const center = (span.start + span.end) / 2;
     const fadeWidth = Math.max(0.018, width * 2.2);
     const fillPosition = Math.max(0, Math.min(1, 0.5 + (edge - center) / fadeWidth));
     const fill = fillPosition * fillPosition * (3 - 2 * fillPosition);
+    const fillStrength = fill * activation;
     const glowDistance = Math.abs(edge - center);
     const glowRadius = Math.max(0.012, width * 1.25);
-    const glow = Math.exp(-0.5 * Math.pow(glowDistance / glowRadius, 2));
+    const glow = Math.exp(-0.5 * Math.pow(glowDistance / glowRadius, 2)) * activation;
+    const baseAlpha = 1 - activation * 0.66;
 
     return {
-      color: interpolateColor(fill, [0, 1], ['rgba(255,255,255,0.34)', '#FFFFFF']),
+      color: interpolateColor(
+        fillStrength,
+        [0, 1],
+        [`rgba(255,255,255,${baseAlpha})`, '#FFFFFF'],
+      ),
       textShadowColor: interpolateColor(
         glow,
         [0, 1],
@@ -275,110 +296,32 @@ const WaveLyricWord = ({
   wavePosition,
   color,
   fontSize,
-  rightToLeft,
-  gapAfter,
+  waveActivation,
 }: {
   text: string;
   span: LyricWordSpan;
   wavePosition: SharedValue<number>;
   color: string;
   fontSize: number;
-  rightToLeft: boolean;
-  gapAfter: number;
+  waveActivation?: SharedValue<number>;
 }) => {
   const characterSpans = useMemo(() => getLyricCharacterSpans(text, span), [span, text]);
 
-  const lineWaveStyle = useAnimatedStyle(() => {
-    const distanceFromPeak = Math.abs(wavePosition.value - (span.start + span.end) / 2);
-    // Keep the crest broad so nearby words follow it as one continuous line wave.
-    const waveBody = Math.exp(-0.5 * Math.pow(distanceFromPeak / 0.38, 2));
-
-    return {
-      transform: [
-        { translateY: interpolate(waveBody, [0, 1], [0, -3.5]) },
-        { scale: interpolate(waveBody, [0, 1], [1, 1.06]) },
-      ],
-    };
-  });
-
   return (
-    <Animated.View
-      style={[
-        { flexShrink: 0, marginRight: rightToLeft ? 0 : gapAfter, marginLeft: rightToLeft ? gapAfter : 0 },
-        lineWaveStyle,
-      ]}
+    <Animated.Text
+      style={{ color, fontSize, lineHeight: 32, fontWeight: '700' }}
     >
-      <Animated.Text
-        style={{ color, fontSize, lineHeight: 32, fontWeight: '700' }}
-      >
-        {characterSpans.map(({ character, span: characterSpan }, index) => (
-          <WaveLyricCharacter
-            key={`character-${index}`}
-            character={character}
-            span={characterSpan}
-            wavePosition={wavePosition}
-          />
-        ))}
-      </Animated.Text>
-    </Animated.View>
+      {characterSpans.map(({ character, span: characterSpan }, index) => (
+        <WaveLyricCharacter
+          key={`character-${index}`}
+          character={character}
+          span={characterSpan}
+          wavePosition={wavePosition}
+          waveActivation={waveActivation}
+        />
+      ))}
+    </Animated.Text>
   );
-};
-
-type NativeLyricLineLayout = {
-  text: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-type PositionedLyricWord = {
-  word: LyricWord;
-  index: number;
-};
-
-type PositionedLyricRow = NativeLyricLineLayout & {
-  words: PositionedLyricWord[];
-  gap: number;
-};
-
-const getPositionedLyricRows = (
-  lines: NativeLyricLineLayout[],
-  words: LyricWord[],
-  measuredWordWidths: { text: string; width: number }[],
-): PositionedLyricRow[] | null => {
-  if (!lines.length || !words.length) return null;
-
-  let nextWordIndex = 0;
-  const rows: PositionedLyricRow[] = [];
-
-  for (const line of lines) {
-    const wordCount = line.text.trim().match(/\S+/gu)?.length ?? 0;
-    if (!wordCount) continue;
-
-    const rowWords = words.slice(nextWordIndex, nextWordIndex + wordCount);
-    if (rowWords.length !== wordCount) return null;
-
-    const measuredWidths = rowWords.map((word, offset) => {
-      const measurement = measuredWordWidths[nextWordIndex + offset];
-      return measurement?.text === word.text ? measurement.width : null;
-    });
-    if (measuredWidths.some((width) => width === null)) return null;
-
-    const totalWordWidth = measuredWidths.reduce<number>((total, width) => total + (width ?? 0), 0);
-    const gap = wordCount > 1
-      ? Math.max(0, (line.width - totalWordWidth) / (wordCount - 1))
-      : 0;
-
-    rows.push({
-      ...line,
-      words: rowWords.map((word, offset) => ({ word, index: nextWordIndex + offset })),
-      gap,
-    });
-    nextWordIndex += wordCount;
-  }
-
-  return nextWordIndex === words.length ? rows : null;
 };
 
 const lyricWordColor = (
@@ -388,7 +331,7 @@ const lyricWordColor = (
   quiet: boolean,
   endTimeMs: number | null,
 ) => {
-  if (!active) return quiet ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.52)';
+  if (!active) return '#FFFFFF';
   if (word.startTimeMs === null) return '#FFFFFF';
   if (currentTimeMs < word.startTimeMs) return quiet ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.34)';
   if (endTimeMs !== null && currentTimeMs >= endTimeMs) return quiet ? 'rgba(255,255,255,0.82)' : '#FFFFFF';
@@ -402,14 +345,10 @@ const renderVoiceWords = (
   active: boolean,
   quiet: boolean,
   fallbackEndTimeMs: number | null = null,
-  wavePosition?: SharedValue<number>,
   fontSize = LYRIC_FONT_SIZE,
-  rightToLeft = false,
 ) => {
   if (!words.length) return text;
   if (!words.some((word) => word.startTimeMs !== null)) return text;
-
-  const wordSpans = wavePosition ? getLyricWordSpans(words) : null;
 
   return words.map((word, wordIndex) => {
     const hasSyllableTiming = word.syllables?.some((syllable) => syllable.startTimeMs !== null);
@@ -440,38 +379,21 @@ const renderVoiceWords = (
           return (
             <Text
               key={`syllable-${wordIndex}-${syllableIndex}`}
-              style={wavePosition ? undefined : { color }}
+              style={{ color }}
             >
               {syllable.text}
             </Text>
           );
         })
-      : wavePosition
-        ? word.text
-        : <Text style={{ color: wordColor }}>{word.text}</Text>;
-    const nextStartsWithPunctuation = wordIndex < words.length - 1
-      && /^[,.;!?…%)\]}،؛؟]/.test(words[wordIndex + 1].text);
+      : <Text style={{ color: wordColor }}>{word.text}</Text>;
     const wordContents = (
       <>
-        {wavePosition ? null : wordIndex > 0 && !/^[,.;!?…%)\]}،؛؟]/.test(word.text) ? ' ' : ''}
+        {wordIndex > 0 && !/^[,.;!?…%)\]}،؛؟]/.test(word.text) ? ' ' : ''}
         {contents}
       </>
     );
     const wordStyle = { color: wordColor, fontSize };
-    return wavePosition && wordSpans
-      ? (
-        <WaveLyricWord
-          key={`word-${wordIndex}`}
-          text={word.text}
-          span={wordSpans[wordIndex]}
-          wavePosition={wavePosition}
-          color={wordColor}
-          fontSize={fontSize}
-          rightToLeft={rightToLeft}
-          gapAfter={wordIndex < words.length - 1 && !nextStartsWithPunctuation ? fontSize * 0.28 : 0}
-        />
-      )
-      : <Text key={`word-${wordIndex}`} style={wordStyle}>{wordContents}</Text>;
+    return <Text key={`word-${wordIndex}`} style={wordStyle}>{wordContents}</Text>;
   });
 };
 
@@ -480,16 +402,15 @@ const ActiveLeadLyrics = ({
   text,
   currentTimeMs,
   lineEndTimeMs,
+  waveActivation,
 }: {
   words: LyricWord[];
   text: string;
   currentTimeMs: number;
   lineEndTimeMs: number | null;
+  waveActivation: SharedValue<number>;
 }) => {
   const wordSpans = useMemo(() => getLyricWordSpans(words), [words]);
-  const rightToLeft = isRightToLeftText(text);
-  const [nativeLines, setNativeLines] = React.useState<NativeLyricLineLayout[]>([]);
-  const [measuredWordWidths, setMeasuredWordWidths] = React.useState<{ text: string; width: number }[]>([]);
   const wavePosition = useSharedValue(0);
   const previousPlaybackTime = useRef<number | null>(null);
   const targetWavePosition = lineWavePositionAt(
@@ -502,10 +423,9 @@ const ActiveLeadLyrics = ({
   useEffect(() => {
     const previousTime = previousPlaybackTime.current;
     const playbackDelta = previousTime === null ? 0 : Math.abs(currentTimeMs - previousTime);
-    const playbackJumped = previousTime !== null && playbackDelta > 350;
     cancelAnimation(wavePosition);
 
-    if (previousTime === null || playbackJumped) {
+    if (previousTime === null) {
       wavePosition.value = targetWavePosition;
     } else {
       wavePosition.value = withTiming(targetWavePosition, {
@@ -519,98 +439,47 @@ const ActiveLeadLyrics = ({
 
   useEffect(() => () => cancelAnimation(wavePosition), [wavePosition]);
 
-  const positionedRows = useMemo(
-    () => getPositionedLyricRows(nativeLines, words, measuredWordWidths),
-    [measuredWordWidths, nativeLines, words],
-  );
-  const handleTextLayout = useCallback((event: TextLayoutEvent) => {
-    const nextLines = event.nativeEvent.lines.map(({ text: lineText, x, y, width, height }) => ({
-      text: lineText,
-      x,
-      y,
-      width,
-      height,
-    }));
-    setNativeLines((previous) => {
-      if (previous.length === nextLines.length && previous.every((line, index) => {
-        const nextLine = nextLines[index];
-        return line.text === nextLine.text
-          && line.x === nextLine.x
-          && line.y === nextLine.y
-          && line.width === nextLine.width
-          && line.height === nextLine.height;
-      })) return previous;
-      return nextLines;
-    });
-  }, []);
-  const handleWordLayout = useCallback((index: number, wordText: string, width: number) => {
-    setMeasuredWordWidths((previous) => {
-      const measured = previous[index];
-      if (measured?.text === wordText && Math.abs(measured.width - width) < 0.1) return previous;
-      const next = previous.slice();
-      next[index] = { text: wordText, width };
-      return next;
-    });
-  }, []);
+  const lineWaveStyle = useAnimatedStyle(() => {
+    const activation = waveActivation.value;
+    const progress = Math.max(0, Math.min(1, wavePosition.value));
+    const parabolicLift = 4 * progress * (1 - progress) * activation;
+
+    return {
+      transform: [
+        { translateY: interpolate(parabolicLift, [0, 1], [0, -0.5]) },
+        { scale: 1 + activation * 0.01 + parabolicLift * 0.01 },
+      ],
+    };
+  }, [waveActivation, wavePosition]);
+
+  let textCursor = 0;
+  const inlineContent: React.ReactNode[] = [];
+  words.forEach((word, wordIndex) => {
+    const matchIndex = text.indexOf(word.text, textCursor);
+    if (matchIndex < 0) return;
+
+    if (matchIndex > textCursor) inlineContent.push(text.slice(textCursor, matchIndex));
+    inlineContent.push(
+      <WaveLyricWord
+        key={`wave-word-${wordIndex}`}
+        text={word.text}
+        span={wordSpans[wordIndex]}
+        wavePosition={wavePosition}
+        waveActivation={waveActivation}
+        color={lyricWordColor(word, currentTimeMs, true, false, wordEndTime(words, wordIndex, lineEndTimeMs))}
+        fontSize={LYRIC_FONT_SIZE}
+      />,
+    );
+    textCursor = matchIndex + word.text.length;
+  });
+  if (textCursor < text.length) inlineContent.push(text.slice(textCursor));
 
   return (
-    <View style={{ width: '100%', position: 'relative' }}>
-      {/* This native text remains the source of truth for wrapping and line height. */}
-      <Text
-        onTextLayout={handleTextLayout}
-        style={{
-          color: positionedRows ? 'transparent' : '#FFFFFF',
-          fontSize: LYRIC_FONT_SIZE,
-          lineHeight: 32,
-          fontWeight: '700',
-        }}
-      >
-        {text}
-      </Text>
-
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
-        {positionedRows?.map((row, rowIndex) => (
-          <View
-            key={`wave-row-${rowIndex}`}
-            style={{
-              position: 'absolute',
-              left: row.x,
-              top: row.y,
-              width: row.width,
-              height: row.height,
-              flexDirection: rightToLeft ? 'row-reverse' : 'row',
-              alignItems: 'flex-start',
-            }}
-          >
-            {row.words.map(({ word, index }, wordIndex) => (
-              <WaveLyricWord
-                key={`word-${index}`}
-                text={word.text}
-                span={wordSpans[index]}
-                wavePosition={wavePosition}
-                color={lyricWordColor(word, currentTimeMs, true, false, wordEndTime(words, index, lineEndTimeMs))}
-                fontSize={LYRIC_FONT_SIZE}
-                rightToLeft={rightToLeft}
-                gapAfter={wordIndex < row.words.length - 1 ? row.gap : 0}
-              />
-            ))}
-          </View>
-        ))}
-
-        <View style={{ position: 'absolute', left: 0, top: 0, opacity: 0, flexDirection: 'row', alignItems: 'flex-start' }}>
-          {words.map((word, index) => (
-            <Text
-              key={`measure-${index}-${word.text}`}
-              onLayout={(event) => handleWordLayout(index, word.text, event.nativeEvent.layout.width)}
-              numberOfLines={1}
-              style={{ flexShrink: 0, fontSize: LYRIC_FONT_SIZE, lineHeight: 32, fontWeight: '700' }}
-            >
-              {word.text}
-            </Text>
-          ))}
-        </View>
-      </View>
-    </View>
+    <Animated.Text
+      style={[{ color: '#FFFFFF', fontSize: LYRIC_FONT_SIZE, lineHeight: 32, fontWeight: '700' }, lineWaveStyle]}
+    >
+      {inlineContent}
+    </Animated.Text>
   );
 };
 
@@ -626,10 +495,10 @@ const BackgroundVoice = ({ voice, currentTimeMs, active }: {
       lineHeight: 20,
       fontWeight: '600',
       letterSpacing: 0.1,
-      color: active ? 'rgba(255,255,255,0.66)' : 'rgba(255,255,255,0.35)',
+      color: 'rgba(255,255,255,0.66)',
     }}
   >
-    {renderVoiceWords(voice.words ?? [], voice.text, currentTimeMs, active, true, null, undefined, 14)}
+    {renderVoiceWords(voice.words ?? [], voice.text, currentTimeMs, active, true, null, 14)}
   </Text>
 );
 
@@ -637,30 +506,103 @@ const LyricLineItem = React.memo(({
   line,
   index,
   active,
+  activeLineIndex,
+  activeLinePosition,
+  scrollPosition,
+  scrollTarget,
+  scrollCascadeEnabled,
+  scrollOffset,
+  viewportHeight,
   currentTimeMs,
   lineEndTimeMs,
   lineSyncedWordWaveEnabled,
   onSeek,
   onLineLayout,
 }: LyricLineItemProps) => {
+  const waveActivation = useSharedValue(0);
+  const lineLagPosition = useSharedValue(0);
+  const showActiveLead = activeLineIndex >= 0 && Math.abs(index - activeLineIndex) <= 2;
+  useEffect(() => {
+    waveActivation.value = withTiming(active ? 1 : 0, {
+      duration: LYRIC_ACTIVE_HANDOFF_MS,
+      easing: Easing.inOut(Easing.cubic),
+    });
+  }, [active, waveActivation]);
+
+  useAnimatedReaction(
+    () => ({
+      enabled: scrollCascadeEnabled.value,
+      target: scrollTarget.value,
+      activeIndex: activeLineIndex,
+    }),
+    (next, previous) => {
+      if (!next.enabled) {
+        lineLagPosition.value = scrollOffset.value;
+        return;
+      }
+
+      if (
+        previous?.enabled
+        && previous.target === next.target
+        && previous.activeIndex === next.activeIndex
+      ) return;
+
+      if (!previous?.enabled) lineLagPosition.value = scrollOffset.value;
+      cancelAnimation(lineLagPosition);
+
+      const distance = Math.abs(index - next.activeIndex);
+      const along = Math.min(1, distance / 4);
+      const frequency = 1 - 0.35 * along;
+      const delay = Math.min(LYRIC_ROW_STAGGER_MAX, distance * LYRIC_ROW_STAGGER);
+      lineLagPosition.value = withDelay(
+        delay,
+        withSpring(next.target, {
+          stiffness: LYRIC_ROW_SPRING.stiffness * frequency * frequency,
+          damping: LYRIC_ROW_SPRING.damping * frequency,
+          mass: LYRIC_ROW_SPRING.mass,
+        }),
+      );
+    },
+    [activeLineIndex, index, lineLagPosition, scrollCascadeEnabled, scrollOffset, scrollTarget],
+  );
+
+  const lineEmphasisStyle = useAnimatedStyle(() => {
+    const distance = Math.abs(activeLinePosition.value - index);
+    const focus = Math.exp(-0.5 * Math.pow(distance / LYRIC_ACTIVE_FOCUS_WIDTH, 2));
+    const maxLag = viewportHeight * LYRIC_ROW_LAG;
+    const lag = scrollCascadeEnabled.value && index !== activeLineIndex
+      ? Math.max(-maxLag, Math.min(maxLag, scrollPosition.value - lineLagPosition.value))
+      : 0;
+
+    return {
+      opacity: interpolate(focus, [0, 1], [0.52, 1]),
+      // Keep the row's spring cascade as translation; the active text node
+      // handles the single, shared karaoke magnification transform.
+      transform: [{ translateY: lag }],
+    };
+  }, [activeLineIndex, activeLinePosition, index, lineLagPosition, scrollCascadeEnabled, scrollPosition, viewportHeight]);
   const hasWordTiming = Boolean(line.words?.some((word) => word.startTimeMs !== null));
   const lineWaveWords = useMemo(() => (
-    active && lineSyncedWordWaveEnabled && !hasWordTiming && line.timeMs !== null
+    activeLineIndex >= 0
+      && Math.abs(index - activeLineIndex) <= 2
+      && lineSyncedWordWaveEnabled
+      && !hasWordTiming
+      && line.timeMs !== null
       ? createLineWaveWords(line.text, line.timeMs, lineEndTimeMs)
       : []
-  ), [active, hasWordTiming, line.text, line.timeMs, lineEndTimeMs, lineSyncedWordWaveEnabled]);
+  ), [activeLineIndex, hasWordTiming, index, line.text, line.timeMs, lineEndTimeMs, lineSyncedWordWaveEnabled]);
   const activeWaveWords = hasWordTiming ? line.words! : lineWaveWords;
-  const mainText = hasWordTiming && !active
+  const mainText = hasWordTiming && !showActiveLead
     ? renderVoiceWords(line.words!, line.text, currentTimeMs, false, false, lineEndTimeMs)
     : line.text;
 
   return (
-    <View
+    <Animated.View
       onLayout={(event) => {
         const { y, height } = event.nativeEvent.layout;
         onLineLayout(index, y, height);
       }}
-      style={{ marginBottom: line.background?.length ? 16 : 12 }}
+      style={[{ marginBottom: line.background?.length ? 16 : 12 }, lineEmphasisStyle]}
     >
       <TouchableOpacity
         disabled={line.timeMs === null}
@@ -672,17 +614,18 @@ const LyricLineItem = React.memo(({
         accessibilityLabel={line.timeMs === null ? line.text : `Seek to ${line.text}`}
         style={{ alignSelf: 'stretch' }}
       >
-        {active && activeWaveWords.length > 0 ? (
+        {showActiveLead && activeWaveWords.length > 0 ? (
           <ActiveLeadLyrics
             words={activeWaveWords}
             text={line.text}
             currentTimeMs={currentTimeMs}
             lineEndTimeMs={lineEndTimeMs}
+            waveActivation={waveActivation}
           />
         ) : (
           <Text
             style={{
-              color: active ? '#FFFFFF' : 'rgba(255,255,255,0.52)',
+              color: '#FFFFFF',
               fontSize: LYRIC_FONT_SIZE,
               lineHeight: 32,
               fontWeight: '700',
@@ -700,12 +643,13 @@ const LyricLineItem = React.memo(({
           />
         ))}
       </TouchableOpacity>
-    </View>
+    </Animated.View>
   );
 }, (previous, next) => (
   previous.line === next.line
   && previous.index === next.index
   && previous.active === next.active
+  && previous.activeLineIndex === next.activeLineIndex
   && previous.lineEndTimeMs === next.lineEndTimeMs
   && previous.lineSyncedWordWaveEnabled === next.lineSyncedWordWaveEnabled
   && (!next.active || previous.currentTimeMs === next.currentTimeMs)
@@ -732,6 +676,7 @@ const PlayerLyricsView = ({
 }: PlayerLyricsListProps) => {
   const scrollRef = useAnimatedRef<ScrollView>();
   const lineLayouts = useRef(new Map<number, { y: number; height: number }>());
+  const contentHeight = useRef(0);
   const activeLineRef = useRef(activeLineIndex);
   const viewportHeightRef = useRef(viewportHeight);
   const hasCenteredInitialLine = useRef(false);
@@ -741,10 +686,12 @@ const PlayerLyricsView = ({
   const autoScrollFrame = useRef<number | null>(null);
   const scrollAnimationFrame = useRef<number | null>(null);
   const recenterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scrollAnimationProgress = useSharedValue(1);
-  const scrollAnimationStartY = useSharedValue(0);
-  const scrollAnimationTargetY = useSharedValue(0);
+  const scrollAnimationY = useSharedValue(0);
+  const scrollTargetY = useSharedValue(0);
   const scrollAnimationEnabled = useSharedValue(false);
+  const scrollCascadeEnabled = useSharedValue(false);
+  const activeLinePosition = useSharedValue(activeLineIndex);
+  const previousLineMotion = useRef({ activeLineIndex, currentTimeMs });
   const lineEndTimesByIndex = useMemo(() => {
     const timedStarts = [...new Set(
       lyrics.flatMap((line) => line.timeMs === null ? [] : [line.timeMs]),
@@ -771,16 +718,30 @@ const PlayerLyricsView = ({
   });
   useDerivedValue(() => {
     if (!scrollAnimationEnabled.value) return;
-
-    const progress = scrollAnimationProgress.value;
-    const y = scrollAnimationStartY.value
-      + (scrollAnimationTargetY.value - scrollAnimationStartY.value) * progress;
-    scrollTo(scrollRef, 0, y, false);
+    scrollTo(scrollRef, 0, scrollAnimationY.value, false);
   });
   useEffect(() => {
     activeLineRef.current = activeLineIndex;
     viewportHeightRef.current = viewportHeight;
   }, [activeLineIndex, viewportHeight]);
+
+  useEffect(() => {
+    const previous = previousLineMotion.current;
+    previousLineMotion.current = { activeLineIndex, currentTimeMs };
+    if (previous.activeLineIndex === activeLineIndex) return;
+
+    const playbackJumped = Math.abs(currentTimeMs - previous.currentTimeMs) > 1_500;
+
+    if (activeLineIndex < 0 || previous.activeLineIndex < 0 || playbackJumped) {
+      activeLinePosition.value = activeLineIndex;
+      return;
+    }
+
+    activeLinePosition.value = withTiming(activeLineIndex, {
+      duration: LYRIC_ACTIVE_HANDOFF_MS,
+      easing: Easing.inOut(Easing.cubic),
+    });
+  }, [activeLineIndex, activeLinePosition, currentTimeMs]);
 
   const clearRecenterTimer = useCallback(() => {
     if (recenterTimer.current) {
@@ -790,46 +751,48 @@ const PlayerLyricsView = ({
   }, []);
 
   const stopScrollAnimation = useCallback(() => {
-    cancelAnimation(scrollAnimationProgress);
+    cancelAnimation(scrollAnimationY);
+    scrollCascadeEnabled.value = false;
     scrollAnimationEnabled.value = false;
     if (scrollAnimationFrame.current !== null) {
       cancelAnimationFrame(scrollAnimationFrame.current);
       scrollAnimationFrame.current = null;
     }
-  }, [scrollAnimationEnabled, scrollAnimationProgress]);
+  }, [scrollAnimationEnabled, scrollAnimationY, scrollCascadeEnabled]);
 
   const centerLine = useCallback((lineIndex: number, animated: boolean) => {
     const layout = lineLayouts.current.get(lineIndex);
     const visibleHeight = viewportHeightRef.current;
     if (!layout || lineIndex < 0 || visibleHeight <= 0) return;
 
-    const targetY = Math.max(0, layout.y + layout.height / 2 - visibleHeight / 2);
+    const maxScrollY = Math.max(0, contentHeight.current - visibleHeight);
+    const targetY = Math.min(
+      maxScrollY,
+      Math.max(0, layout.y - visibleHeight * LYRIC_SCROLL_ANCHOR),
+    );
     stopScrollAnimation();
 
     if (!animated) {
-      scrollAnimationStartY.value = targetY;
-      scrollAnimationTargetY.value = targetY;
-      scrollAnimationProgress.value = 1;
+      scrollAnimationY.value = targetY;
+      scrollTargetY.value = targetY;
+      scrollCascadeEnabled.value = false;
       scrollAnimationEnabled.value = true;
       return;
     }
 
-    scrollAnimationStartY.value = scrollOffset.value;
-    scrollAnimationTargetY.value = targetY;
-    scrollAnimationProgress.value = 0;
+    scrollAnimationY.value = scrollOffset.value;
+    scrollTargetY.value = targetY;
+    scrollCascadeEnabled.value = true;
     scrollAnimationEnabled.value = true;
     scrollAnimationFrame.current = requestAnimationFrame(() => {
       scrollAnimationFrame.current = null;
-      scrollAnimationProgress.value = withTiming(1, {
-        duration: 520,
-        easing: Easing.inOut(Easing.cubic),
-      });
+      scrollAnimationY.value = withSpring(targetY, LYRIC_SCROLL_SPRING);
     });
   }, [
     scrollAnimationEnabled,
-    scrollAnimationProgress,
-    scrollAnimationStartY,
-    scrollAnimationTargetY,
+    scrollAnimationY,
+    scrollCascadeEnabled,
+    scrollTargetY,
     scrollOffset,
     stopScrollAnimation,
   ]);
@@ -843,6 +806,20 @@ const PlayerLyricsView = ({
       }
     });
   }, [centerLine]);
+
+  const handleContentSizeChange = useCallback((_: number, height: number) => {
+    const changed = Math.abs(contentHeight.current - height) > 0.5;
+    contentHeight.current = height;
+    if (
+      changed
+      && hasCenteredInitialLine.current
+      && activeLineRef.current >= 0
+      && !pauseAutoScrollRef.current
+      && !isManuallyScrolling.current
+    ) {
+      scheduleCenterLine(activeLineRef.current);
+    }
+  }, [scheduleCenterLine]);
 
   const handleLineLayout = useCallback((lineIndex: number, y: number, height: number) => {
     lineLayouts.current.set(lineIndex, { y, height });
@@ -940,11 +917,13 @@ const PlayerLyricsView = ({
           ref={scrollRef}
           style={{ flex: 1 }}
           contentContainerStyle={{
-            paddingVertical: Math.max(0, viewportHeight / 2),
+            paddingTop: Math.max(0, viewportHeight * LYRIC_SCROLL_ANCHOR),
+            paddingBottom: Math.max(0, viewportHeight * (1 - LYRIC_SCROLL_ANCHOR)),
             paddingHorizontal: 12,
           }}
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
+          onContentSizeChange={handleContentSizeChange}
           onScroll={animatedScrollHandler}
           onScrollBeginDrag={() => {
             if (pauseAutoScrollRef.current) return;
@@ -969,6 +948,13 @@ const PlayerLyricsView = ({
                 line={line}
                 index={index}
                 active={index === activeLineIndex}
+                activeLineIndex={activeLineIndex}
+                activeLinePosition={activeLinePosition}
+                scrollPosition={scrollAnimationY}
+                scrollTarget={scrollTargetY}
+                scrollCascadeEnabled={scrollCascadeEnabled}
+                scrollOffset={scrollOffset}
+                viewportHeight={viewportHeight}
                 currentTimeMs={currentTimeMs}
                 lineEndTimeMs={lineEndTimesByIndex[index]}
                 lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
