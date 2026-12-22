@@ -46,6 +46,8 @@ const activeLineMagnificationEnabledPreferenceKey = 'musiqapp-active-line-magnif
 const activeLineMagnificationStrengthPreferenceKey = 'musiqapp-active-line-magnification-strength';
 const legacyActiveLineMagnificationEnabledPreferenceKey = 'musiqapp-active-word-magnification-enabled';
 const legacyActiveLineMagnificationStrengthPreferenceKey = 'musiqapp-active-word-magnification-strength';
+const lyricsFontSizePreferenceKey = 'musiqapp-lyrics-font-size';
+const lyricsFontFamilyPreferenceKey = 'musiqapp-lyrics-font-family';
 type PlaybackCounts = Record<string, number>;
 
 function TabFocusTransition({ children }: { children: ReactNode }) {
@@ -287,6 +289,9 @@ function AppContent() {
   const [activeLineMagnificationEnabled, setActiveLineMagnificationEnabledState] = useState(true);
   const [activeLineMagnificationStrength, setActiveLineMagnificationStrengthState] = useState(100);
   const activeLineMagnificationSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lyricsFontSize, setLyricsFontSizeState] = useState(27);
+  const [lyricsFontFamily, setLyricsFontFamilyState] = useState('system-default');
+  const lyricsFontSizeSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lyricsLoadingTrackId, setLyricsLoadingTrackId] = useState<string | null>(null);
   const [isLoadingTracks, setIsLoadingTracks] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -676,6 +681,19 @@ function AppContent() {
       void SecureStore.setItemAsync(activeLineMagnificationStrengthPreferenceKey, String(normalizedStrength)).catch(() => undefined);
     }, 250);
   }, [activeLineMagnificationSaveTimer]);
+  const setLyricsFontSize = useCallback((size: number) => {
+    const normalizedSize = Math.round(Math.max(18, Math.min(42, size)));
+    setLyricsFontSizeState(normalizedSize);
+    if (lyricsFontSizeSaveTimer.current) clearTimeout(lyricsFontSizeSaveTimer.current);
+    lyricsFontSizeSaveTimer.current = setTimeout(() => {
+      lyricsFontSizeSaveTimer.current = null;
+      void SecureStore.setItemAsync(lyricsFontSizePreferenceKey, String(normalizedSize)).catch(() => undefined);
+    }, 250);
+  }, [lyricsFontSizeSaveTimer]);
+  const setLyricsFontFamily = useCallback((family: string) => {
+    setLyricsFontFamilyState(family);
+    void SecureStore.setItemAsync(lyricsFontFamilyPreferenceKey, family).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     // Register the widget layout as soon as the app starts. Keep this independent
@@ -706,7 +724,9 @@ function AppContent() {
       SecureStore.getItemAsync(activeLineMagnificationStrengthPreferenceKey).catch(() => null),
       SecureStore.getItemAsync(legacyActiveLineMagnificationEnabledPreferenceKey).catch(() => null),
       SecureStore.getItemAsync(legacyActiveLineMagnificationStrengthPreferenceKey).catch(() => null),
-    ]).then(([savedTracks, savedPlayCounts, lineSyncedWordWavePreference, lyricCascadeEnabledPreference, lyricCascadeStrengthPreference, activeLineMagnificationEnabledPreference, activeLineMagnificationStrengthPreference, legacyActiveLineMagnificationEnabledPreference, legacyActiveLineMagnificationStrengthPreference]) => {
+      SecureStore.getItemAsync(lyricsFontSizePreferenceKey).catch(() => null),
+      SecureStore.getItemAsync(lyricsFontFamilyPreferenceKey).catch(() => null),
+    ]).then(([savedTracks, savedPlayCounts, lineSyncedWordWavePreference, lyricCascadeEnabledPreference, lyricCascadeStrengthPreference, activeLineMagnificationEnabledPreference, activeLineMagnificationStrengthPreference, legacyActiveLineMagnificationEnabledPreference, legacyActiveLineMagnificationStrengthPreference, savedLyricsFontSizePreference, savedLyricsFontFamilyPreference]) => {
       if (!mounted) return;
       setLineSyncedWordWaveEnabledState(lineSyncedWordWavePreference !== 'false');
       setLyricCascadeEnabledState(lyricCascadeEnabledPreference !== 'false');
@@ -723,6 +743,11 @@ function AppContent() {
       if (savedLineMagnificationStrength !== null && Number.isFinite(savedMagnificationStrength)) {
         setActiveLineMagnificationStrengthState(Math.round(Math.max(0, Math.min(100, savedMagnificationStrength))));
       }
+      const savedLyricsFontSize = Number(savedLyricsFontSizePreference);
+      if (savedLyricsFontSizePreference !== null && Number.isFinite(savedLyricsFontSize)) {
+        setLyricsFontSizeState(Math.round(Math.max(18, Math.min(42, savedLyricsFontSize))));
+      }
+      if (savedLyricsFontFamilyPreference) setLyricsFontFamilyState(savedLyricsFontFamilyPreference);
       playCountsRef.current = savedPlayCounts;
       setPlayCounts(savedPlayCounts);
       downloadsRef.current = savedTracks;
@@ -1831,6 +1856,10 @@ function AppContent() {
     setActiveLineMagnificationEnabled,
     activeLineMagnificationStrength,
     setActiveLineMagnificationStrength,
+    lyricsFontSize,
+    setLyricsFontSize,
+    lyricsFontFamily,
+    setLyricsFontFamily,
     apiConnected,
     apiInitializing,
     isLoadingTracks,
@@ -1889,6 +1918,10 @@ function AppContent() {
     setActiveLineMagnificationEnabled,
     activeLineMagnificationStrength,
     setActiveLineMagnificationStrength,
+    lyricsFontSize,
+    setLyricsFontSize,
+    lyricsFontFamily,
+    setLyricsFontFamily,
     favoriteTracks,
     checkTrackLyrics,
     saveCheckedTrackLyrics,
@@ -1993,6 +2026,8 @@ function AppContent() {
                 lyricCascadeStrength={lyricCascadeStrength}
                 activeLineMagnificationEnabled={activeLineMagnificationEnabled}
                 activeLineMagnificationStrength={activeLineMagnificationStrength}
+                lyricsFontSize={lyricsFontSize}
+                lyricsFontFamily={lyricsFontFamily}
                 isFavorite={Boolean(activeTrack.isFavorite)}
                 isPlaying={playerIsPlaying}
                 durationSeconds={playerDuration || activeTrack.durationSeconds || 0}

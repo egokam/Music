@@ -21,6 +21,10 @@ type PlaybackActions = {
   setActiveLineMagnificationEnabled: (enabled: boolean) => void;
   activeLineMagnificationStrength: number;
   setActiveLineMagnificationStrength: (strength: number) => void;
+  lyricsFontSize: number;
+  setLyricsFontSize: (size: number) => void;
+  lyricsFontFamily: string;
+  setLyricsFontFamily: (family: string) => void;
   apiConnected: boolean;
   apiInitializing: boolean;
   isLoadingTracks: boolean;

@@ -28,6 +28,7 @@ type LyricsTextStyleProps = {
   activeTint: string;
   tintOpacity: number;
   baseSize: number;
+  lineHeight?: number;
   lineSettle: number;
   visibleKaraoke: boolean;
   rightToLeft: boolean;
@@ -47,6 +48,42 @@ type PlayerLyricsTextProps = LyricsTextStyleProps & {
 function clamp(value: number, low: number, high: number) {
   'worklet';
   return Math.max(low, Math.min(high, value));
+}
+
+function cubicBezierEase(value: number, x1: number, y1: number, x2: number, y2: number) {
+  'worklet';
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+
+  let low = 0;
+  let high = 1;
+  let parameter = value;
+  for (let iteration = 0; iteration < 16; iteration += 1) {
+    const inverse = 1 - parameter;
+    const x = 3 * inverse * inverse * parameter * x1
+      + 3 * inverse * parameter * parameter * x2
+      + parameter * parameter * parameter;
+    if (x < value) low = parameter;
+    else high = parameter;
+    parameter = (low + high) / 2;
+  }
+
+  const inverse = 1 - parameter;
+  return 3 * inverse * inverse * parameter * y1
+    + 3 * inverse * parameter * parameter * y2
+    + parameter * parameter * parameter;
+}
+
+function activeLinePulseEnvelope(progress: number) {
+  'worklet';
+  const normalized = clamp(progress, 0, 1);
+  if (normalized <= 0.5) {
+    // Reference Curve 1: cubic-bezier(0.31, 0, 0.31, 1).
+    return cubicBezierEase(normalized * 2, 0.31, 0, 0.31, 1);
+  }
+
+  // Reference Curve 2: pulse falls from full size using cubic-bezier(0.37, 0, 1, 0).
+  return 1 - cubicBezierEase((normalized - 0.5) * 2, 0.37, 0, 1, 0);
 }
 
 const LyricsGlyph = memo(({
@@ -148,6 +185,7 @@ export const PlayerLyricsText = memo(({
   activeTint,
   tintOpacity,
   baseSize,
+  lineHeight: requestedLineHeight,
   lineSettle,
   visibleKaraoke,
   rightToLeft,
@@ -173,8 +211,8 @@ export const PlayerLyricsText = memo(({
   const playbackDelta = previous === null ? 0 : Math.abs(positionMs - previous);
   const effectDurationMs = playbackDelta === 0 || playbackDelta > 1_500
     ? 0
-    : Math.max(30, Math.min(120, playbackDelta));
-  const lineHeight = BASE_VERSE_SIZE * VERSE_LINE_HEIGHT;
+    : Math.max(1, Math.min(80, playbackDelta));
+  const lineHeight = requestedLineHeight ?? baseSize * VERSE_LINE_HEIGHT;
   const frames = useMemo(() => createLyricsTextFrames(line, data, {
     positionMs,
     visibleKaraoke,
@@ -189,7 +227,7 @@ export const PlayerLyricsText = memo(({
   const rootStyle = useAnimatedStyle(() => {
     const lineActivation = activation ? clamp(activation.value, 0, 1) : 1;
     const pulse = linePulseStrength > 0
-      ? Math.sin(Math.PI * clamp(pulsePosition.value, 0, 1)) * linePulseStrength / 100 * lineActivation
+      ? activeLinePulseEnvelope(pulsePosition.value) * linePulseStrength / 100 * lineActivation
       : 0;
 
     return {
@@ -210,7 +248,7 @@ export const PlayerLyricsText = memo(({
       wavePosition.value = targetPosition;
       pulsePosition.value = targetPulsePosition;
     } else {
-      const duration = Math.max(40, Math.min(240, delta));
+      const duration = Math.max(1, Math.min(120, delta));
       wavePosition.value = withTiming(targetPosition, { duration, easing: Easing.linear });
       pulsePosition.value = withTiming(targetPulsePosition, { duration, easing: Easing.linear });
     }
@@ -248,7 +286,7 @@ export const PlayerLyricsText = memo(({
           wavePosition={wavePosition}
           characterCount={frames.length}
           glow={animateLetters ? frame.glow : 0}
-          shadowRadius={frame.shadowRadius}
+          shadowRadius={frame.shadowRadius * (baseSize / BASE_VERSE_SIZE)}
           effectDurationMs={effectDurationMs}
           fontSize={baseSize}
           lineHeight={lineHeight}

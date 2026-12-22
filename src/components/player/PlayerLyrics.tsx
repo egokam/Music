@@ -58,10 +58,13 @@ type PlayerLyricsProps = {
   lyricCascadeStrength: number;
   activeLineMagnificationEnabled: boolean;
   activeLineMagnificationStrength: number;
+  lyricsFontSize: number;
+  lyricsFontFamily: string;
 };
 
 type PlayerLyricsListProps = PlayerLyricsProps & {
   activeLineIndex: number;
+  scrollLineIndex: number;
   currentTimeMs: number;
   durationMs: number;
 };
@@ -71,6 +74,7 @@ type LyricLineItemProps = {
   index: number;
   active: boolean;
   activeLineIndex: number;
+  scrollLineIndex: number;
   activeLinePosition: SharedValue<number>;
   scrollPosition: SharedValue<number>;
   scrollTarget: SharedValue<number>;
@@ -86,13 +90,17 @@ type LyricLineItemProps = {
   lyricCascadeStrength: number;
   activeLineMagnificationEnabled: boolean;
   activeLineMagnificationStrength: number;
+  lyricsFontSize: number;
+  lyricsFontFamily: string;
   onSeek: (seconds: number) => void;
   onLineLayout: (index: number, y: number, height: number) => void;
 };
 
 const LYRIC_GAP_ELLIPSIS_THRESHOLD_MS = 2_000;
 const LYRIC_ACTIVE_HANDOFF_MS = 200;
-const LYRIC_PRESENTATION_LEAD_MS = PLAYER_STATUS_UPDATE_INTERVAL_MS;
+const LYRIC_PRESENTATION_LEAD_MS = PLAYER_STATUS_UPDATE_INTERVAL_MS + 100;
+// Start centering and the row cascade just ahead of the active-line handoff.
+const LYRIC_SCROLL_LEAD_MS = 100;
 const LYRIC_LINE_SETTLE_MS = 110;
 const LYRIC_ACTIVE_FOCUS_WIDTH = 0.55;
 const LYRIC_SCROLL_ANCHOR = 0.38;
@@ -195,6 +203,7 @@ const LyricLineItem = React.memo(({
   index,
   active,
   activeLineIndex,
+  scrollLineIndex,
   activeLinePosition,
   scrollPosition,
   scrollTarget,
@@ -208,6 +217,8 @@ const LyricLineItem = React.memo(({
   lyricCascadeStrength,
   activeLineMagnificationEnabled,
   activeLineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
   textPace,
   lyricFontLoaded,
   onSeek,
@@ -226,7 +237,7 @@ const LyricLineItem = React.memo(({
       enabled: scrollCascadeEnabled.value && lyricCascadeEnabled && lyricCascadeStrength > 0,
       strength: Math.max(0, Math.min(100, lyricCascadeStrength)) / 100,
       target: scrollTarget.value,
-      activeIndex: activeLineIndex,
+      activeIndex: scrollLineIndex,
     }),
     (next, previous) => {
       if (!next.enabled) {
@@ -257,7 +268,7 @@ const LyricLineItem = React.memo(({
         }),
       );
     },
-    [activeLineIndex, index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollOffset, scrollTarget],
+    [index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollLineIndex, scrollOffset, scrollTarget],
   );
 
   const lineEmphasisStyle = useAnimatedStyle(() => {
@@ -265,7 +276,7 @@ const LyricLineItem = React.memo(({
     const focus = Math.exp(-0.5 * Math.pow(distance / LYRIC_ACTIVE_FOCUS_WIDTH, 2));
     const strength = Math.max(0, Math.min(100, lyricCascadeStrength)) / 100;
     const maxLag = viewportHeight * LYRIC_ROW_LAG * strength;
-    const lag = lyricCascadeEnabled && scrollCascadeEnabled.value && index !== activeLineIndex
+    const lag = lyricCascadeEnabled && scrollCascadeEnabled.value && index !== scrollLineIndex
       ? Math.max(-maxLag, Math.min(maxLag, scrollPosition.value - lineLagPosition.value))
       : 0;
     return {
@@ -274,7 +285,7 @@ const LyricLineItem = React.memo(({
       // shared pulse transform to the full active lyric line.
       transform: [{ translateY: lag }],
     };
-  }, [activeLineIndex, activeLinePosition, index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollPosition, viewportHeight]);
+  }, [activeLinePosition, index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollLineIndex, scrollPosition, viewportHeight]);
   const timedLine = useMemo(() => toTimedLine(line, index, lineEndTimeMs), [index, line, lineEndTimeMs]);
   const hasWordTiming = Boolean(timedLine.words?.some((word) => word.startMs !== undefined));
   const hasLineWave = !hasWordTiming && timedLine.endMs !== undefined;
@@ -293,12 +304,18 @@ const LyricLineItem = React.memo(({
     ? 1
     : 1 - easeOutCubic(progressBetween(lineEnd, lineEnd + LYRIC_LINE_SETTLE_MS, currentTimeMs));
   const rightToLeft = readsRightToLeft(line.text);
+  const lyricsLineHeight = lyricsFontSize * (36.25 / 27);
+  const animatedLyricsLineHeight = lyricsLineHeight;
+  const backgroundFontSize = lyricsFontSize * (14.175 / 27);
+  const resolvedLyricsFontFamily = lyricsFontFamily === 'musiqapp-inter'
+    ? lyricFontLoaded ? 'LyricsInter' : undefined
+    : lyricsFontFamily === 'system-default' ? undefined : lyricsFontFamily;
   const lyricTextStyle = {
     color: baseTint,
-    fontFamily: lyricFontLoaded ? 'LyricsInter' : undefined,
-    fontSize: 27,
+    fontFamily: resolvedLyricsFontFamily,
+    fontSize: lyricsFontSize,
     fontWeight: '600' as const,
-    lineHeight: 36.25,
+    lineHeight: lyricsLineHeight,
     writingDirection: rightToLeft ? 'rtl' as const : 'ltr' as const,
     textAlign: rightToLeft ? 'right' as const : 'left' as const,
     includeFontPadding: false,
@@ -330,14 +347,15 @@ const LyricLineItem = React.memo(({
             baseTint={baseTint}
             activeTint={activeTint}
             tintOpacity={tintOpacity}
-            baseSize={27}
+            baseSize={lyricsFontSize}
+            lineHeight={animatedLyricsLineHeight}
             lineSettle={lineSettle}
             visibleKaraoke={visibleKaraoke}
             rightToLeft={rightToLeft}
             alignRight={rightToLeft}
             animateLetters={hasWordTiming}
             linePulseStrength={activeLineMagnificationEnabled ? activeLineMagnificationStrength : 0}
-            fontFamily={lyricFontLoaded ? 'LyricsInter' : undefined}
+            fontFamily={resolvedLyricsFontFamily}
             activation={textActivation}
           />
         ) : (
@@ -368,10 +386,10 @@ const LyricLineItem = React.memo(({
             : voiceActive ? QUIET_LYRIC_COLOR : voiceBaseTint;
           const voiceStyle = {
             color: voiceBaseTint,
-            fontFamily: lyricFontLoaded ? 'LyricsInter' : undefined,
-            fontSize: 14.175,
+            fontFamily: resolvedLyricsFontFamily,
+            fontSize: backgroundFontSize,
             fontWeight: '600' as const,
-            lineHeight: 36.25,
+            lineHeight: lyricsLineHeight,
             writingDirection: readsRightToLeft(voice.text) ? 'rtl' as const : 'ltr' as const,
             textAlign: rightToLeft ? 'right' as const : 'left' as const,
             includeFontPadding: false,
@@ -387,14 +405,15 @@ const LyricLineItem = React.memo(({
               baseTint={voiceBaseTint}
               activeTint={voiceTint}
               tintOpacity={primaryKaraokeOpacity(voiceLine, voiceActive, currentTimeMs)}
-              baseSize={14.175}
+              baseSize={backgroundFontSize}
+              lineHeight={animatedLyricsLineHeight}
               lineSettle={1}
               visibleKaraoke={voiceVisibleKaraoke}
               rightToLeft={readsRightToLeft(voice.text)}
               alignRight={rightToLeft}
               animateLetters={false}
               linePulseStrength={0}
-              fontFamily={lyricFontLoaded ? 'LyricsInter' : undefined}
+              fontFamily={resolvedLyricsFontFamily}
               activation={textActivation}
             />
           ) : (
@@ -409,6 +428,7 @@ const LyricLineItem = React.memo(({
   && previous.index === next.index
   && previous.active === next.active
   && previous.activeLineIndex === next.activeLineIndex
+  && previous.scrollLineIndex === next.scrollLineIndex
   && previous.lineEndTimeMs === next.lineEndTimeMs
   && previous.textPace === next.textPace
   && previous.lyricFontLoaded === next.lyricFontLoaded
@@ -417,6 +437,8 @@ const LyricLineItem = React.memo(({
   && previous.lyricCascadeStrength === next.lyricCascadeStrength
   && previous.activeLineMagnificationEnabled === next.activeLineMagnificationEnabled
   && previous.activeLineMagnificationStrength === next.activeLineMagnificationStrength
+  && previous.lyricsFontSize === next.lyricsFontSize
+  && previous.lyricsFontFamily === next.lyricsFontFamily
   && (!(next.active || (next.activeLineIndex >= 0 && Math.abs(next.index - next.activeLineIndex) <= 1))
     || previous.currentTimeMs === next.currentTimeMs)
   && previous.onSeek === next.onSeek
@@ -428,6 +450,7 @@ const PlayerLyricsView = ({
   trackId,
   lyrics,
   activeLineIndex,
+  scrollLineIndex,
   currentTimeMs,
   pauseAutoScroll,
   viewportHeight,
@@ -443,6 +466,8 @@ const PlayerLyricsView = ({
   lyricCascadeStrength,
   activeLineMagnificationEnabled,
   activeLineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
 }: PlayerLyricsListProps) => {
   const [lyricFontLoaded] = useFonts({
     LyricsInter: require('../../../lyrics/assets/fonts/Inter-SemiBold.ttf'),
@@ -450,7 +475,7 @@ const PlayerLyricsView = ({
   const scrollRef = useAnimatedRef<ScrollView>();
   const lineLayouts = useRef(new Map<number, { y: number; height: number }>());
   const contentHeight = useRef(0);
-  const activeLineRef = useRef(activeLineIndex);
+  const activeLineRef = useRef(scrollLineIndex);
   const viewportHeightRef = useRef(viewportHeight);
   const hasCenteredInitialLine = useRef(false);
   const layoutTrackId = useRef(trackId);
@@ -506,9 +531,9 @@ const PlayerLyricsView = ({
     scrollTo(scrollRef, 0, scrollAnimationY.value, false);
   });
   useEffect(() => {
-    activeLineRef.current = activeLineIndex;
+    activeLineRef.current = scrollLineIndex;
     viewportHeightRef.current = viewportHeight;
-  }, [activeLineIndex, viewportHeight]);
+  }, [scrollLineIndex, viewportHeight]);
 
   useEffect(() => {
     const previous = previousLineMotion.current;
@@ -524,7 +549,7 @@ const PlayerLyricsView = ({
 
     activeLinePosition.value = withTiming(activeLineIndex, {
       duration: LYRIC_ACTIVE_HANDOFF_MS,
-      easing: Easing.inOut(Easing.cubic),
+      easing: Easing.inOut(Easing.cubic),    /*kamal was here hhh*/
     });
   }, [activeLineIndex, activeLinePosition, currentTimeMs]);
 
@@ -656,10 +681,10 @@ const PlayerLyricsView = ({
   }, [centerLine, clearRecenterTimer]);
 
   useEffect(() => {
-    if (!pauseAutoScrollRef.current && !isManuallyScrolling.current && activeLineIndex >= 0) {
-      scheduleCenterLine(activeLineIndex);
+    if (!pauseAutoScrollRef.current && !isManuallyScrolling.current && scrollLineIndex >= 0) {
+      scheduleCenterLine(scrollLineIndex);
     }
-  }, [activeLineIndex, scheduleCenterLine, viewportHeight]);
+  }, [scrollLineIndex, scheduleCenterLine, viewportHeight]);
 
   useEffect(() => {
     if (layoutTrackId.current !== trackId) {
@@ -734,6 +759,7 @@ const PlayerLyricsView = ({
                 index={index}
                 active={index === activeLineIndex}
                 activeLineIndex={activeLineIndex}
+                scrollLineIndex={scrollLineIndex}
                 activeLinePosition={activeLinePosition}
                 scrollPosition={scrollAnimationY}
                 scrollTarget={scrollTargetY}
@@ -749,6 +775,8 @@ const PlayerLyricsView = ({
                 lyricCascadeStrength={lyricCascadeStrength}
                 activeLineMagnificationEnabled={activeLineMagnificationEnabled}
                 activeLineMagnificationStrength={activeLineMagnificationStrength}
+                lyricsFontSize={lyricsFontSize}
+                lyricsFontFamily={lyricsFontFamily}
                 onSeek={onSeek}
                 onLineLayout={handleLineLayout}
               />
@@ -827,6 +855,7 @@ const areLyricsListPropsEqual = (previous: PlayerLyricsListProps, next: PlayerLy
   previous.trackId === next.trackId &&
   previous.lyrics === next.lyrics &&
   previous.activeLineIndex === next.activeLineIndex &&
+  previous.scrollLineIndex === next.scrollLineIndex &&
   previous.currentTimeMs === next.currentTimeMs &&
   previous.durationMs === next.durationMs &&
   previous.lineSyncedWordWaveEnabled === next.lineSyncedWordWaveEnabled &&
@@ -834,6 +863,8 @@ const areLyricsListPropsEqual = (previous: PlayerLyricsListProps, next: PlayerLy
   previous.lyricCascadeStrength === next.lyricCascadeStrength &&
   previous.activeLineMagnificationEnabled === next.activeLineMagnificationEnabled &&
   previous.activeLineMagnificationStrength === next.activeLineMagnificationStrength &&
+  previous.lyricsFontSize === next.lyricsFontSize &&
+  previous.lyricsFontFamily === next.lyricsFontFamily &&
   previous.pauseAutoScroll === next.pauseAutoScroll &&
   previous.viewportHeight === next.viewportHeight &&
   previous.scrollGesture === next.scrollGesture &&
@@ -874,12 +905,16 @@ export const PlayerLyricsMotionPreview = ({
   lyricCascadeStrength,
   activeLineMagnificationEnabled,
   activeLineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
 }: Pick<PlayerLyricsProps,
   | 'lineSyncedWordWaveEnabled'
   | 'lyricCascadeEnabled'
   | 'lyricCascadeStrength'
   | 'activeLineMagnificationEnabled'
   | 'activeLineMagnificationStrength'
+  | 'lyricsFontSize'
+  | 'lyricsFontFamily'
 >) => {
   const [currentTimeMs, setCurrentTimeMs] = React.useState(0);
   const previewStartedAt = useRef<number | null>(null);
@@ -904,12 +939,16 @@ export const PlayerLyricsMotionPreview = ({
   const activeLineIndex = LYRICS_PREVIEW_LINES.reduce((activeIndex, line, index) =>
     line.timeMs !== null && line.timeMs <= presentationTimeMs ? index : activeIndex,
   -1);
+  const scrollLineIndex = LYRICS_PREVIEW_LINES.reduce((activeIndex, line, index) =>
+    line.timeMs !== null && line.timeMs <= presentationTimeMs + LYRIC_SCROLL_LEAD_MS ? index : activeIndex,
+  -1);
 
   return (
     <PlayerLyricsList
       trackId="lyrics-motion-preview"
       lyrics={LYRICS_PREVIEW_LINES}
       activeLineIndex={activeLineIndex}
+      scrollLineIndex={scrollLineIndex}
       currentTimeMs={presentationTimeMs}
       durationMs={LYRICS_PREVIEW_DURATION_MS}
       pauseAutoScroll={pauseAutoScroll}
@@ -922,6 +961,8 @@ export const PlayerLyricsMotionPreview = ({
       lyricCascadeStrength={lyricCascadeStrength}
       activeLineMagnificationEnabled={activeLineMagnificationEnabled}
       activeLineMagnificationStrength={activeLineMagnificationStrength}
+      lyricsFontSize={lyricsFontSize}
+      lyricsFontFamily={lyricsFontFamily}
     />
   );
 };
@@ -939,12 +980,19 @@ const PlayerLyricsStatusView = (props: PlayerLyricsProps) => {
       ? index
       : activeIndex,
   -1);
+  const scrollTimeMs = currentTimeMs + (playing ? LYRIC_SCROLL_LEAD_MS : 0);
+  const scrollLineIndex = displayLyrics.reduce((activeIndex, line, index) =>
+    line.text.trim().length > 0 && line.timeMs !== null && line.timeMs <= scrollTimeMs
+      ? index
+      : activeIndex,
+  -1);
 
   return (
     <PlayerLyricsList
       {...props}
       lyrics={displayLyrics}
       activeLineIndex={activeLineIndex}
+      scrollLineIndex={scrollLineIndex}
       currentTimeMs={currentTimeMs}
       durationMs={duration * 1000}
     />

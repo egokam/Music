@@ -51,6 +51,8 @@ type LandscapePlayerLayoutProps = {
   lyricCascadeStrength: number;
   activeLineMagnificationEnabled: boolean;
   activeLineMagnificationStrength: number;
+  lyricsFontSize: number;
+  lyricsFontFamily: string;
   isFavorite: boolean;
   canFavoriteTrack: boolean;
   isLiveRadio: boolean;
@@ -102,6 +104,8 @@ const LandscapePlayerLayout = ({
   lyricCascadeStrength,
   activeLineMagnificationEnabled,
   activeLineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
   isFavorite,
   canFavoriteTrack,
   isLiveRadio,
@@ -357,6 +361,8 @@ const LandscapePlayerLayout = ({
                   lyricCascadeStrength={lyricCascadeStrength}
                   activeLineMagnificationEnabled={activeLineMagnificationEnabled}
                   activeLineMagnificationStrength={activeLineMagnificationStrength}
+                  lyricsFontSize={lyricsFontSize}
+                  lyricsFontFamily={lyricsFontFamily}
                   pauseAutoScroll={pauseAutoScroll}
                   viewportHeight={detailsViewportHeight}
                   scrollGesture={scrollGesture as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
@@ -548,6 +554,8 @@ const PlayerOverlayView = ({
   lyricCascadeStrength,
   activeLineMagnificationEnabled,
   activeLineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
   isFavorite,
   isPlaying,
   durationSeconds,
@@ -591,6 +599,8 @@ const PlayerOverlayView = ({
   lyricCascadeStrength: number;
   activeLineMagnificationEnabled: boolean;
   activeLineMagnificationStrength: number;
+  lyricsFontSize: number;
+  lyricsFontFamily: string;
   isFavorite: boolean;
   isPlaying: boolean;
   durationSeconds: number;
@@ -1436,6 +1446,8 @@ const PlayerOverlayView = ({
               lyricCascadeStrength={lyricCascadeStrength}
               activeLineMagnificationEnabled={activeLineMagnificationEnabled}
               activeLineMagnificationStrength={activeLineMagnificationStrength}
+              lyricsFontSize={lyricsFontSize}
+              lyricsFontFamily={lyricsFontFamily}
               isFavorite={isFavorite}
               canFavoriteTrack={canFavoriteTrack}
               isLiveRadio={isLiveRadio}
@@ -2139,6 +2151,8 @@ const PlayerOverlayView = ({
                 lyricCascadeStrength={lyricCascadeStrength}
                 activeLineMagnificationEnabled={activeLineMagnificationEnabled}
                 activeLineMagnificationStrength={activeLineMagnificationStrength}
+                lyricsFontSize={lyricsFontSize}
+                lyricsFontFamily={lyricsFontFamily}
                 pauseAutoScroll={pauseLyricsAutoScroll}
                 viewportHeight={lyricsViewportHeight}
                 scrollGesture={detailsScrollGesture}
@@ -2176,6 +2190,8 @@ const PlayerOverlayView = ({
                 lyricCascadeStrength={lyricCascadeStrength}
                 activeLineMagnificationEnabled={activeLineMagnificationEnabled}
                 activeLineMagnificationStrength={activeLineMagnificationStrength}
+                lyricsFontSize={lyricsFontSize}
+                lyricsFontFamily={lyricsFontFamily}
                 pauseAutoScroll={pauseLyricsAutoScroll}
                 viewportHeight={lyricsViewportHeight}
                 scrollGesture={detailsScrollGesture}
@@ -2207,6 +2223,8 @@ const playerOverlayViewPropsAreEqual = (previous: PlayerOverlayViewProps, next: 
     previous.lyricCascadeStrength !== next.lyricCascadeStrength ||
     previous.activeLineMagnificationEnabled !== next.activeLineMagnificationEnabled ||
     previous.activeLineMagnificationStrength !== next.activeLineMagnificationStrength ||
+    previous.lyricsFontSize !== next.lyricsFontSize ||
+    previous.lyricsFontFamily !== next.lyricsFontFamily ||
     previous.isFavorite !== next.isFavorite ||
     previous.isPlaying !== next.isPlaying ||
     previous.onOpen !== next.onOpen ||

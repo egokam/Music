@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Animated, Easing, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
 import { Slider } from '@expo/ui/community/slider';
+import NativePicker from '@expo/ui/community/picker';
+import { Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
+import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { BlurView } from 'expo-blur';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
@@ -60,6 +63,18 @@ type LibraryStackParamList = {
 };
 
 const Stack = createNativeStackNavigator<LibraryStackParamList>();
+
+const LYRICS_FONT_OPTIONS = [
+  { value: 'system-default', label: 'System Default' },
+  { value: 'musiqapp-inter', label: 'Musiqapp (Inter)' },
+  ...Array.from(new Set(Constants.systemFonts ?? []))
+    .filter((family) => family.length > 0)
+    .sort((first, second) => first.localeCompare(second))
+    .map((family) => ({ value: family, label: family })),
+];
+
+const lyricsFontLabel = (value: string) =>
+  LYRICS_FONT_OPTIONS.find((option) => option.value === value)?.label ?? 'System Default';
 
 const APP_ICON_GROUPS: { title: string; choices: { key: string | null; title: string; image: ImageSourcePropType }[] }[] = [
   { title: 'Classic', choices: [{ key: null, title: 'Original', image: require('../../assets/icon.png') }] },
@@ -365,18 +380,22 @@ const LyricsCascadeStrengthSlider = ({
   disabled,
   isDark,
   label,
+  minimumValue = 0,
+  maximumValue = 100,
 }: {
   value: number;
   onChange: (value: number) => void;
   disabled: boolean;
   isDark: boolean;
   label: string;
+  minimumValue?: number;
+  maximumValue?: number;
 }) => {
   return (
     <Slider
       value={value}
-      minimumValue={0}
-      maximumValue={100}
+      minimumValue={minimumValue}
+      maximumValue={maximumValue}
       step={1}
       disabled={disabled}
       minimumTrackTintColor="#FA5265"
@@ -387,6 +406,54 @@ const LyricsCascadeStrengthSlider = ({
       onValueChange={(nextValue) => onChange(Math.round(nextValue))}
       style={{ width: '100%', height: 44, opacity: disabled ? 0.48 : 1 }}
     />
+  );
+};
+
+const LyricsFontPicker = ({
+  value,
+  onChange,
+  isDark,
+}: {
+  value: string;
+  onChange: (family: string) => void;
+  isDark: boolean;
+}) => {
+  const handleChange = (family: string | number | null) => {
+    if (typeof family === 'string') onChange(family);
+  };
+  const pickerBackground = isDark ? '#171717' : '#FFFFFF';
+  const pickerBorder = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.12)';
+
+  return (
+    <View style={{ minHeight: 54, borderRadius: 15, backgroundColor: pickerBackground, borderWidth: 1, borderColor: pickerBorder, paddingLeft: 14, paddingRight: 8, flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+      <Text style={{ color: isDark ? '#A1A1A6' : '#6D6D72', fontSize: 14, fontWeight: '600', marginRight: 10 }}>Lyrics font</Text>
+      {Platform.OS === 'ios' ? (
+        <SwiftUIHost style={{ flex: 1, height: 48 }}>
+          <SwiftUIPicker
+            label={lyricsFontLabel(value)}
+            selection={value}
+            onSelectionChange={handleChange}
+            modifiers={[pickerStyle('menu')]}
+          >
+            {LYRICS_FONT_OPTIONS.map((option) => (
+              <SwiftUIText key={option.value} modifiers={[tag(option.value)]}>
+                {option.label}
+              </SwiftUIText>
+            ))}
+          </SwiftUIPicker>
+        </SwiftUIHost>
+      ) : (
+        <NativePicker
+          selectedValue={value}
+          onValueChange={handleChange}
+          style={{ flex: 1, height: 50 }}
+        >
+          {LYRICS_FONT_OPTIONS.map((option) => (
+            <NativePicker.Item key={option.value} label={option.label} value={option.value} color={isDark ? '#F5F5F7' : '#1C1C1E'} />
+          ))}
+        </NativePicker>
+      )}
+    </View>
   );
 };
 
@@ -440,6 +507,8 @@ const LyricsMotionPreview = ({
   cascadeStrength,
   lineMagnificationEnabled,
   lineMagnificationStrength,
+  lyricsFontSize,
+  lyricsFontFamily,
   lineSyncedWordWaveEnabled,
   isDark,
 }: {
@@ -447,12 +516,14 @@ const LyricsMotionPreview = ({
   cascadeStrength: number;
   lineMagnificationEnabled: boolean;
   lineMagnificationStrength: number;
+  lyricsFontSize: number;
+  lyricsFontFamily: string;
   lineSyncedWordWaveEnabled: boolean;
   isDark: boolean;
 }) => (
   <View
     accessible
-    accessibilityLabel="Looping preview of the player’s cascading lyrics and active line magnification"
+    accessibilityLabel="Live player lyrics preview with the selected font, font size, cascading flow, and active line magnification"
     style={{ height: 238, borderRadius: 23, overflow: 'hidden', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)', marginTop: 18, marginBottom: 20 }}
   >
     <LinearGradient
@@ -474,6 +545,8 @@ const LyricsMotionPreview = ({
         lyricCascadeStrength={cascadeStrength}
         activeLineMagnificationEnabled={lineMagnificationEnabled}
         activeLineMagnificationStrength={lineMagnificationStrength}
+        lyricsFontSize={lyricsFontSize}
+        lyricsFontFamily={lyricsFontFamily}
       />
     </View>
   </View>
@@ -500,6 +573,10 @@ const SettingsContent = ({
     setActiveLineMagnificationEnabled,
     activeLineMagnificationStrength,
     setActiveLineMagnificationStrength,
+    lyricsFontSize,
+    setLyricsFontSize,
+    lyricsFontFamily,
+    setLyricsFontFamily,
   } = usePlaybackActions();
   const [isImportingFolder, setIsImportingFolder] = useState(false);
   const [isExportingLibrary, setIsExportingLibrary] = useState(false);
@@ -817,11 +894,36 @@ const SettingsContent = ({
                 Controls the active line’s pulse size and rise.
               </Text>
             </AnimatedStrengthDisclosure>
+            <View style={{ borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 7, marginTop: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Lyrics font size</Text>
+                <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '600' }}>{lyricsFontSize} pt</Text>
+              </View>
+              <LyricsCascadeStrengthSlider
+                value={lyricsFontSize}
+                onChange={setLyricsFontSize}
+                disabled={false}
+                isDark={isDark}
+                label="Lyrics font size"
+                minimumValue={18}
+                maximumValue={42}
+              />
+            </View>
+            <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
+              Adjusts lyric text size in the player and this live preview.
+            </Text>
+            <LyricsFontPicker
+              value={lyricsFontFamily}
+              onChange={setLyricsFontFamily}
+              isDark={isDark}
+            />
             <LyricsMotionPreview
               cascadeEnabled={lyricCascadeEnabled}
               cascadeStrength={lyricCascadeStrength}
               lineMagnificationEnabled={activeLineMagnificationEnabled}
               lineMagnificationStrength={activeLineMagnificationStrength}
+              lyricsFontSize={lyricsFontSize}
+              lyricsFontFamily={lyricsFontFamily}
               lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
               isDark={isDark}
             />
