@@ -13,7 +13,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { CustomTabBar } from './src/components/navigation/CustomTabBar';
 import { PlayerOverlay } from './src/components/player/PlayerOverlay';
-import { publishPlayerPlaybackSeek, publishPlayerPlaybackStatus, type PlayerPlaybackStatus } from './src/services/PlayerStatusStore';
+import { publishPlayerPlaybackStatus, type PlayerPlaybackStatus } from './src/services/PlayerStatusStore';
 import { LibrarySelectionBarContext, PlaybackContext, RadioPlaybackStatusContext, type LibrarySelectionBarState } from './src/contexts/PlaybackContext';
 import { AppearanceThemeProvider, useAppearanceTheme } from './src/contexts/AppearanceThemeContext';
 import { NowPlayingWidgetService } from './src/services/NowPlayingWidgetService';
@@ -203,7 +203,6 @@ const PlayerStatusBridge = ({
       currentTime: status.currentTime,
       duration: status.duration,
       playing: status.playing,
-      playbackRate: status.playbackRate || 1,
       didJustFinish: status.didJustFinish,
     };
     publishPlayerPlaybackStatus(nextStatus);
@@ -1186,10 +1185,7 @@ function AppContent() {
   }, [navigateNativeQueueToTrack, playSelectedTrack, player]);
 
   const seekTo = useCallback((seconds: number) => {
-    const duration = playerDurationRef.current;
-    const targetTime = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, duration > 0 ? duration : Number.POSITIVE_INFINITY));
-    publishPlayerPlaybackSeek(targetTime);
-    void player.seekTo(targetTime);
+    void player.seekTo(Math.max(0, seconds));
   }, [player]);
 
   const beginRewind = useCallback(() => {

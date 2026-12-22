@@ -1,4 +1,4 @@
-name: Build unsigned iOS development IPA
+name: Build iOS IPA for Sideloadly
 
 on:
   workflow_dispatch:
@@ -13,25 +13,14 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22.13.0
+          node-version: 24
           cache: npm
 
       - name: Install JavaScript dependencies
         run: npm ci
-
-      - name: Check out the shared lyrics engine
-        run: npm run lyrics-engine:checkout
-
-      - name: Build the Rust lyrics engine for iOS
-        run: npm run lyrics-engine:ios
 
       - name: Generate the iOS project
         run: npx expo prebuild --platform ios --no-install
@@ -39,7 +28,7 @@ jobs:
       - name: Install CocoaPods dependencies
         run: pod install --project-directory=ios
 
-      - name: Archive an unsigned development client
+      - name: Archive an unsigned iPhone app
         run: |
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
           scheme="$(basename "$workspace" .xcworkspace)"
@@ -47,24 +36,24 @@ jobs:
           xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
-            -configuration Debug \
+            -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -archivePath "$PWD/build/Musiqapp-DevClient.xcarchive" \
+            -archivePath "$PWD/build/Musiqapp.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY='' \
             archive
 
-          app_path="$(find build/Musiqapp-DevClient.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)"
+          app_path="$(find build/Musiqapp.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)"
           mkdir -p build/ipa/Payload
           cp -R "$app_path" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../Musiqapp-DevClient-unsigned.ipa Payload)
+          (cd build/ipa && zip -qry ../Musiqapp-unsigned.ipa Payload)
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Musiqapp-dev-client-unsigned-ipa
-          path: build/Musiqapp-DevClient-unsigned.ipa
+          name: music
+          path: build/Musiqapp-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
