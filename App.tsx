@@ -1994,9 +1994,14 @@ function AppContent() {
     return trackWithFavoriteState;
   }, [player, rebuildNativeQueue, updateTrackWithLyrics]);
 
-  const checkTrackLyrics = useCallback(async (track: Track, forceOnline = false, excludedCandidateSignatures: string[] = []) => {
+  const checkTrackLyrics = useCallback(async (
+    track: Track,
+    forceOnline = false,
+    excludedCandidateSignatures: string[] = [],
+    requireSyncedLyrics = false,
+  ) => {
     void forceOnline;
-    return MusicCatalogService.searchLyricsForChecker(track, excludedCandidateSignatures);
+    return MusicCatalogService.searchLyricsForChecker(track, excludedCandidateSignatures, false, requireSyncedLyrics);
   }, []);
 
   const downloadTrack = useCallback(async (track: Track) => {

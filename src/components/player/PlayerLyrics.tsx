@@ -99,7 +99,7 @@ type LyricLineItemProps = {
 
 const LYRIC_GAP_ELLIPSIS_THRESHOLD_MS = 2_000;
 const LYRIC_ACTIVE_HANDOFF_MS = 200;
-const LYRIC_PRESENTATION_LEAD_MS = PLAYER_STATUS_UPDATE_INTERVAL_MS + 150;
+const LYRIC_PRESENTATION_LEAD_MS = PLAYER_STATUS_UPDATE_INTERVAL_MS + 250;
 // Start centering and the row cascade just ahead of the active-line handoff.
 const LYRIC_SCROLL_LEAD_MS = 100;
 const LYRIC_LINE_SETTLE_MS = 110;

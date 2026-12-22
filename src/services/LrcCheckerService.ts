@@ -48,7 +48,7 @@ type PersistedLrcCheckerState = LrcCheckerSnapshot & {
 
 type ScanCallbacks = {
   loadAllTracks: () => Promise<Track[]>;
-  checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>;
+  checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>;
 };
 
 const EMPTY_SNAPSHOT: LrcCheckerSnapshot = {
@@ -70,6 +70,16 @@ const trackHasBackgroundVocals = (track: Track | undefined) => Boolean(
   || /\brole\s*=\s*["']x-bg["']/i.test(track?.lyricsTtml ?? '')
   || /\[bg:/i.test(track?.syncedLyrics ?? ''),
 );
+
+const knownCandidateSignatures = (record: LrcCheckerRecord | undefined, ...tracks: (Track | undefined)[]) => {
+  const signatures = new Set(record?.excludedCandidateSignatures ?? []);
+  for (const candidate of [record?.result, record?.betterBackgroundResult, ...(record?.previousResults ?? []), ...tracks]) {
+    if (!candidate) continue;
+    const signature = lyricsCandidateSignature(candidate);
+    if (signature) signatures.add(signature);
+  }
+  return [...signatures];
+};
 
 const isWifiAvailable = async () => {
   try {
@@ -519,6 +529,7 @@ const hasPendingBackgroundVocalTracks = () => persistedState.backgroundVocalTrac
 
 const scanForBetterBackgroundVocals = async (track: Track, forceSearch = false) => {
   const previous = persistedState.records[track.id];
+  const excludedCandidateSignatures = knownCandidateSignatures(previous, track);
   if (trackHasBackgroundVocals(track) && !forceSearch) {
     await markBackgroundVocalTrackCompleted(track.id);
     return true;
@@ -529,22 +540,23 @@ const scanForBetterBackgroundVocals = async (track: Track, forceSearch = false) 
     state: previous?.state ?? stateFromLibraryTrack(track),
     result: previous?.result,
     betterBackgroundResult: previous?.betterBackgroundResult,
+    excludedCandidateSignatures,
     backgroundVocalsChecking: true,
   });
 
   try {
-    const candidate = await MusicCatalogService.searchLyricsForChecker(track, [], true);
+    const candidate = await MusicCatalogService.searchLyricsForChecker(track, excludedCandidateSignatures, true, true);
     const candidateSignature = lyricsCandidateSignature(candidate);
-    const currentSignature = lyricsCandidateSignature(track);
     const isBetterCandidate = trackHasBackgroundVocals(candidate)
       && Boolean(candidateSignature)
-      && candidateSignature !== currentSignature;
+      && !excludedCandidateSignatures.includes(candidateSignature);
 
     if (isBetterCandidate) {
       await setRecord(track.id, {
         ...persistedState.records[track.id],
         state: persistedState.records[track.id]?.state ?? stateFromLibraryTrack(track),
         betterBackgroundResult: rebindResultToTrack(candidate, track),
+        excludedCandidateSignatures: [...excludedCandidateSignatures, candidateSignature],
         backgroundVocalsChecking: false,
       });
       return true;
@@ -898,53 +910,60 @@ export const LrcCheckerService = {
 
   async retryTrack(
     track: Track,
-    check: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>,
+    check: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>,
+    currentResultOverride?: Track,
   ): Promise<LrcCheckerRecord> {
     await hydrate();
     const previous = persistedState.records[track.id];
-    const excluded = new Set(previous?.excludedCandidateSignatures ?? []);
-    const previousSignature = previous?.result ? lyricsCandidateSignature(previous.result) : '';
-    if (previousSignature) excluded.add(previousSignature);
+    const currentResult = currentResultOverride ?? previous?.betterBackgroundResult ?? previous?.result;
+    const excluded = new Set(knownCandidateSignatures(previous, track, currentResult));
+    const previousSignature = currentResult ? lyricsCandidateSignature(currentResult) : '';
     const excludedCandidateSignatures = [...excluded];
 
     await setRecord(track.id, {
       state: 'checking',
-      result: previous?.result,
+      result: currentResult,
+      betterBackgroundResult: null,
       excludedCandidateSignatures,
       previousResults: previous?.previousResults,
     });
     try {
-      const result = await check(track, true, excludedCandidateSignatures);
+      const result = await check(track, true, excludedCandidateSignatures, true);
       const record = recordFromResult(result);
       const resultSignature = lyricsCandidateSignature(result);
       const isDistinctResult = Boolean(resultSignature && resultSignature !== previousSignature);
-      const previousResults = isDistinctResult && previous?.result
-        ? [...(previous.previousResults ?? []), previous.result].slice(-MAX_PREVIOUS_RESULTS)
+      if (resultSignature) excluded.add(resultSignature);
+      const allSeenCandidateSignatures = [...excluded];
+      const previousResults = isDistinctResult && currentResult
+        ? [...(previous?.previousResults ?? []), currentResult].slice(-MAX_PREVIOUS_RESULTS)
         : previous?.previousResults;
       const retryRecord: LrcCheckerRecord = isDistinctResult
         ? {
             ...record,
             result,
-            excludedCandidateSignatures,
+            betterBackgroundResult: null,
+            excludedCandidateSignatures: allSeenCandidateSignatures,
             previousResults,
           }
-        : previous?.result
+        : currentResult
           ? {
-              ...recordFromResult(previous.result),
-              result: previous.result,
-              error: record.error || 'No different lyrics version was found. Previous results were skipped.',
-              excludedCandidateSignatures,
+              ...recordFromResult(currentResult),
+              result: currentResult,
+              betterBackgroundResult: null,
+              error: record.error || 'No more results were found from the enabled providers.',
+              excludedCandidateSignatures: allSeenCandidateSignatures,
               previousResults: previous.previousResults,
             }
-          : { ...record, excludedCandidateSignatures, previousResults };
+          : { ...record, excludedCandidateSignatures: allSeenCandidateSignatures, previousResults };
       await setRecord(track.id, retryRecord);
       return retryRecord;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The lyrics service request failed. Try again later.';
-      const retryRecord: LrcCheckerRecord = previous?.result
+      const retryRecord: LrcCheckerRecord = currentResult
         ? {
-            ...recordFromResult(previous.result),
-            result: previous.result,
+            ...recordFromResult(currentResult),
+            result: currentResult,
+            betterBackgroundResult: null,
             error: message,
             excludedCandidateSignatures,
             previousResults: previous.previousResults,
@@ -962,13 +981,13 @@ export const LrcCheckerService = {
     const previousResult = history[history.length - 1];
     if (!current || !previousResult) return null;
 
-    const previousSignature = lyricsCandidateSignature(previousResult);
-    const excludedCandidateSignatures = (current.excludedCandidateSignatures ?? [])
-      .filter((signature) => signature !== previousSignature);
     const restored: LrcCheckerRecord = {
       ...recordFromResult(previousResult),
       result: previousResult,
-      excludedCandidateSignatures,
+      betterBackgroundResult: null,
+      // Keep tried results excluded so retrying after going back cannot cycle
+      // forward to a version that was already previewed.
+      excludedCandidateSignatures: current.excludedCandidateSignatures,
       previousResults: history.slice(0, -1),
     };
     await setRecord(trackId, restored);

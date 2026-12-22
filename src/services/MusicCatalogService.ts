@@ -2029,6 +2029,7 @@ const searchLyricsForChecker = async (
   track: Track,
   excludedCandidateSignatures: string[] = [],
   preferBackgroundVocals = false,
+  requireSyncedLyrics = false,
 ): Promise<Track> => {
   const candidates: Track[] = [];
   const searchedProviders: string[] = [];
@@ -2082,7 +2083,9 @@ const searchLyricsForChecker = async (
   const excluded = new Set(excludedCandidateSignatures);
   const availableCandidates = candidates.filter((candidate) => {
     const signature = lyricsCandidateSignature(candidate);
-    return signature && !excluded.has(signature);
+    return signature
+      && !excluded.has(signature)
+      && (!requireSyncedLyrics || qualityForLyrics(candidate) >= 3);
   });
   const referenceWordCount = Math.max(0, ...availableCandidates.map(lyricWordCount));
   const rankedCandidates = availableCandidates.map((candidate) => ({
@@ -2112,7 +2115,6 @@ const searchLyricsForChecker = async (
       lyricsQualityWarning: lyricsCoverageWarning(bestCandidate.coverage),
     };
   } else if (excluded.size > 0) {
-    addIssue('Lyrics Checker', 'No different lyrics version was found. Previous results were skipped.');
     result = {
       ...withoutLegacyApiLyrics(track),
       syncedLyrics: undefined,
@@ -2258,8 +2260,13 @@ export const MusicCatalogService = {
     return resolveEmbeddedLyricsOnly(track);
   },
 
-  async searchLyricsForChecker(track: Track, excludedCandidateSignatures: string[] = [], preferBackgroundVocals = false): Promise<Track> {
-    return searchLyricsForChecker(track, excludedCandidateSignatures, preferBackgroundVocals);
+  async searchLyricsForChecker(
+    track: Track,
+    excludedCandidateSignatures: string[] = [],
+    preferBackgroundVocals = false,
+    requireSyncedLyrics = false,
+  ): Promise<Track> {
+    return searchLyricsForChecker(track, excludedCandidateSignatures, preferBackgroundVocals, requireSyncedLyrics);
   },
 
   async saveSyncedLyrics(track: Track, syncedLyrics: string): Promise<void> {

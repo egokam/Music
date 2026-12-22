@@ -54,6 +54,8 @@ const hasBackgroundVocals = (track: Track | null | undefined) => Boolean(
   || /\[bg:/i.test(track?.syncedLyrics ?? ''),
 );
 
+const NO_MORE_LYRICS_RESULTS = 'No more results were found from the enabled providers.';
+
 const LRC_TIMESTAMP = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_PREFIX = /^\s*((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$/;
 const LRC_METADATA = /^\s*(?:\[(?:ar|al|ti|au|by|re|ve|length|offset|kana|la|id):[^\]]*\]\s*)+$/i;
@@ -116,7 +118,7 @@ export const LrcCheckerScreen = ({
   tracks: Track[];
   isLoadingTracks: boolean;
   onLoadAllTracks: () => Promise<Track[]>;
-  onCheckTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>;
+  onCheckTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>;
   onSaveTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
 }) => {
   const { colors, isDark } = useAppearanceTheme();
@@ -257,14 +259,30 @@ export const LrcCheckerScreen = ({
 
   const refreshBackgroundVocals = async (track: Track) => {
     if (retryingTrackId) return;
+    const existing = scanSnapshot.records[track.id];
+    const currentResult = existing?.betterBackgroundResult ?? existing?.result ?? track;
+    const currentSignature = lyricsCandidateSignature(currentResult);
     setRetryingTrackId(track.id);
     try {
       const record = await LrcCheckerService.refreshBetterBackgroundVocals(track);
-      if (record?.betterBackgroundResult) return;
-      Alert.alert(
-        'No better version found',
-        'The enabled lyric sources did not return a different version with background vocals. You can refresh again later.',
-      );
+      const backgroundResult = record?.betterBackgroundResult;
+      const backgroundSignature = backgroundResult ? lyricsCandidateSignature(backgroundResult) : '';
+      if (backgroundResult && backgroundSignature && backgroundSignature !== currentSignature) return;
+
+      // Background-vocal matches get first priority. If none was found, continue
+      // by searching for another synced version instead of ending the refresh.
+      const alternativeRecord = await LrcCheckerService.retryTrack(track, onCheckTrack, currentResult);
+      const alternative = alternativeRecord.result;
+      const alternativeSignature = alternative ? lyricsCandidateSignature(alternative) : '';
+      if (alternative && alternativeSignature && alternativeSignature !== currentSignature) {
+        setReviewTrack(alternative);
+        return;
+      }
+      if (alternativeRecord.error && alternativeRecord.error !== NO_MORE_LYRICS_RESULTS) {
+        Alert.alert('Search incomplete', alternativeRecord.error);
+      } else {
+        Alert.alert('No more results', 'Consider adding more providers.');
+      }
     } catch (error) {
       Alert.alert(
         'Could not refresh lyrics',
@@ -277,22 +295,24 @@ export const LrcCheckerScreen = ({
 
   const retryWithDifferentLyrics = async (track: Track) => {
     if (retryingTrackId) return;
+    const recordBeforeRetry = scanSnapshot.records[track.id];
     const previousResult = reviewTrack?.id === track.id
       ? reviewTrack
-      : scanSnapshot.records[track.id]?.result;
+      : recordBeforeRetry?.betterBackgroundResult ?? recordBeforeRetry?.result;
     const previousSignature = previousResult ? lyricsCandidateSignature(previousResult) : '';
     setRetryingTrackId(track.id);
     try {
-      const record = await LrcCheckerService.retryTrack(track, onCheckTrack);
+      const record = await LrcCheckerService.retryTrack(track, onCheckTrack, previousResult);
       const nextSignature = record.result ? lyricsCandidateSignature(record.result) : '';
       if (record.result && nextSignature && nextSignature !== previousSignature) {
         setReviewTrack(record.result);
         return;
       }
-      Alert.alert(
-        'No different version found',
-        record.error || 'The sources did not return another lyric version. You can retry later.',
-      );
+      if (record.error && record.error !== NO_MORE_LYRICS_RESULTS) {
+        Alert.alert('Search incomplete', record.error);
+      } else {
+        Alert.alert('No more results', 'Consider adding more providers.');
+      }
     } catch (error) {
       Alert.alert(
         'Could not retry lyrics',

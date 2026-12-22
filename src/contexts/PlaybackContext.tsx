@@ -36,7 +36,7 @@ type PlaybackActions = {
   loadFavoriteTracks: () => Promise<Track[]>;
   loadPlaylists: () => Promise<PlaylistSummary[]>;
   loadPlaylistTracks: (playlistId: string) => Promise<Track[]>;
-  checkTrackLyrics: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>;
+  checkTrackLyrics: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>;
   saveTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
   saveCheckedTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
   saveSynchronizedTrack: (
