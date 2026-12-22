@@ -45,6 +45,7 @@ import { PlayerLyricsText } from './PlayerLyricsText';
 type PlayerLyricsProps = {
   trackId: string;
   lyrics: LyricLine[];
+  freezePlayback?: boolean;
   pauseAutoScroll: SharedValue<boolean>;
   viewportHeight: number;
   scrollGesture: NativeGesture;
@@ -969,18 +970,38 @@ export const PlayerLyricsMotionPreview = ({
 
 const PlayerLyricsStatusView = (props: PlayerLyricsProps) => {
   const { currentTime, duration, playing } = useInterpolatedPlayerPlaybackStatus();
+  const lastLivePlayback = useRef({
+    trackId: props.trackId,
+    currentTime,
+    duration,
+    playing,
+  });
+  if (!props.freezePlayback) {
+    lastLivePlayback.current = {
+      trackId: props.trackId,
+      currentTime,
+      duration,
+      playing,
+    };
+  }
+  const frozenPlayback = lastLivePlayback.current.trackId === props.trackId
+    ? lastLivePlayback.current
+    : { trackId: props.trackId, currentTime, duration, playing };
+  const lyricTime = props.freezePlayback ? frozenPlayback.currentTime : currentTime;
+  const lyricDuration = props.freezePlayback ? frozenPlayback.duration : duration;
+  const lyricPlaying = props.freezePlayback ? false : playing;
   const displayLyrics = useMemo(
-    () => createDisplayLyrics(props.lyrics, duration * 1000),
-    [duration, props.lyrics],
+    () => createDisplayLyrics(props.lyrics, lyricDuration * 1000),
+    [lyricDuration, props.lyrics],
   );
-  const currentTimeMs = currentTime * 1000
-    + (playing ? LYRIC_PRESENTATION_LEAD_MS : 0);
+  const currentTimeMs = lyricTime * 1000
+    + (lyricPlaying ? LYRIC_PRESENTATION_LEAD_MS : 0);
   const activeLineIndex = displayLyrics.reduce((activeIndex, line, index) =>
     line.text.trim().length > 0 && line.timeMs !== null && line.timeMs <= currentTimeMs
       ? index
       : activeIndex,
   -1);
-  const scrollTimeMs = currentTimeMs + (playing ? LYRIC_SCROLL_LEAD_MS : 0);
+  const scrollTimeMs = currentTimeMs + (lyricPlaying ? LYRIC_SCROLL_LEAD_MS : 0);
   const scrollLineIndex = displayLyrics.reduce((activeIndex, line, index) =>
     line.text.trim().length > 0 && line.timeMs !== null && line.timeMs <= scrollTimeMs
       ? index
@@ -994,7 +1015,7 @@ const PlayerLyricsStatusView = (props: PlayerLyricsProps) => {
       activeLineIndex={activeLineIndex}
       scrollLineIndex={scrollLineIndex}
       currentTimeMs={currentTimeMs}
-      durationMs={duration * 1000}
+      durationMs={lyricDuration * 1000}
     />
   );
 };
@@ -1002,6 +1023,7 @@ const PlayerLyricsStatusView = (props: PlayerLyricsProps) => {
 export const PlayerLyrics = React.memo(PlayerLyricsStatusView, (previous, next) =>
   previous.trackId === next.trackId &&
   previous.lyrics === next.lyrics &&
+  previous.freezePlayback === next.freezePlayback &&
   previous.pauseAutoScroll === next.pauseAutoScroll &&
   previous.viewportHeight === next.viewportHeight &&
   previous.scrollGesture === next.scrollGesture &&

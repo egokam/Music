@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSharedValue, withSpring } from 'react-native-reanimated';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlaylist, useAudioPlaylistStatus, type AudioLockScreenOptions, type AudioMetadata, type AudioPlaylist, type AudioSource } from 'expo-audio';
+import { Image as ExpoImage } from 'expo-image';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -49,6 +50,57 @@ const legacyActiveLineMagnificationStrengthPreferenceKey = 'musiqapp-active-word
 const lyricsFontSizePreferenceKey = 'musiqapp-lyrics-font-size';
 const lyricsFontFamilyPreferenceKey = 'musiqapp-lyrics-font-family';
 type PlaybackCounts = Record<string, number>;
+type ResolvedLyricsFields = Pick<Track,
+  | 'lyrics'
+  | 'syncedLyrics'
+  | 'plainLyrics'
+  | 'lyricsAvailable'
+  | 'hasSyncedLyrics'
+  | 'hasPlainLyrics'
+  | 'lyricsSource'
+  | 'lyricsAttribution'
+  | 'lyricsFormat'
+  | 'lyricsTtml'
+  | 'lyricsFileUri'
+  | 'lyricsLookupProviders'
+  | 'lyricsLookupIssues'
+  | 'lyricsQualityWarning'
+>;
+type LyricsResolutionCacheEntry = { version: number; identity: string; fields: ResolvedLyricsFields };
+type LyricsResolutionRequest = { version: number; identity: string; promise: Promise<Track> };
+
+const resolvedLyricsFields = (track: Track): ResolvedLyricsFields => ({
+  lyrics: track.lyrics,
+  syncedLyrics: track.syncedLyrics,
+  plainLyrics: track.plainLyrics,
+  lyricsAvailable: track.lyricsAvailable,
+  hasSyncedLyrics: track.hasSyncedLyrics,
+  hasPlainLyrics: track.hasPlainLyrics,
+  lyricsSource: track.lyricsSource,
+  lyricsAttribution: track.lyricsAttribution,
+  lyricsFormat: track.lyricsFormat,
+  lyricsTtml: track.lyricsTtml,
+  lyricsFileUri: track.lyricsFileUri,
+  lyricsLookupProviders: track.lyricsLookupProviders,
+  lyricsLookupIssues: track.lyricsLookupIssues,
+  lyricsQualityWarning: track.lyricsQualityWarning,
+});
+
+const withResolvedLyrics = (track: Track, lyrics: ResolvedLyricsFields): Track => ({
+  ...track,
+  ...lyrics,
+});
+
+const getLyricsResolutionIdentity = (track: Track | null | undefined) => JSON.stringify([
+  track?.provider,
+  track?.localUri,
+  track?.lyricsFileUri,
+  track?.streamUrl,
+  track?.title,
+  track?.artist,
+  track?.album,
+  track?.durationSeconds,
+]);
 
 function TabFocusTransition({ children }: { children: ReactNode }) {
   const opacity = useState(() => new Animated.Value(1))[0];
@@ -346,6 +398,12 @@ function AppContent() {
   const favoriteStateLoaded = useRef(false);
   const queueRef = useRef<Track[]>([]);
   const activeTrackRef = useRef<Track | null>(null);
+  const resolvedLyricsCacheRef = useRef(new Map<string, LyricsResolutionCacheEntry>());
+  const lyricsResolutionRequestsRef = useRef(new Map<string, LyricsResolutionRequest>());
+  const lyricsResolutionVersionsRef = useRef(new Map<string, number>());
+  const upcomingTrackIdsRef = useRef(new Set<string>());
+  const artworkPrefetchesRef = useRef(new Map<string, true>());
+  const lookaheadGenerationRef = useRef(0);
   const playerPlayingRef = useRef(false);
   const playerCurrentTimeRef = useRef(0);
   const playerDurationRef = useRef(0);
@@ -795,25 +853,97 @@ function AppContent() {
     await searchTracks();
   }, [searchTracks]);
 
-  const activateTrack = useCallback((selectedTrack: Track) => {
-    activeTrackRef.current = selectedTrack;
-    setActiveTrack(selectedTrack);
-    handledFinishedTrack.current = null;
+  const getLyricsResolutionVersion = useCallback((trackId: string) => (
+    lyricsResolutionVersionsRef.current.get(trackId) ?? 0
+  ), []);
 
+  const invalidateResolvedLyrics = useCallback((trackId: string) => {
+    lyricsResolutionVersionsRef.current.set(trackId, getLyricsResolutionVersion(trackId) + 1);
+    resolvedLyricsCacheRef.current.delete(trackId);
+    lyricsResolutionRequestsRef.current.delete(trackId);
+  }, [getLyricsResolutionVersion]);
+
+  const cacheResolvedLyrics = useCallback((track: Track) => {
+    resolvedLyricsCacheRef.current.set(track.id, {
+      version: getLyricsResolutionVersion(track.id),
+      identity: getLyricsResolutionIdentity(track),
+      fields: resolvedLyricsFields(track),
+    });
+  }, [getLyricsResolutionVersion]);
+
+  const resolveTrackLyrics = useCallback((track: Track): Promise<Track> => {
+    const version = getLyricsResolutionVersion(track.id);
+    const identity = getLyricsResolutionIdentity(track);
+    const cached = resolvedLyricsCacheRef.current.get(track.id);
+    if (cached?.version === version && cached.identity === identity) {
+      return Promise.resolve(withResolvedLyrics(track, cached.fields));
+    }
+
+    const pending = lyricsResolutionRequestsRef.current.get(track.id);
+    if (pending?.version === version && pending.identity === identity) {
+      return pending.promise.then((resolved) => withResolvedLyrics(track, resolvedLyricsFields(resolved)));
+    }
+
+    const request = MusicCatalogService.getLyrics(track)
+      .then((resolved) => {
+        const fields = resolvedLyricsFields(resolved);
+        const active = activeTrackRef.current?.id === track.id ? activeTrackRef.current : null;
+        const queued = queueRef.current.find((queuedTrack) => queuedTrack.id === track.id)
+          ?? tracksRef.current.find((listedTrack) => listedTrack.id === track.id);
+        const currentTrack = active ?? queued;
+        const isStillRelevant = currentTrack !== null && currentTrack !== undefined
+          && (active !== null || upcomingTrackIdsRef.current.has(track.id))
+          && getLyricsResolutionIdentity(currentTrack) === identity;
+        if (getLyricsResolutionVersion(track.id) === version && isStillRelevant) {
+          resolvedLyricsCacheRef.current.set(track.id, { version, identity, fields });
+          while (resolvedLyricsCacheRef.current.size > 4) {
+            const oldestId = resolvedLyricsCacheRef.current.keys().next().value;
+            if (!oldestId) break;
+            resolvedLyricsCacheRef.current.delete(oldestId);
+          }
+        }
+        return withResolvedLyrics(track, fields);
+      })
+      .finally(() => {
+        if (lyricsResolutionRequestsRef.current.get(track.id)?.promise === request) {
+          lyricsResolutionRequestsRef.current.delete(track.id);
+        }
+      });
+    lyricsResolutionRequestsRef.current.set(track.id, { version, identity, promise: request });
+    return request;
+  }, [getLyricsResolutionVersion]);
+
+  const activateTrack = useCallback((selectedTrack: Track) => {
     const isRadioTrack = selectedTrack.provider === 'radio';
     const isQuranTrack = selectedTrack.provider === 'quran';
     const hasLyrics = Boolean(selectedTrack.lyrics?.some((line) => line.text.trim()));
+    const currentVersion = getLyricsResolutionVersion(selectedTrack.id);
+    const cachedLyrics = resolvedLyricsCacheRef.current.get(selectedTrack.id);
+    const requestIdentity = getLyricsResolutionIdentity(selectedTrack);
+    const hasCachedResolution = cachedLyrics?.version === currentVersion && cachedLyrics.identity === requestIdentity;
+    const initialTrack = cachedLyrics?.version === currentVersion && cachedLyrics.identity === requestIdentity
+      ? withResolvedLyrics(selectedTrack, cachedLyrics.fields)
+      : selectedTrack;
+    activeTrackRef.current = initialTrack;
+    setActiveTrack(initialTrack);
+    handledFinishedTrack.current = null;
+
     const shouldResolveLyrics = !isRadioTrack && !isQuranTrack && (
       Boolean(selectedTrack.localUri)
       || !hasLyrics
     );
-    setLyricsLoadingTrackId(shouldResolveLyrics && !hasLyrics ? selectedTrack.id : null);
+    const requestVersion = currentVersion;
+    setLyricsLoadingTrackId(shouldResolveLyrics && !hasLyrics && !hasCachedResolution ? selectedTrack.id : null);
     if (!isRadioTrack && !isQuranTrack) incrementPlayCount(selectedTrack.id);
 
     if (shouldResolveLyrics) {
-      void MusicCatalogService.getLyrics(selectedTrack)
+      void resolveTrackLyrics(selectedTrack)
         .then((trackWithLyrics) => {
-          if (activeTrackRef.current?.id !== selectedTrack.id) return;
+          if (
+            activeTrackRef.current?.id !== selectedTrack.id
+            || getLyricsResolutionVersion(selectedTrack.id) !== requestVersion
+            || getLyricsResolutionIdentity(activeTrackRef.current) !== requestIdentity
+          ) return;
           activeTrackRef.current = trackWithLyrics;
           setActiveTrack(trackWithLyrics);
           downloadsRef.current = downloadsRef.current.map((saved) =>
@@ -830,7 +960,7 @@ function AppContent() {
           ));
         });
     }
-  }, [incrementPlayCount]);
+  }, [getLyricsResolutionVersion, incrementPlayCount, resolveTrackLyrics]);
 
   const playSelectedTrack = useCallback((track: Track, nextQueue: Track[]) => {
     const offlineTrack = downloadsRef.current.find((saved) => saved.id === track.id);
@@ -864,6 +994,87 @@ function AppContent() {
     }
     player.play();
   }, [activateTrack, player, rebuildNativeQueue, updatePlaybackQueue]);
+
+  useEffect(() => {
+    const currentTrack = activeTrackRef.current;
+    const sourceQueue = playbackQueue.length > 0 ? playbackQueue : tracks;
+    const currentIndex = currentTrack
+      ? sourceQueue.findIndex((queuedTrack) => queuedTrack.id === currentTrack.id)
+      : -1;
+    const shouldWrap = currentTrack?.provider === 'radio'
+      || currentTrack?.provider === 'audius'
+      || repeatMode === 'all';
+    const upcomingTracks: Track[] = [];
+
+    if (currentIndex >= 0 && sourceQueue.length > 1) {
+      const seenIds = new Set([currentTrack?.id]);
+      for (let offset = 1; offset <= 3; offset += 1) {
+        let nextIndex = currentIndex + offset;
+        if (nextIndex >= sourceQueue.length) {
+          if (!shouldWrap) break;
+          nextIndex %= sourceQueue.length;
+        }
+        const candidate = sourceQueue[nextIndex];
+        if (!candidate || seenIds.has(candidate.id)) continue;
+        seenIds.add(candidate.id);
+        upcomingTracks.push(candidate);
+      }
+    }
+
+    const upcomingIds = new Set(upcomingTracks.map((track) => track.id));
+    upcomingTrackIdsRef.current = upcomingIds;
+    const relevantIds = new Set([currentTrack?.id, ...upcomingIds].filter((id): id is string => Boolean(id)));
+    for (const id of resolvedLyricsCacheRef.current.keys()) {
+      if (!relevantIds.has(id)) resolvedLyricsCacheRef.current.delete(id);
+    }
+
+    const generation = ++lookaheadGenerationRef.current;
+    let cancelled = false;
+    for (const [index, upcomingTrack] of upcomingTracks.entries()) {
+      const artworkUri = upcomingTrack.artwork;
+      if (!artworkUri || !/^https?:\/\//i.test(artworkUri)) continue;
+
+      const headers = upcomingTrack.provider === 'local' ? getMusicApiHeaders() : undefined;
+      const prefetchKey = `${artworkUri}\u0000${JSON.stringify(headers ?? {})}`;
+      if (artworkPrefetchesRef.current.has(prefetchKey)) continue;
+      artworkPrefetchesRef.current.set(prefetchKey, true);
+      while (artworkPrefetchesRef.current.size > 24) {
+        const oldestKey = artworkPrefetchesRef.current.keys().next().value;
+        if (!oldestKey) break;
+        artworkPrefetchesRef.current.delete(oldestKey);
+      }
+
+      void ExpoImage.prefetch(artworkUri, {
+        cachePolicy: index === 0 ? 'memory-disk' : 'disk',
+        ...(headers ? { headers } : {}),
+      }).then((didPrefetch) => {
+        if (!didPrefetch) artworkPrefetchesRef.current.delete(prefetchKey);
+      }).catch(() => {
+        artworkPrefetchesRef.current.delete(prefetchKey);
+      });
+    }
+
+    const startLyricsWarmup = setTimeout(() => {
+      void (async () => {
+        for (const upcomingTrack of upcomingTracks) {
+          if (cancelled || lookaheadGenerationRef.current !== generation) return;
+          const isRadioTrack = upcomingTrack.provider === 'radio';
+          const isQuranTrack = upcomingTrack.provider === 'quran';
+          const hasLyrics = Boolean(upcomingTrack.lyrics?.some((line) => line.text.trim()));
+          if (!isRadioTrack && !isQuranTrack && !hasLyrics) {
+            await resolveTrackLyrics(upcomingTrack).catch(() => undefined);
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 360));
+        }
+      })();
+    }, 420);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(startLyricsWarmup);
+      if (lookaheadGenerationRef.current === generation) lookaheadGenerationRef.current += 1;
+    };
+  }, [activeTrack?.id, activeTrack?.provider, playbackQueue, repeatMode, resolveTrackLyrics, tracks]);
 
   // Reuse the native playlist so a skip does not discard its prepared queue items.
   const navigateNativeQueueToTrack = useCallback((
@@ -1304,6 +1515,8 @@ function AppContent() {
       ...updated,
       isFavorite: favoriteIdsRef.current.has(updated.id),
     };
+    invalidateResolvedLyrics(updated.id);
+    cacheResolvedLyrics(trackWithFavoriteState);
     const nextTracks = tracksRef.current.map((item) => item.id === updated.id ? trackWithFavoriteState : item);
     tracksRef.current = nextTracks;
     setTracks(nextTracks);
@@ -1316,10 +1529,11 @@ function AppContent() {
       setActiveTrack(trackWithFavoriteState);
     }
     return trackWithFavoriteState;
-  }, [updatePlaybackQueue]);
+  }, [cacheResolvedLyrics, invalidateResolvedLyrics, updatePlaybackQueue]);
 
   const updateTrackEverywhere = useCallback(async (updated: Track) => {
     const matchesTrack = (item: Track) => item.id === updated.id;
+    invalidateResolvedLyrics(updated.id);
     const trackWithFavoriteState = {
       ...updated,
       isFavorite: favoriteIdsRef.current.has(updated.id),
@@ -1359,7 +1573,7 @@ function AppContent() {
       PlaylistStorageService.updateTrack(trackWithFavoriteState),
     ]);
     return trackWithFavoriteState;
-  }, [player, updatePlaybackQueue]);
+  }, [invalidateResolvedLyrics, player, updatePlaybackQueue]);
 
   const toggleFavorite = useCallback(async (track: Track) => {
     const currentFavorite = favoriteStateLoaded.current
