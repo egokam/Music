@@ -181,34 +181,34 @@ const LandscapePlayerLayout = ({
   const outgoingTrackStyle = useAnimatedStyle(() => {
     const value = transitionReady ? transitionProgress.value : 0;
     return { opacity: trackTransitioning ? 1 - value : 1 };
-  }, [trackTransitioning, transitionReady, transitionProgress]);
+  });
   const incomingTrackStyle = useAnimatedStyle(() => {
     const value = transitionReady ? transitionProgress.value : 0;
     return { opacity: trackTransitioning ? value : 0 };
-  }, [trackTransitioning, transitionReady, transitionProgress]);
+  });
   const outgoingArtworkBlurStyle = useAnimatedStyle(() => {
     const value = transitionReady ? transitionProgress.value : 0;
     const blurEnvelope = 4 * value * (1 - value);
     return { opacity: trackTransitioning ? 0.72 * blurEnvelope * (1 - value) : 0 };
-  }, [trackTransitioning, transitionProgress, transitionReady]);
+  });
   const incomingArtworkBlurStyle = useAnimatedStyle(() => {
     const value = transitionReady ? transitionProgress.value : 0;
     const blurEnvelope = 4 * value * (1 - value);
     return { opacity: trackTransitioning ? 0.72 * blurEnvelope * value : 0 };
-  }, [trackTransitioning, transitionProgress, transitionReady]);
+  });
   const hasIncomingLyricsTrack = track.id !== incomingTrack.id;
   const outgoingLyricsStyle = useAnimatedStyle(() => ({
     opacity: hasIncomingLyricsTrack ? 1 - (transitionReady ? transitionProgress.value : 0) : 1,
-  }), [hasIncomingLyricsTrack, transitionProgress, transitionReady]);
+  }));
   const incomingLyricsStyle = useAnimatedStyle(() => ({
     opacity: hasIncomingLyricsTrack && transitionReady ? transitionProgress.value : 0,
-  }), [hasIncomingLyricsTrack, transitionProgress, transitionReady]);
+  }));
   const incomingLyricsContentStyle = useAnimatedStyle(() => ({
     opacity: incomingLyricsReady ? incomingLyricsRevealProgress.value : 0,
-  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  }));
   const incomingLyricsNoticeStyle = useAnimatedStyle(() => ({
     opacity: incomingLyricsReady ? 1 - incomingLyricsRevealProgress.value : 1,
-  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  }));
   const lyricsLayers = hasIncomingLyricsTrack
     ? [
         {
@@ -1532,10 +1532,10 @@ const PlayerOverlayView = ({
   });
   const incomingLyricsContentStyle = useAnimatedStyle(() => ({
     opacity: incomingLyricsReady ? incomingLyricsRevealProgress.value : 0,
-  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  }));
   const incomingLyricsNoticeStyle = useAnimatedStyle(() => ({
     opacity: incomingLyricsReady ? 1 - incomingLyricsRevealProgress.value : 1,
-  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  }));
   // Keep each keyed lyrics view mounted through the handoff so the incoming view
   // can become the displayed view without restarting its scroll or line animation.
   const lyricsPanelStyle = useAnimatedStyle(() => ({
@@ -1553,7 +1553,7 @@ const PlayerOverlayView = ({
       { scaleX: interpolate(progress.value, [0, 1], [Math.max(windowWidth - 92, 1) / Math.max(windowWidth - 60, 1), 1]) },
       { translateY: interpolate(progress.value, [0, 1], [miniTop, 0]) },
     ],
-  }), [displayTrack.id, track.id, trackTransition, transitionReadyTrackId]);
+  }));
   const incomingLyricsPanelStyle = useAnimatedStyle(() => ({
     height: interpolate(
       lyricsProgress.value,
@@ -1567,7 +1567,7 @@ const PlayerOverlayView = ({
       { scaleX: interpolate(progress.value, [0, 1], [Math.max(windowWidth - 92, 1) / Math.max(windowWidth - 60, 1), 1]) },
       { translateY: interpolate(progress.value, [0, 1], [miniTop, 0]) },
     ],
-  }), [displayTrack.id, track.id, trackTransition, transitionReadyTrackId]);
+  }));
   const queuePanelStyle = useAnimatedStyle(() => ({
     top: lyricsTextTop,
     height: interpolate(

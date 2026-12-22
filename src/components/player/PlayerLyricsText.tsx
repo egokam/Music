@@ -12,7 +12,7 @@ import Animated, {
 import {
   createLyricsTextData,
   createLyricsTextFrames,
-  lyricsWaveGlowAtPosition,
+  karaokeRevealPosition,
   type LyricsTextData,
 } from '../../../lyrics/src/lyrics/text';
 import type { TimedLine } from '../../../lyrics/src/lyrics/engine';
@@ -96,7 +96,7 @@ const LyricsGlyph = memo(({
   activation,
   wavePosition,
   characterCount,
-  shadowRadius,
+  lineWave,
   fontSize,
   lineHeight,
   fontFamily,
@@ -109,7 +109,7 @@ const LyricsGlyph = memo(({
   activation?: SharedValue<number>;
   wavePosition: SharedValue<number>;
   characterCount: number;
-  shadowRadius: number;
+  lineWave: boolean;
   fontSize: number;
   lineHeight: number;
   fontFamily?: string;
@@ -118,10 +118,9 @@ const LyricsGlyph = memo(({
     const lineActivation = activation ? clamp(activation.value, 0, 1) : 1;
     const edge = wavePosition.value;
     const softShare = KARAOKE_REVEAL / Math.max(characterCount * 0.52, 1);
-    const revealPosition = edge * (1 + softShare) - softShare;
+    const revealPosition = karaokeRevealPosition(edge, softShare, characterCount, lineWave);
     const edgeProgress = clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
     const easedFill = edgeProgress * edgeProgress * (3 - 2 * edgeProgress);
-    const glowStrength = lyricsWaveGlowAtPosition(edge, fraction, characterCount) * tintOpacity;
     const currentBaseTint = interpolateColor(
       lineActivation,
       [0, 1],
@@ -135,13 +134,8 @@ const LyricsGlyph = memo(({
 
     return {
       color,
-      textShadowColor: glowStrength > 0
-        ? interpolateColor(lineActivation * glowStrength, [0, 1], ['transparent', 'rgba(245,245,247,0.95)'])
-        : 'transparent',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: shadowRadius * lineActivation * (1 + glowStrength * 2),
     };
-  }, [activeTint, activation, baseTint, characterCount, fraction.end, fraction.start, shadowRadius, tintOpacity, wavePosition]);
+  });
 
   return (
     <Animated.Text
@@ -216,7 +210,7 @@ export const PlayerLyricsText = memo(({
         { scale: 1 + ACTIVE_LINE_PULSE_SCALE * pulse },
       ],
     };
-  }, [activation, linePulseStrength, pulsePosition]);
+  });
 
   useEffect(() => {
     const previous = previousPosition.current;
@@ -265,7 +259,7 @@ export const PlayerLyricsText = memo(({
           activation={activation}
           wavePosition={wavePosition}
           characterCount={frames.length}
-          shadowRadius={frame.shadowRadius * (baseSize / BASE_VERSE_SIZE)}
+          lineWave={data.lineWave}
           fontSize={baseSize}
           lineHeight={lineHeight}
           fontFamily={fontFamily}

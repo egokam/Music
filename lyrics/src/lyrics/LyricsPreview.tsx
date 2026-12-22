@@ -214,8 +214,6 @@ function LyricText({
               fontSize: baseSize * frame.fontScale,
               lineHeight: (BASE_VERSE_SIZE + ACTIVE_VERSE_GROWTH) * VERSE_LINE_HEIGHT,
               transform: [{ translateY: -frame.rise }],
-              textShadowColor: frame.glow > 0 ? colorMix(FOREGROUND, FOREGROUND, 0, frame.glow) : 'transparent',
-              textShadowRadius: frame.glow > 0 ? frame.shadowRadius : 0,
               includeFontPadding: false,
             }}
           >

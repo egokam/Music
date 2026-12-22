@@ -2083,7 +2083,9 @@ function AppContent() {
           : 0;
       return { track, dateAdded: Number.isFinite(dateAdded) ? dateAdded : 0 };
     })
-    .sort((first, second) => second.dateAdded - first.dateAdded || first.track.title.localeCompare(second.track.title))
+    .sort((first, second) => second.dateAdded - first.dateAdded
+      || first.track.title.localeCompare(second.track.title)
+      || first.track.id.localeCompare(second.track.id))
     .slice(0, 10)
     .map(({ track }) => track), [tracks]);
 

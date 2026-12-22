@@ -1,5 +1,4 @@
 import { Directory, File, Paths } from 'expo-file-system';
-import * as FileSystem from 'expo-file-system/legacy';
 import type { PlaylistSummary, Track } from '../types';
 
 type PlaylistState = {
@@ -9,6 +8,8 @@ type PlaylistState = {
 
 const directory = new Directory(Paths.document, 'musiqapp-playlists');
 const stateFile = new File(directory, 'playlists.json');
+const pendingStateFile = new File(directory, 'playlists.json.pending');
+const backupStateFile = new File(directory, 'playlists.json.backup');
 let writeQueue: Promise<unknown> = Promise.resolve();
 
 const emptyState = (): PlaylistState => ({ playlists: [], tracksByPlaylistId: {} });
@@ -17,18 +18,46 @@ const ensureDirectory = () => {
   if (!directory.exists) directory.create({ idempotent: true, intermediates: true });
 };
 
-const readState = async (): Promise<PlaylistState> => {
-  ensureDirectory();
-  if (!stateFile.exists) return emptyState();
+const parseState = async (file: File): Promise<PlaylistState | null> => {
+  if (!file.exists) return null;
   try {
-    const state = JSON.parse(await stateFile.text()) as Partial<PlaylistState>;
+    const state = JSON.parse(await file.text()) as Partial<PlaylistState>;
+    if (!Array.isArray(state.playlists)) return null;
+    const tracksByPlaylistId = state.tracksByPlaylistId && typeof state.tracksByPlaylistId === 'object'
+      ? Object.fromEntries(Object.entries(state.tracksByPlaylistId).filter((entry): entry is [string, Track[]] => Array.isArray(entry[1])))
+      : {};
     return {
-      playlists: Array.isArray(state.playlists) ? state.playlists : [],
-      tracksByPlaylistId: state.tracksByPlaylistId ?? {},
+      playlists: state.playlists,
+      tracksByPlaylistId,
     };
   } catch {
-    return emptyState();
+    return null;
   }
+};
+
+const readState = async (): Promise<PlaylistState> => {
+  ensureDirectory();
+  const pending = await parseState(pendingStateFile);
+  if (pending) {
+    try {
+      await pendingStateFile.move(stateFile, { overwrite: true });
+    } catch {
+      // A valid pending copy is still safe to read if promotion fails.
+    }
+    return pending;
+  }
+  const current = await parseState(stateFile);
+  if (current) return current;
+  const backup = await parseState(backupStateFile);
+  if (backup) {
+    try {
+      await backupStateFile.copy(stateFile, { overwrite: true });
+    } catch {
+      // The verified backup remains usable if restoring the primary file fails.
+    }
+    return backup;
+  }
+  return emptyState();
 };
 
 const writeState = async (state: PlaylistState) => {
@@ -52,7 +81,13 @@ const writeState = async (state: PlaylistState) => {
         : track),
     ])),
   };
-  await FileSystem.writeAsStringAsync(stateFile.uri, JSON.stringify(safeState));
+  pendingStateFile.create({ intermediates: true, overwrite: true });
+  await pendingStateFile.write(JSON.stringify(safeState));
+  if (!(await parseState(pendingStateFile))) throw new Error('Could not verify the saved playlists.');
+  if (await parseState(stateFile)) {
+    await stateFile.copy(backupStateFile, { overwrite: true });
+  }
+  await pendingStateFile.move(stateFile, { overwrite: true });
 };
 
 const updateState = async <T,>(mutate: (state: PlaylistState) => T | Promise<T>): Promise<T> => {
@@ -81,7 +116,7 @@ export const PlaylistStorageService = {
     return (await readState()).playlists;
   },
 
-  /** Remove stale remote playlist entries and keep only tracks present in the local library. */
+  /** Refresh cached metadata without deleting entries during temporary library gaps. */
   async reconcileWithLocalTracks(localTracks: Track[]): Promise<PlaylistSummary[]> {
     return updateState((state) => {
       const localById = new Map(localTracks.map((track) => [track.id, track]));
@@ -91,9 +126,10 @@ export const PlaylistStorageService = {
         const localPlaylistTracks = (state.tracksByPlaylistId[playlist.id] ?? []).flatMap((storedTrack) => {
           if (seen.has(storedTrack.id)) return [];
           const localTrack = localById.get(storedTrack.id);
-          if (!localTrack) return [];
           seen.add(storedTrack.id);
-          return [{ ...storedTrack, ...localTrack, localUri: localTrack.localUri }];
+          return [localTrack
+            ? { ...storedTrack, ...localTrack, localUri: localTrack.localUri ?? storedTrack.localUri }
+            : storedTrack];
         });
 
         state.tracksByPlaylistId[playlist.id] = localPlaylistTracks;

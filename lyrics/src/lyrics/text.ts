@@ -33,8 +33,6 @@ export type LyricsTextFrame = {
   color: string;
   fontScale: number;
   rise: number;
-  glow: number;
-  shadowRadius: number;
 };
 
 export type LyricsTextFrameOptions = {
@@ -59,23 +57,18 @@ function clamp(value: number, low: number, high: number) {
   return Math.max(low, Math.min(high, value));
 }
 
-/** A soft halo that travels along the shared, line-wide karaoke front. */
-export function lyricsWaveGlowAtPosition(
+/** Keeps line-synced reveal start/end aligned with the line's exact timing. */
+export function karaokeRevealPosition(
   progress: number,
-  fraction: LyricsTextFraction,
+  softShare: number,
   characterCount: number,
+  lineWave: boolean,
 ) {
   'worklet';
-  if (progress >= 1) return 0;
-
-  const softShare = KARAOKE_REVEAL / Math.max(characterCount * 0.52, 1);
-  const revealPosition = progress * (1 + softShare) - softShare;
-  const characterWidth = Math.max(fraction.end - fraction.start, 1 / Math.max(characterCount, 1));
-  const characterCenter = (fraction.start + fraction.end) / 2;
-  const distance = (revealPosition - characterCenter) / characterWidth;
-  // The overlapping Gaussian halos keep the moving front soft rather than
-  // making the glow jump from one character cell to the next.
-  return Math.exp(-0.5 * (distance / 0.82) ** 2);
+  const lastGlyphStart = lineWave
+    ? Math.max(0, (characterCount - 1) / Math.max(characterCount, 1))
+    : 1;
+  return progress * (lastGlyphStart + softShare) - softShare;
 }
 
 export function mixLyricsColor(from: string, to: string, share: number, forcedAlpha?: number) {
@@ -189,7 +182,7 @@ export function createLyricsTextFrames(
   const characters = graphemes(line.text);
   const progress = options.visibleKaraoke ? data.timeline.positionAt(options.positionMs) : 0;
   const softShare = KARAOKE_REVEAL / Math.max(characters.length * 0.52, 1);
-  const revealPosition = progress * (1 + softShare) - softShare;
+  const revealPosition = karaokeRevealPosition(progress, softShare, characters.length, data.lineWave);
   const pixelRatio = options.pixelRatio ?? 1;
   const strength = clamp(options.magnificationStrength ?? 100, 0, 100) / 100;
 
@@ -209,9 +202,6 @@ export function createLyricsTextFrames(
       : { rise: 0, glow: 0, swell: 0 };
     const edgeProgress = clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
     const lit = options.visibleKaraoke ? edgeProgress * edgeProgress * (3 - 2 * edgeProgress) : 0;
-    const waveGlow = options.visibleKaraoke
-      ? lyricsWaveGlowAtPosition(progress, fraction, characters.length)
-      : 0;
     const color = mixLyricsColor(options.baseTint, FOREGROUND, lit * options.tintOpacity);
     const estimatedWordWidth = fraction.letterCount * options.baseSize * 0.54;
     const swellRoom = index === characters.length - 1
@@ -232,8 +222,6 @@ export function createLyricsTextFrames(
       color,
       fontScale: quantizedFontSize / Math.max(options.baseSize, 1),
       rise,
-      glow: waveGlow * options.tintOpacity,
-      shadowRadius: Math.max(4, BASE_VERSE_SIZE * 0.14) * (quantizedFontSize / Math.max(options.baseSize, 1)),
     };
   });
 }

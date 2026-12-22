@@ -231,7 +231,7 @@ const LyricLineItem = React.memo(({
     activeLineIndex < 0
       ? 0
       : Math.max(0, Math.min(1, 1 - Math.abs(activeLinePosition.value - index)))
-  ), [activeLineIndex, activeLinePosition, index]);
+  ));
 
   useAnimatedReaction(
     () => ({
@@ -269,7 +269,6 @@ const LyricLineItem = React.memo(({
         }),
       );
     },
-    [index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollLineIndex, scrollOffset, scrollTarget],
   );
 
   const lineEmphasisStyle = useAnimatedStyle(() => {
@@ -286,7 +285,7 @@ const LyricLineItem = React.memo(({
       // shared pulse transform to the full active lyric line.
       transform: [{ translateY: lag }],
     };
-  }, [activeLinePosition, index, lineLagPosition, lyricCascadeEnabled, lyricCascadeStrength, scrollCascadeEnabled, scrollLineIndex, scrollPosition, viewportHeight]);
+  });
   const timedLine = useMemo(() => toTimedLine(line, index, lineEndTimeMs), [index, line, lineEndTimeMs]);
   const hasWordTiming = Boolean(timedLine.words?.some((word) => word.startMs !== undefined));
   const hasLineWave = !hasWordTiming && timedLine.endMs !== undefined;
@@ -669,7 +668,6 @@ const PlayerLyricsView = ({
     (paused, previous) => {
       if (paused !== previous) scheduleOnRN(handlePauseAutoScrollChange, paused);
     },
-    [handlePauseAutoScrollChange, pauseAutoScroll],
   );
 
   const recenterAfterManualScroll = useCallback(() => {

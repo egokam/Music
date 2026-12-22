@@ -8,6 +8,7 @@ import type { LyricsAttribution, Track } from '../types';
 // This directory stays inside the app's private Documents container.
 const downloadsDirectory = new Directory(Paths.document, 'Musiqapp');
 const indexFile = new File(downloadsDirectory, 'downloads.json');
+const backupIndexFile = new File(downloadsDirectory, 'downloads.json.backup');
 const pendingIndexFile = () => new File(downloadsDirectory, 'downloads.json.pending');
 const legacyLyricsCacheFiles = [
   new File(downloadsDirectory, 'spicy-lyrics-cache.json'),
@@ -18,6 +19,15 @@ let downloadedTracksCache: Track[] | null = null;
 let downloadedTracksLoad: Promise<Track[]> | null = null;
 let downloadedTracksRevision = 0;
 let indexWriteQueue: Promise<void> = Promise.resolve();
+
+const preserveSavedTrackState = (replacement: Track, savedTrack?: Track): Track => savedTrack
+  ? {
+      ...replacement,
+      // A refreshed audio/metadata record must not reset user-owned state.
+      isFavorite: savedTrack.isFavorite ?? replacement.isFavorite,
+      dateAdded: savedTrack.dateAdded ?? replacement.dateAdded,
+    }
+  : replacement;
 
 const withoutLegacyApiLyrics = (track: Track): Track => track.lyricsSource === 'spicy_lyrics_api'
   ? {
@@ -61,6 +71,14 @@ const writeIndexToDisk = (tracks: Track[]) => {
     const verified = JSON.parse(await pendingFile.text()) as unknown;
     if (!Array.isArray(verified) || verified.length !== safeTracks.length) {
       throw new Error('Could not verify the saved music library index.');
+    }
+    if (indexFile.exists) {
+      try {
+        const current = JSON.parse(await indexFile.text()) as unknown;
+        if (Array.isArray(current)) await indexFile.copy(backupIndexFile, { overwrite: true });
+      } catch {
+        // Do not replace the last valid pending snapshot with an invalid index.
+      }
     }
     await pendingFile.move(new File(downloadsDirectory, 'downloads.json'), { overwrite: true });
   });
@@ -676,7 +694,18 @@ const readIndexedTracks = async (): Promise<Track[]> => {
     }
     return pending;
   }
-  return (await parseTrackIndex(indexFile)) ?? [];
+  const current = await parseTrackIndex(indexFile);
+  if (current) return current;
+  const backup = await parseTrackIndex(backupIndexFile);
+  if (backup) {
+    try {
+      await writeIndexToDisk(backup);
+    } catch {
+      // The verified backup remains readable even if restoring the main index fails.
+    }
+    return backup;
+  }
+  return [];
 };
 
 const isArtworkUriAvailable = (uri: string | undefined) => {
@@ -1084,12 +1113,14 @@ export const OfflineMusicService = {
       dateAdded: Date.now(),
     };
     const current = await this.getDownloadedTracks();
-    const updated = [...current.filter((item) => item.id !== track.id), downloadedTrack];
+    const savedTrack = current.find((item) => item.id === track.id);
+    const persistedTrack = preserveSavedTrackState(downloadedTrack, savedTrack);
+    const updated = [...current.filter((item) => item.id !== track.id), persistedTrack];
     await saveIndexedTracks(updated);
-    const payload = lyricsPayloadFromTrack(downloadedTrack);
-    if (!payload) return downloadedTrack;
-    await this.embedLyricsInTrackAudio(downloadedTrack, payload);
-    return this.saveEmbeddedLyrics({ ...downloadedTrack, lyricsSource: 'embedded_musiqapp' }, payload.text);
+    const payload = lyricsPayloadFromTrack(persistedTrack);
+    if (!payload) return persistedTrack;
+    await this.embedLyricsInTrackAudio(persistedTrack, payload);
+    return this.saveEmbeddedLyrics({ ...persistedTrack, lyricsSource: 'embedded_musiqapp' }, payload.text);
   },
 
   /** Import a direct audio URL into the app's private Documents library. */
@@ -1131,10 +1162,11 @@ export const OfflineMusicService = {
       lyricsAvailable: false,
     };
     const current = await this.getDownloadedTracks();
-    const updated = [...current.filter((item) => item.id !== id), track];
+    const persistedTrack = preserveSavedTrackState(track, current.find((item) => item.id === id));
+    const updated = [...current.filter((item) => item.id !== id), persistedTrack];
     await saveIndexedTracks(updated);
     onProgress({ progress: 1, message: 'Saved to this device.', bytesDownloaded: audioFile.size ?? 0, totalBytes: audioFile.size ?? null });
-    return track;
+    return persistedTrack;
   },
 
   /** Copy a file selected from the Files app into the private music library. */
@@ -1213,15 +1245,16 @@ export const OfflineMusicService = {
       hasPlainLyrics: embedded.lyricsText ? embedded.hasPlainLyrics : Boolean(legacyLyrics?.hasPlainLyrics),
     };
     const current = await this.getDownloadedTracks();
-    await saveIndexedTracks([...current.filter((item) => item.id !== id), track]);
-    const payload = legacyLyrics ? lyricsPayloadFromTrack(track) : null;
-    if (!payload) return track;
+    const persistedTrack = preserveSavedTrackState(track, current.find((item) => item.id === id));
+    await saveIndexedTracks([...current.filter((item) => item.id !== id), persistedTrack]);
+    const payload = legacyLyrics ? lyricsPayloadFromTrack(persistedTrack) : null;
+    if (!payload) return persistedTrack;
     try {
-      await this.embedLyricsInTrackAudio(track, payload);
+      await this.embedLyricsInTrackAudio(persistedTrack, payload);
     } catch {
       // Keep lyrics in the private track record if an older audio file cannot be rewritten.
     }
-    return this.saveEmbeddedLyrics(track, payload.text);
+    return this.saveEmbeddedLyrics(persistedTrack, payload.text);
   },
 
   /** Import audio with embedded metadata, using legacy lyric sidecars only as a fallback. */
@@ -1233,6 +1266,7 @@ export const OfflineMusicService = {
   }> {
     ensureDirectory();
     const current = await this.getDownloadedTracks();
+    const currentById = new Map(current.map((track) => [track.id, track]));
     const imported: Track[] = [];
     const lyricsToEmbed = new Map<string, EmbeddedMp3LyricsPayload>();
     let skippedCount = 0;
@@ -1301,7 +1335,7 @@ export const OfflineMusicService = {
             }
           }
           const sidecarLyrics = sidecar?.text ? trackLyricsFromText(sidecar.text, sidecar.file.extension) : undefined;
-          const track: Track = {
+          const track = preserveSavedTrackState({
             id,
             title: embedded.title,
             artist: embedded.artist,
@@ -1332,7 +1366,7 @@ export const OfflineMusicService = {
             hasSyncedLyrics: embedded.lyricsText ? embedded.hasSyncedLyrics : Boolean(sidecarLyrics?.hasSyncedLyrics),
             hasPlainLyrics: embedded.lyricsText ? embedded.hasPlainLyrics : Boolean(sidecarLyrics?.hasPlainLyrics),
             dateAdded: Date.now(),
-          };
+          }, currentById.get(id));
           // Keep an existing imported copy intact until the replacement is fully copied
           // and its embedded tags have been read successfully.
           await stagingFile.move(audioFile, { overwrite: true });
