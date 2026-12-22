@@ -17,10 +17,10 @@ type PlaybackActions = {
   setLyricCascadeEnabled: (enabled: boolean) => void;
   lyricCascadeStrength: number;
   setLyricCascadeStrength: (strength: number) => void;
-  activeWordMagnificationEnabled: boolean;
-  setActiveWordMagnificationEnabled: (enabled: boolean) => void;
-  activeWordMagnificationStrength: number;
-  setActiveWordMagnificationStrength: (strength: number) => void;
+  activeLineMagnificationEnabled: boolean;
+  setActiveLineMagnificationEnabled: (enabled: boolean) => void;
+  activeLineMagnificationStrength: number;
+  setActiveLineMagnificationStrength: (strength: number) => void;
   apiConnected: boolean;
   apiInitializing: boolean;
   isLoadingTracks: boolean;

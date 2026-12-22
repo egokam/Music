@@ -13,7 +13,11 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 import { CustomTabBar } from './src/components/navigation/CustomTabBar';
 import { PlayerOverlay } from './src/components/player/PlayerOverlay';
-import { publishPlayerPlaybackStatus, type PlayerPlaybackStatus } from './src/services/PlayerStatusStore';
+import {
+  PLAYER_STATUS_UPDATE_INTERVAL_MS,
+  publishPlayerPlaybackStatus,
+  type PlayerPlaybackStatus,
+} from './src/services/PlayerStatusStore';
 import { LibrarySelectionBarContext, PlaybackContext, RadioPlaybackStatusContext, type LibrarySelectionBarState } from './src/contexts/PlaybackContext';
 import { AppearanceThemeProvider, useAppearanceTheme } from './src/contexts/AppearanceThemeContext';
 import { NowPlayingWidgetService } from './src/services/NowPlayingWidgetService';
@@ -38,8 +42,10 @@ const playbackCountsFile = new File(Paths.document, 'musiqapp-play-counts.json')
 const lineSyncedWordWavePreferenceKey = 'musiqapp-line-synced-word-wave-enabled';
 const lyricCascadeEnabledPreferenceKey = 'musiqapp-lyric-cascade-enabled';
 const lyricCascadeStrengthPreferenceKey = 'musiqapp-lyric-cascade-strength';
-const activeWordMagnificationEnabledPreferenceKey = 'musiqapp-active-word-magnification-enabled';
-const activeWordMagnificationStrengthPreferenceKey = 'musiqapp-active-word-magnification-strength';
+const activeLineMagnificationEnabledPreferenceKey = 'musiqapp-active-line-magnification-enabled';
+const activeLineMagnificationStrengthPreferenceKey = 'musiqapp-active-line-magnification-strength';
+const legacyActiveLineMagnificationEnabledPreferenceKey = 'musiqapp-active-word-magnification-enabled';
+const legacyActiveLineMagnificationStrengthPreferenceKey = 'musiqapp-active-word-magnification-strength';
 type PlaybackCounts = Record<string, number>;
 
 function TabFocusTransition({ children }: { children: ReactNode }) {
@@ -204,6 +210,7 @@ const PlayerStatusBridge = ({
       duration: status.duration,
       playing: status.playing,
       didJustFinish: status.didJustFinish,
+      playbackRate: status.playbackRate,
     };
     publishPlayerPlaybackStatus(nextStatus);
     onStatus(nextStatus);
@@ -237,7 +244,7 @@ function AppContent() {
   const { colors, isDark } = useAppearanceTheme();
   const startupFadeOpacity = useRef(new Animated.Value(0)).current;
   const startupFadeStarted = useRef(false);
-  const expoPlaylist = useAudioPlaylist({ updateInterval: 250 });
+  const expoPlaylist = useAudioPlaylist({ updateInterval: PLAYER_STATUS_UPDATE_INTERVAL_MS });
   const player = useMemo(() => ({
     play: () => expoPlaylist.play(),
     pause: () => expoPlaylist.pause(),
@@ -277,9 +284,9 @@ function AppContent() {
   const [lyricCascadeEnabled, setLyricCascadeEnabledState] = useState(true);
   const [lyricCascadeStrength, setLyricCascadeStrengthState] = useState(100);
   const lyricCascadeStrengthSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [activeWordMagnificationEnabled, setActiveWordMagnificationEnabledState] = useState(true);
-  const [activeWordMagnificationStrength, setActiveWordMagnificationStrengthState] = useState(100);
-  const activeWordMagnificationSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [activeLineMagnificationEnabled, setActiveLineMagnificationEnabledState] = useState(true);
+  const [activeLineMagnificationStrength, setActiveLineMagnificationStrengthState] = useState(100);
+  const activeLineMagnificationSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lyricsLoadingTrackId, setLyricsLoadingTrackId] = useState<string | null>(null);
   const [isLoadingTracks, setIsLoadingTracks] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -656,19 +663,19 @@ function AppContent() {
       void SecureStore.setItemAsync(lyricCascadeStrengthPreferenceKey, String(normalizedStrength)).catch(() => undefined);
     }, 250);
   }, [lyricCascadeStrengthSaveTimer]);
-  const setActiveWordMagnificationEnabled = useCallback((enabled: boolean) => {
-    setActiveWordMagnificationEnabledState(enabled);
-    void SecureStore.setItemAsync(activeWordMagnificationEnabledPreferenceKey, enabled ? 'true' : 'false').catch(() => undefined);
+  const setActiveLineMagnificationEnabled = useCallback((enabled: boolean) => {
+    setActiveLineMagnificationEnabledState(enabled);
+    void SecureStore.setItemAsync(activeLineMagnificationEnabledPreferenceKey, enabled ? 'true' : 'false').catch(() => undefined);
   }, []);
-  const setActiveWordMagnificationStrength = useCallback((strength: number) => {
+  const setActiveLineMagnificationStrength = useCallback((strength: number) => {
     const normalizedStrength = Math.round(Math.max(0, Math.min(100, strength)));
-    setActiveWordMagnificationStrengthState(normalizedStrength);
-    if (activeWordMagnificationSaveTimer.current) clearTimeout(activeWordMagnificationSaveTimer.current);
-    activeWordMagnificationSaveTimer.current = setTimeout(() => {
-      activeWordMagnificationSaveTimer.current = null;
-      void SecureStore.setItemAsync(activeWordMagnificationStrengthPreferenceKey, String(normalizedStrength)).catch(() => undefined);
+    setActiveLineMagnificationStrengthState(normalizedStrength);
+    if (activeLineMagnificationSaveTimer.current) clearTimeout(activeLineMagnificationSaveTimer.current);
+    activeLineMagnificationSaveTimer.current = setTimeout(() => {
+      activeLineMagnificationSaveTimer.current = null;
+      void SecureStore.setItemAsync(activeLineMagnificationStrengthPreferenceKey, String(normalizedStrength)).catch(() => undefined);
     }, 250);
-  }, [activeWordMagnificationSaveTimer]);
+  }, [activeLineMagnificationSaveTimer]);
 
   useEffect(() => {
     // Register the widget layout as soon as the app starts. Keep this independent
@@ -695,9 +702,11 @@ function AppContent() {
       SecureStore.getItemAsync(lineSyncedWordWavePreferenceKey).catch(() => null),
       SecureStore.getItemAsync(lyricCascadeEnabledPreferenceKey).catch(() => null),
       SecureStore.getItemAsync(lyricCascadeStrengthPreferenceKey).catch(() => null),
-      SecureStore.getItemAsync(activeWordMagnificationEnabledPreferenceKey).catch(() => null),
-      SecureStore.getItemAsync(activeWordMagnificationStrengthPreferenceKey).catch(() => null),
-    ]).then(([savedTracks, savedPlayCounts, lineSyncedWordWavePreference, lyricCascadeEnabledPreference, lyricCascadeStrengthPreference, activeWordMagnificationEnabledPreference, activeWordMagnificationStrengthPreference]) => {
+      SecureStore.getItemAsync(activeLineMagnificationEnabledPreferenceKey).catch(() => null),
+      SecureStore.getItemAsync(activeLineMagnificationStrengthPreferenceKey).catch(() => null),
+      SecureStore.getItemAsync(legacyActiveLineMagnificationEnabledPreferenceKey).catch(() => null),
+      SecureStore.getItemAsync(legacyActiveLineMagnificationStrengthPreferenceKey).catch(() => null),
+    ]).then(([savedTracks, savedPlayCounts, lineSyncedWordWavePreference, lyricCascadeEnabledPreference, lyricCascadeStrengthPreference, activeLineMagnificationEnabledPreference, activeLineMagnificationStrengthPreference, legacyActiveLineMagnificationEnabledPreference, legacyActiveLineMagnificationStrengthPreference]) => {
       if (!mounted) return;
       setLineSyncedWordWaveEnabledState(lineSyncedWordWavePreference !== 'false');
       setLyricCascadeEnabledState(lyricCascadeEnabledPreference !== 'false');
@@ -705,10 +714,14 @@ function AppContent() {
       if (lyricCascadeStrengthPreference !== null && Number.isFinite(savedCascadeStrength)) {
         setLyricCascadeStrengthState(Math.round(Math.max(0, Math.min(100, savedCascadeStrength))));
       }
-      setActiveWordMagnificationEnabledState(activeWordMagnificationEnabledPreference !== 'false');
-      const savedMagnificationStrength = Number(activeWordMagnificationStrengthPreference);
-      if (activeWordMagnificationStrengthPreference !== null && Number.isFinite(savedMagnificationStrength)) {
-        setActiveWordMagnificationStrengthState(Math.round(Math.max(0, Math.min(100, savedMagnificationStrength))));
+      const savedLineMagnificationEnabled = activeLineMagnificationEnabledPreference
+        ?? legacyActiveLineMagnificationEnabledPreference;
+      const savedLineMagnificationStrength = activeLineMagnificationStrengthPreference
+        ?? legacyActiveLineMagnificationStrengthPreference;
+      setActiveLineMagnificationEnabledState(savedLineMagnificationEnabled !== 'false');
+      const savedMagnificationStrength = Number(savedLineMagnificationStrength);
+      if (savedLineMagnificationStrength !== null && Number.isFinite(savedMagnificationStrength)) {
+        setActiveLineMagnificationStrengthState(Math.round(Math.max(0, Math.min(100, savedMagnificationStrength))));
       }
       playCountsRef.current = savedPlayCounts;
       setPlayCounts(savedPlayCounts);
@@ -1814,10 +1827,10 @@ function AppContent() {
     setLyricCascadeEnabled,
     lyricCascadeStrength,
     setLyricCascadeStrength,
-    activeWordMagnificationEnabled,
-    setActiveWordMagnificationEnabled,
-    activeWordMagnificationStrength,
-    setActiveWordMagnificationStrength,
+    activeLineMagnificationEnabled,
+    setActiveLineMagnificationEnabled,
+    activeLineMagnificationStrength,
+    setActiveLineMagnificationStrength,
     apiConnected,
     apiInitializing,
     isLoadingTracks,
@@ -1872,10 +1885,10 @@ function AppContent() {
     setLyricCascadeEnabled,
     lyricCascadeStrength,
     setLyricCascadeStrength,
-    activeWordMagnificationEnabled,
-    setActiveWordMagnificationEnabled,
-    activeWordMagnificationStrength,
-    setActiveWordMagnificationStrength,
+    activeLineMagnificationEnabled,
+    setActiveLineMagnificationEnabled,
+    activeLineMagnificationStrength,
+    setActiveLineMagnificationStrength,
     favoriteTracks,
     checkTrackLyrics,
     saveCheckedTrackLyrics,
@@ -1978,8 +1991,8 @@ function AppContent() {
                 lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
                 lyricCascadeEnabled={lyricCascadeEnabled}
                 lyricCascadeStrength={lyricCascadeStrength}
-                activeWordMagnificationEnabled={activeWordMagnificationEnabled}
-                activeWordMagnificationStrength={activeWordMagnificationStrength}
+                activeLineMagnificationEnabled={activeLineMagnificationEnabled}
+                activeLineMagnificationStrength={activeLineMagnificationStrength}
                 isFavorite={Boolean(activeTrack.isFavorite)}
                 isPlaying={playerIsPlaying}
                 durationSeconds={playerDuration || activeTrack.durationSeconds || 0}

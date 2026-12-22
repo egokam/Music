@@ -438,21 +438,21 @@ const AnimatedStrengthDisclosure = ({ visible, children }: { visible: boolean; c
 const LyricsMotionPreview = ({
   cascadeEnabled,
   cascadeStrength,
-  magnificationEnabled,
-  magnificationStrength,
+  lineMagnificationEnabled,
+  lineMagnificationStrength,
   lineSyncedWordWaveEnabled,
   isDark,
 }: {
   cascadeEnabled: boolean;
   cascadeStrength: number;
-  magnificationEnabled: boolean;
-  magnificationStrength: number;
+  lineMagnificationEnabled: boolean;
+  lineMagnificationStrength: number;
   lineSyncedWordWaveEnabled: boolean;
   isDark: boolean;
 }) => (
   <View
     accessible
-    accessibilityLabel="Looping lyrics preview for cascade and active word magnification"
+    accessibilityLabel="Looping preview of the player’s cascading lyrics and active line magnification"
     style={{ height: 238, borderRadius: 23, overflow: 'hidden', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.16)', marginTop: 18, marginBottom: 20 }}
   >
     <LinearGradient
@@ -467,13 +467,13 @@ const LyricsMotionPreview = ({
       colors={isDark ? ['rgba(0,0,0,0.24)', 'rgba(0,0,0,0.48)'] : ['rgba(255,255,255,0.06)', 'rgba(0,0,0,0.12)']}
       style={StyleSheet.absoluteFill}
     />
-    <View style={{ flex: 1, paddingHorizontal: 18, paddingVertical: 12, backgroundColor: 'transparent' }}>
+    <View style={{ flex: 1, paddingHorizontal: 18, backgroundColor: 'transparent' }}>
       <PlayerLyricsMotionPreview
         lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
         lyricCascadeEnabled={cascadeEnabled}
         lyricCascadeStrength={cascadeStrength}
-        activeWordMagnificationEnabled={magnificationEnabled}
-        activeWordMagnificationStrength={magnificationStrength}
+        activeLineMagnificationEnabled={lineMagnificationEnabled}
+        activeLineMagnificationStrength={lineMagnificationStrength}
       />
     </View>
   </View>
@@ -496,10 +496,10 @@ const SettingsContent = ({
     setLyricCascadeEnabled,
     lyricCascadeStrength,
     setLyricCascadeStrength,
-    activeWordMagnificationEnabled,
-    setActiveWordMagnificationEnabled,
-    activeWordMagnificationStrength,
-    setActiveWordMagnificationStrength,
+    activeLineMagnificationEnabled,
+    setActiveLineMagnificationEnabled,
+    activeLineMagnificationStrength,
+    setActiveLineMagnificationStrength,
   } = usePlaybackActions();
   const [isImportingFolder, setIsImportingFolder] = useState(false);
   const [isExportingLibrary, setIsExportingLibrary] = useState(false);
@@ -786,42 +786,42 @@ const SettingsContent = ({
               </Text>
             </AnimatedStrengthDisclosure>
             <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14 }}>
-              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Active word magnification</Text>
+              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Active line magnification</Text>
               <Switch
-                value={activeWordMagnificationEnabled}
-                onValueChange={setActiveWordMagnificationEnabled}
+                value={activeLineMagnificationEnabled}
+                onValueChange={setActiveLineMagnificationEnabled}
                 trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
                 thumbColor="#FFFFFF"
                 style={{ marginRight: -6, transform: [{ translateY: 11 }] }}
-                accessibilityLabel="Scale and raise the active lyric word"
+                accessibilityLabel="Scale and raise the active lyric line"
               />
             </View>
             <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
-              Gently scale and raise the active word as it is sung.
+              Pulse the active lyric line with a smooth size and rise animation.
             </Text>
-            <AnimatedStrengthDisclosure visible={activeWordMagnificationEnabled}>
+            <AnimatedStrengthDisclosure visible={activeLineMagnificationEnabled}>
               <View style={{ borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 7, marginTop: 10 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Magnification strength</Text>
-                  <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '600' }}>{activeWordMagnificationStrength}%</Text>
+                  <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Active line pulse strength</Text>
+                  <Text style={{ color: colors.secondaryText, fontSize: 13, fontWeight: '600' }}>{activeLineMagnificationStrength}%</Text>
                 </View>
                 <LyricsCascadeStrengthSlider
-                  value={activeWordMagnificationStrength}
-                  onChange={setActiveWordMagnificationStrength}
-                  disabled={!activeWordMagnificationEnabled}
+                  value={activeLineMagnificationStrength}
+                  onChange={setActiveLineMagnificationStrength}
+                  disabled={!activeLineMagnificationEnabled}
                   isDark={isDark}
-                  label="Active word magnification strength"
+                  label="Active line pulse strength"
                 />
               </View>
               <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
-                Controls how much the active word scales up and rises.
+                Controls the active line’s pulse size and rise.
               </Text>
             </AnimatedStrengthDisclosure>
             <LyricsMotionPreview
               cascadeEnabled={lyricCascadeEnabled}
               cascadeStrength={lyricCascadeStrength}
-              magnificationEnabled={activeWordMagnificationEnabled}
-              magnificationStrength={activeWordMagnificationStrength}
+              lineMagnificationEnabled={activeLineMagnificationEnabled}
+              lineMagnificationStrength={activeLineMagnificationStrength}
               lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
               isDark={isDark}
             />

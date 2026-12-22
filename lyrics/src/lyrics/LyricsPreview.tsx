@@ -30,18 +30,16 @@ import {
   instrumentalGapBefore,
   lineHasPassed,
   ownSungEnd,
-  pacedWindows,
   paceLimit,
   primaryKaraokeOpacity,
   primaryKaraokeVisible,
   progressBetween,
   rampAt,
   springStep,
-  wordEffects,
   type SpringState,
   type TimedLine,
-  type TimedWord,
 } from './engine';
+import { createLyricsTextData, createLyricsTextFrames, type LyricsTextData as LineData } from './text';
 
 const BASE_VERSE_SIZE = 27;
 const ACTIVE_VERSE_GROWTH = 2;
@@ -59,8 +57,6 @@ const BLUR = 0.13;
 const HAZE_EXPONENT = 0.45;
 const CONTROL_MS = 110;
 const BASE_MS = 200;
-const KARAOKE_REVEAL = 1.2;
-const LETTER_RISE = 0.07;
 const SIZE_STEP = 0.125;
 
 type SheetItem =
@@ -84,15 +80,6 @@ type PreviewFrame = {
   activeLine?: number;
   activeBreak?: number;
   transition: ActiveTransition;
-};
-
-type LineData = {
-  words: TimedWord[];
-  windows: ReturnType<typeof pacedWindows>;
-  timeline: KaraokeTimeline;
-  fractions: { start: number; end: number; wordIndex: number; letterIndex: number; letterCount: number }[];
-  worded: boolean;
-  lineWave: boolean;
 };
 
 const FOREGROUND = '#f5f5f7';
@@ -149,72 +136,6 @@ function makeSheetItems(lines: TimedLine[]): SheetItem[] {
   return items;
 }
 
-function buildLineData(line: TimedLine, pace?: number): LineData {
-  const worded = Boolean(line.words?.length);
-  const lineWave = !worded && line.endMs !== undefined;
-  const words = worded
-    ? line.words!
-    : lineWave
-      ? [{ text: line.text, startMs: line.startMs, endMs: line.endMs }]
-      : [];
-  const letters = graphemes(line.text);
-  const weights = words.map((word) => Math.max(graphemes(word.text.trim()).length, 1));
-  const totalWeight = Math.max(weights.reduce((sum, amount) => sum + amount, 0), letters.length, 1);
-  let weightOffset = 0;
-  const fractions = words.flatMap((word, wordIndex) => {
-    const wordLetters = graphemes(word.text.trim());
-    const count = Math.max(wordLetters.length, 1);
-    const start = weightOffset / totalWeight;
-    weightOffset += count;
-    const end = wordIndex === words.length - 1 ? 1 : weightOffset / totalWeight;
-    return wordLetters.map((_, letterIndex) => ({
-      start: start + ((end - start) * letterIndex) / count,
-      end: start + ((end - start) * (letterIndex + 1)) / count,
-      wordIndex,
-      letterIndex,
-      letterCount: count,
-    }));
-  });
-
-  // Timed word text can omit punctuation or spaces. Place those characters between word spans
-  // according to their reading position while keeping one continuous row-wide karaoke curve.
-  while (fractions.length < letters.length) {
-    const index = fractions.length;
-    const start = index / letters.length;
-    fractions.push({
-      start,
-      end: (index + 1) / letters.length,
-      wordIndex: Math.max(words.length - 1, 0),
-      letterIndex: index,
-      letterCount: letters.length,
-    });
-  }
-  if (fractions.length > letters.length) fractions.length = letters.length;
-
-  const spans = words.map((_, index) => {
-    const matching = fractions.filter((fraction) => fraction.wordIndex === index);
-    return {
-      start: matching[0]?.start ?? 0,
-      end: matching[matching.length - 1]?.end ?? 0,
-    };
-  });
-  const windows = pacedWindows(line.startMs, words, line.endMs, pace);
-  return {
-    words,
-    windows,
-    timeline: new KaraokeTimeline(
-      words,
-      spans,
-      line.startMs,
-      line.endMs,
-      pace,
-    ),
-    fractions,
-    worded,
-    lineWave,
-  };
-}
-
 function rowSoftness(top: number, viewportHeight: number) {
   const travel = top - viewportHeight * PIN;
   const reach = viewportHeight * (travel >= 0 ? 1 - PIN : PIN);
@@ -258,11 +179,16 @@ function LyricText({
   alignRight: boolean;
   animateLetters?: boolean;
 }) {
-  const chars = useMemo(() => graphemes(line.text), [line.text]);
-  const progress = visibleKaraoke
-    ? data.timeline.positionAt(positionMs)
-    : 0;
-  const softShare = KARAOKE_REVEAL / Math.max(chars.length * 0.52, 1);
+  const frames = useMemo(() => createLyricsTextFrames(line, data, {
+    positionMs,
+    visibleKaraoke,
+    baseTint,
+    tintOpacity,
+    baseSize,
+    lineSettle,
+    animateLetters,
+    pixelRatio: PixelRatio.get(),
+  }), [animateLetters, baseSize, baseTint, data, line, lineSettle, positionMs, tintOpacity, visibleKaraoke]);
 
   return (
     <Text
@@ -279,55 +205,21 @@ function LyricText({
         },
       ]}
     >
-      {chars.map((character, index) => {
-        const fraction = data.fractions[index] ?? {
-          start: index / Math.max(chars.length, 1),
-          end: (index + 1) / Math.max(chars.length, 1),
-          wordIndex: 0,
-          letterIndex: index,
-          letterCount: chars.length,
-        };
-        const window = data.windows[fraction.wordIndex];
-        const startMs = window?.startMs ?? line.startMs;
-        const endMs = window?.endMs ?? line.endMs ?? line.startMs;
-        const effects = animateLetters ? wordEffects(
-          startMs,
-          endMs,
-          positionMs,
-          fraction.letterIndex,
-          fraction.letterCount,
-        ) : { rise: 0, glow: 0, swell: 0 };
-        const edgeProgress = clamp((progress - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
-        const lit = visibleKaraoke ? edgeProgress * edgeProgress * (3 - 2 * edgeProgress) : 0;
-        const color = colorMix(baseTint, FOREGROUND, lit * tintOpacity);
-        const estimatedWordWidth = fraction.letterCount * baseSize * 0.54;
-        const swellRoom = index === chars.length - 1
-          ? 1
-          : Math.min((2 * baseSize) / Math.max(estimatedWordWidth, 1), 1);
-        const grown = animateLetters && data.worded ? effects.swell * swellRoom : 0;
-        const density = PixelRatio.get();
-        const fontSize = quantize(baseSize * (1 + grown) * density, SIZE_STEP) / density;
-        const glow = animateLetters && data.worded ? effects.glow : 0;
-        const maxRise = Math.max(Math.round(BASE_VERSE_SIZE * LETTER_RISE * density), 1) / density;
-        const riseSteps = Math.max(Math.ceil(maxRise * density / SIZE_STEP), 1);
-        const riseShare = Math.round(effects.rise * riseSteps) / riseSteps;
-        const rise = animateLetters && data.worded ? maxRise * riseShare * lineSettle : 0;
-        const shadowRadius = Math.max(4, BASE_VERSE_SIZE * 0.14) * (fontSize / Math.max(baseSize, 1));
-
+      {frames.map((frame, index) => {
         return (
           <Text
-            key={`${index}-${character}`}
+            key={`${index}-${frame.character}`}
             style={{
-              color,
-              fontSize,
+              color: frame.color,
+              fontSize: baseSize * frame.fontScale,
               lineHeight: (BASE_VERSE_SIZE + ACTIVE_VERSE_GROWTH) * VERSE_LINE_HEIGHT,
-              transform: [{ translateY: -rise }],
-              textShadowColor: glow > 0 ? colorMix(FOREGROUND, FOREGROUND, 0, glow) : 'transparent',
-              textShadowRadius: glow > 0 ? shadowRadius : 0,
+              transform: [{ translateY: -frame.rise }],
+              textShadowColor: frame.glow > 0 ? colorMix(FOREGROUND, FOREGROUND, 0, frame.glow) : 'transparent',
+              textShadowRadius: frame.glow > 0 ? frame.shadowRadius : 0,
               includeFontPadding: false,
             }}
           >
-            {character}
+            {frame.character}
           </Text>
         );
       })}
@@ -627,7 +519,10 @@ export function LyricsPreview() {
   const items = useMemo(() => makeSheetItems(DEMO_LYRICS), []);
   const pace = useMemo(() => paceLimit(DEMO_LYRICS), []);
   const allLines = useMemo(() => DEMO_LYRICS.flatMap((line) => [line, ...(line.secondary ?? [])]), []);
-  const lineData = useMemo(() => new Map(allLines.map((line) => [line.id, buildLineData(line, pace)])), [allLines, pace]);
+  const lineData = useMemo(
+    () => new Map(allLines.map((line) => [line.id, createLyricsTextData(line, pace)])),
+    [allLines, pace],
+  );
   const lineItemIndexes = useMemo(() => {
     const indexes = new Map<number, number>();
     items.forEach((item) => {
