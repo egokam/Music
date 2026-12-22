@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 export type PlayerPlaybackStatus = {
+  trackId?: string | null;
   currentTime: number;
   duration: number;
   playing: boolean;
@@ -22,6 +23,7 @@ let status: StoredPlayerPlaybackStatus = {
 };
 
 const listeners = new Set<() => void>();
+const trackListeners = new Set<() => void>();
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -29,13 +31,27 @@ const subscribe = (listener: () => void) => {
 };
 
 const getSnapshot = () => status;
+const subscribeToTrackId = (listener: () => void) => {
+  trackListeners.add(listener);
+  return () => trackListeners.delete(listener);
+};
+const getTrackIdSnapshot = () => status.trackId ?? null;
 
 export const publishPlayerPlaybackStatus = (nextStatus: PlayerPlaybackStatus) => {
+  const previousTrackId = status.trackId ?? null;
   status = { ...nextStatus, revision: status.revision + 1 };
   listeners.forEach((listener) => listener());
+  if (previousTrackId !== (status.trackId ?? null)) {
+    trackListeners.forEach((listener) => listener());
+  }
 };
 
 export const usePlayerPlaybackStatus = () => useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+export const usePlayerPlaybackTrackId = () => useSyncExternalStore(
+  subscribeToTrackId,
+  getTrackIdSnapshot,
+  getTrackIdSnapshot,
+);
 
 /** Interpolates between native 250 ms status reports for smooth lyric timing. */
 export const useInterpolatedPlayerPlaybackStatus = () => {

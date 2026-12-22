@@ -19,7 +19,7 @@ import { TrackActionsSheet } from '../songs/TrackActionsSheet';
 import type { SongMenuAnchor } from '../songs/SongListItem';
 import type { PlaylistSummary, Track } from '../../types';
 import type { TrackEditChanges } from '../../services/MusicCatalogService';
-import { usePlayerPlaybackStatus } from '../../services/PlayerStatusStore';
+import { usePlayerPlaybackStatus, usePlayerPlaybackTrackId } from '../../services/PlayerStatusStore';
 import { useAppearanceTheme } from '../../contexts/AppearanceThemeContext';
 
 const HAS_LIQUID_GLASS = isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
@@ -27,6 +27,9 @@ const TRACK_DETAILS_FADE_DURATION = 290;
 const TRACK_DETAILS_OVERLAP_GAP = 100;
 const TRACK_DETAILS_HANDOFF_FALLBACK = 1200;
 const TRACK_DETAILS_FADE_EASING = Easing.bezier(0.4, 0, 0.2, 1);
+const TRACK_LYRICS_STABILITY_DELAY = 90;
+const TRACK_LYRICS_REVEAL_DURATION = 140;
+type LyricsResolutionStatus = 'loading' | 'ready' | 'not-found' | 'failed';
 const ReanimatedExpoImage = ReanimatedAnimated.createAnimatedComponent(ExpoImage);
 const ReanimatedGlassView = ReanimatedAnimated.createAnimatedComponent(GlassView);
 const getArtworkSource = (track: Track) => track.artwork
@@ -47,8 +50,13 @@ type LandscapePlayerLayoutProps = {
   incomingLyrics: NonNullable<Track['lyrics']>;
   incomingHasLyrics: boolean;
   incomingIsLyricsLoading: boolean;
+  incomingLyricsResolutionStatus: LyricsResolutionStatus | null;
+  incomingLyricsReady: boolean;
+  incomingLyricsRevealProgress: SharedValue<number>;
+  lyricsHandoffTrackId: string | null;
   hasLyrics: boolean;
   isLyricsLoading: boolean;
+  canShowLyrics: boolean;
   lineSyncedWordWaveEnabled: boolean;
   lyricCascadeEnabled: boolean;
   lyricCascadeStrength: number;
@@ -103,8 +111,13 @@ const LandscapePlayerLayout = ({
   incomingLyrics,
   incomingHasLyrics,
   incomingIsLyricsLoading,
+  incomingLyricsResolutionStatus,
+  incomingLyricsReady,
+  incomingLyricsRevealProgress,
+  lyricsHandoffTrackId,
   hasLyrics,
   isLyricsLoading,
+  canShowLyrics,
   lineSyncedWordWaveEnabled,
   lyricCascadeEnabled,
   lyricCascadeStrength,
@@ -190,6 +203,12 @@ const LandscapePlayerLayout = ({
   const incomingLyricsStyle = useAnimatedStyle(() => ({
     opacity: hasIncomingLyricsTrack && transitionReady ? transitionProgress.value : 0,
   }), [hasIncomingLyricsTrack, transitionProgress, transitionReady]);
+  const incomingLyricsContentStyle = useAnimatedStyle(() => ({
+    opacity: incomingLyricsReady ? incomingLyricsRevealProgress.value : 0,
+  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  const incomingLyricsNoticeStyle = useAnimatedStyle(() => ({
+    opacity: incomingLyricsReady ? 1 - incomingLyricsRevealProgress.value : 1,
+  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
   const lyricsLayers = hasIncomingLyricsTrack
     ? [
         {
@@ -262,11 +281,11 @@ const LandscapePlayerLayout = ({
         <View style={{ width: '45%', alignItems: 'center', justifyContent: 'center', paddingRight: 12 }}>
           <TouchableOpacity
             onPress={onToggleLyrics}
-            disabled={!hasLyrics && !isLyricsLoading}
+            disabled={!canShowLyrics}
             activeOpacity={0.92}
             accessibilityRole="button"
             accessibilityLabel={lyricsExpanded ? 'Hide lyrics' : 'Show lyrics'}
-            accessibilityState={{ disabled: !hasLyrics && !isLyricsLoading, selected: lyricsExpanded }}
+            accessibilityState={{ disabled: !canShowLyrics, selected: lyricsExpanded }}
             style={{
               width: artworkSize,
               height: artworkSize,
@@ -275,7 +294,7 @@ const LandscapePlayerLayout = ({
               borderRadius: Math.min(24, artworkSize * 0.07),
               overflow: 'hidden',
               backgroundColor: 'rgba(255,255,255,0.08)',
-              opacity: hasLyrics || isLyricsLoading ? 1 : 0.94,
+              opacity: canShowLyrics ? 1 : 0.94,
             }}
           >
             <ReanimatedAnimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, outgoingTrackStyle]}>
@@ -390,42 +409,69 @@ const LandscapePlayerLayout = ({
             }}
             style={{ flex: 1, minHeight: 0, marginTop: 12, marginBottom: 10 }}
           >
-            {lyricsExpanded && (hasLyrics || isLyricsLoading) ? (
+            {lyricsExpanded ? (
               <View style={{ flex: 1 }}>
-                {lyricsLayers.map((layer) => (
-                  <ReanimatedAnimated.View
-                    key={layer.id}
-                    pointerEvents={layer.incoming || !hasIncomingLyricsTrack ? 'auto' : 'none'}
-                    style={[StyleSheet.absoluteFill, layer.incoming ? incomingLyricsStyle : outgoingLyricsStyle]}
-                  >
-                    {layer.hasLyrics ? (
-                      <PlayerLyrics
-                        trackId={layer.track.id}
-                        lyrics={layer.lines}
-                        freezePlayback={!layer.incoming && hasIncomingLyricsTrack}
-                        lyricsAttribution={layer.track.lyricsAttribution}
-                        lyricsSource={layer.track.lyricsSource}
-                        lyricsFileUri={layer.track.lyricsFileUri}
-                        lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
-                        lyricCascadeEnabled={lyricCascadeEnabled}
-                        lyricCascadeStrength={lyricCascadeStrength}
-                        activeLineMagnificationEnabled={activeLineMagnificationEnabled}
-                        activeLineMagnificationStrength={activeLineMagnificationStrength}
-                        lyricsFontSize={lyricsFontSize}
-                        lyricsFontFamily={lyricsFontFamily}
-                        pauseAutoScroll={pauseAutoScroll}
-                        viewportHeight={detailsViewportHeight}
-                        scrollGesture={scrollGesture as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
-                        scrollOffset={scrollOffset}
-                        onSeek={onSeek}
-                      />
-                    ) : layer.isLoading ? (
-                      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                        <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Checking for lyrics…</Text>
-                      </View>
-                    ) : null}
-                  </ReanimatedAnimated.View>
-                ))}
+                {lyricsLayers.map((layer) => {
+                  const isLyricsHandoffLayer = layer.incoming || (
+                    layer.track.id === incomingTrack.id && layer.track.id === lyricsHandoffTrackId
+                  );
+                  const hasTerminalLyricsState = layer.track.id === incomingTrack.id
+                    && incomingLyricsResolutionStatus !== null
+                    && incomingLyricsResolutionStatus !== 'loading';
+                  return (
+                    <ReanimatedAnimated.View
+                      key={layer.id}
+                      pointerEvents={layer.incoming || !hasIncomingLyricsTrack ? 'auto' : 'none'}
+                      style={[StyleSheet.absoluteFill, layer.incoming ? incomingLyricsStyle : outgoingLyricsStyle]}
+                    >
+                      {layer.hasLyrics ? (
+                        <ReanimatedAnimated.View style={isLyricsHandoffLayer ? [StyleSheet.absoluteFill, incomingLyricsContentStyle] : { flex: 1 }}>
+                          <PlayerLyrics
+                            trackId={layer.track.id}
+                            lyrics={layer.lines}
+                            freezePlayback={(!layer.incoming && hasIncomingLyricsTrack) || (isLyricsHandoffLayer && !incomingLyricsReady)}
+                            lyricsAttribution={layer.track.lyricsAttribution}
+                            lyricsSource={layer.track.lyricsSource}
+                            lyricsFileUri={layer.track.lyricsFileUri}
+                            lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+                            lyricCascadeEnabled={lyricCascadeEnabled}
+                            lyricCascadeStrength={lyricCascadeStrength}
+                            activeLineMagnificationEnabled={activeLineMagnificationEnabled}
+                            activeLineMagnificationStrength={activeLineMagnificationStrength}
+                            lyricsFontSize={lyricsFontSize}
+                            lyricsFontFamily={lyricsFontFamily}
+                            pauseAutoScroll={pauseAutoScroll}
+                            viewportHeight={detailsViewportHeight}
+                            scrollGesture={scrollGesture as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
+                            scrollOffset={scrollOffset}
+                            onSeek={onSeek}
+                          />
+                        </ReanimatedAnimated.View>
+                      ) : layer.isLoading && !isLyricsHandoffLayer ? (
+                        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                          <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Checking for lyrics…</Text>
+                        </View>
+                      ) : isLyricsHandoffLayer || hasTerminalLyricsState ? (
+                        <ReanimatedAnimated.View
+                          style={isLyricsHandoffLayer
+                            ? [StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }, incomingLyricsContentStyle]
+                            : { flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>
+                            {incomingLyricsResolutionStatus === 'failed' ? 'Lyrics unavailable' : 'No lyrics found'}
+                          </Text>
+                        </ReanimatedAnimated.View>
+                      ) : null}
+                      {isLyricsHandoffLayer && !incomingLyricsReady ? (
+                        <ReanimatedAnimated.View
+                          style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }, incomingLyricsNoticeStyle]}
+                        >
+                          <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Fetching lyrics…</Text>
+                        </ReanimatedAnimated.View>
+                      ) : null}
+                    </ReanimatedAnimated.View>
+                  );
+                })}
               </View>
             ) : queueExpanded ? (
               <PlayerQueuePanel
@@ -602,6 +648,8 @@ const PlayerOverlayView = ({
   visible,
   track,
   lyricsLoadingTrackId,
+  lyricsResolutionTrackId,
+  lyricsResolutionStatus,
   lineSyncedWordWaveEnabled,
   lyricCascadeEnabled,
   lyricCascadeStrength,
@@ -647,6 +695,8 @@ const PlayerOverlayView = ({
   visible: boolean;
   track: Track;
   lyricsLoadingTrackId: string | null;
+  lyricsResolutionTrackId: string | null;
+  lyricsResolutionStatus: LyricsResolutionStatus | null;
   lineSyncedWordWaveEnabled: boolean;
   lyricCascadeEnabled: boolean;
   lyricCascadeStrength: number;
@@ -704,6 +754,7 @@ const PlayerOverlayView = ({
   const pauseLyricsAutoScroll = useSharedValue(false);
   const sheetPanAllowed = useSharedValue(true);
   const trackTransition = useSharedValue(1);
+  const incomingLyricsRevealProgress = useSharedValue(1);
   const trackTransitionGeneration = useRef(0);
   const trackTransitionCommitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const trackTransitionFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -716,6 +767,10 @@ const PlayerOverlayView = ({
   const [displayTrack, setDisplayTrack] = useState(track);
   const displayTrackRef = useRef(track);
   const [transitionReadyTrackId, setTransitionReadyTrackId] = useState(track.id);
+  const [lyricsHandoffTrackId, setLyricsHandoffTrackId] = useState<string | null>(null);
+  const lastLyricsTrackId = useRef(track.id);
+  const [lyricsHandoffStableTrackId, setLyricsHandoffStableTrackId] = useState<string | null>(null);
+  const [lyricsPlayerReadyTrackId, setLyricsPlayerReadyTrackId] = useState<string | null>(null);
   const [trackActions, setTrackActions] = useState<{ track: Track; anchor: SongMenuAnchor } | null>(null);
   const [trackTransitionSettling, setTrackTransitionSettling] = useState(false);
   const trackTransitionSettlingRef = useRef(false);
@@ -772,17 +827,61 @@ const PlayerOverlayView = ({
     />
   ) : null;
   const queuePageActiveRef = useRef(queueExpanded);
+  const playbackTrackId = usePlayerPlaybackTrackId();
   const lyrics = useMemo(() => renderedTrack.lyrics ?? [], [renderedTrack.lyrics]);
   const hasLyrics = useMemo(() => lyrics.some((line) => line.text.trim().length > 0), [lyrics]);
-  const isLyricsLoading = lyricsLoadingTrackId === renderedTrack.id;
-  const canShowLyrics = hasLyrics || isLyricsLoading;
-  const lyricsExpanded = lyricsView.trackId === renderedTrack.id && lyricsView.expanded && canShowLyrics;
+  const renderedLyricsResolutionStatus = lyricsResolutionTrackId === renderedTrack.id
+    ? lyricsResolutionStatus
+    : null;
+  const isLyricsLoading = lyricsLoadingTrackId === renderedTrack.id || renderedLyricsResolutionStatus === 'loading';
+  const lyricsViewRequested = lyricsView.trackId === renderedTrack.id && lyricsView.expanded;
+  const lyricsResolutionSettled = renderedLyricsResolutionStatus !== null && renderedLyricsResolutionStatus !== 'loading';
+  const canShowLyrics = hasLyrics || isLyricsLoading || lyricsResolutionSettled || lyricsViewRequested;
+  const lyricsExpanded = lyricsViewRequested && canShowLyrics;
   const incomingLyrics = useMemo(() => track.lyrics ?? [], [track.lyrics]);
   const incomingHasLyrics = useMemo(
     () => incomingLyrics.some((line) => line.text.trim().length > 0),
     [incomingLyrics],
   );
-  const incomingIsLyricsLoading = lyricsLoadingTrackId === track.id;
+  const incomingLyricsResolutionStatus = lyricsResolutionTrackId === track.id ? lyricsResolutionStatus : null;
+  const incomingIsLyricsLoading = lyricsLoadingTrackId === track.id || incomingLyricsResolutionStatus === 'loading';
+  const incomingLyricsResolved = incomingLyricsResolutionStatus === null
+    ? incomingHasLyrics
+    : incomingLyricsResolutionStatus !== 'loading';
+  const incomingLyricsReady = lyricsHandoffStableTrackId === track.id
+    && incomingLyricsResolved
+    && (lyricsPlayerReadyTrackId === track.id || playbackTrackId === track.id);
+  useLayoutEffect(() => {
+    if (lastLyricsTrackId.current === track.id) return;
+    lastLyricsTrackId.current = track.id;
+    cancelAnimation(incomingLyricsRevealProgress);
+    incomingLyricsRevealProgress.value = 0;
+    setLyricsHandoffTrackId(track.id);
+    setLyricsHandoffStableTrackId(null);
+    setLyricsPlayerReadyTrackId(null);
+    const nextTrackId = track.id;
+    const stableTimer = setTimeout(
+      () => setLyricsHandoffStableTrackId(nextTrackId),
+      TRACK_DETAILS_OVERLAP_GAP + TRACK_LYRICS_STABILITY_DELAY,
+    );
+    return () => clearTimeout(stableTimer);
+  }, [incomingLyricsRevealProgress, track.id]);
+  useEffect(() => {
+    if (
+      lyricsHandoffStableTrackId !== track.id
+      || !incomingLyricsResolved
+      || playbackTrackId !== track.id
+    ) return;
+    setLyricsPlayerReadyTrackId(track.id);
+  }, [incomingLyricsResolved, lyricsHandoffStableTrackId, playbackTrackId, track.id]);
+  useEffect(() => {
+    if (!incomingLyricsReady) return;
+    incomingLyricsRevealProgress.value = withTiming(1, {
+      duration: TRACK_LYRICS_REVEAL_DURATION,
+      easing: TRACK_DETAILS_FADE_EASING,
+    });
+    return () => cancelAnimation(incomingLyricsRevealProgress);
+  }, [incomingLyricsReady, incomingLyricsRevealProgress]);
   const hasIncomingLyricsTrack = displayTrack.id !== track.id;
   const lyricsLayers = hasIncomingLyricsTrack
     ? [
@@ -835,12 +934,6 @@ const PlayerOverlayView = ({
   [incomingQueueIndex, queue, track.id]);
   const displayArtworkSource = useMemo(() => getArtworkSource(displayTrack), [displayTrack]);
   const incomingArtworkSource = useMemo(() => getArtworkSource(track), [track]);
-  const lyricsLoadingTrackIdRef = useRef(lyricsLoadingTrackId);
-
-  useEffect(() => {
-    lyricsLoadingTrackIdRef.current = lyricsLoadingTrackId;
-  }, [lyricsLoadingTrackId]);
-
   useEffect(() => {
     queuePageActiveRef.current = queueExpanded;
   }, [queueExpanded]);
@@ -879,12 +972,10 @@ const PlayerOverlayView = ({
       currentLyricsView.trackId === previousTrackId &&
       currentLyricsView.expanded
     ) {
-      const nextTrackHasLyrics = Boolean(nextTrack.lyrics?.some((line) => line.text.trim()));
-      const nextTrackIsLoadingLyrics = lyricsLoadingTrackIdRef.current === nextTrack.id;
       detailsScrollOffset.value = incomingLyricsScrollOffset.value;
       setTrackedLyricsView({
         trackId: nextTrack.id,
-        expanded: nextTrackHasLyrics || nextTrackIsLoadingLyrics,
+        expanded: true,
       });
     }
     const currentQueueView = queueViewRef.current;
@@ -1439,6 +1530,12 @@ const PlayerOverlayView = ({
     const center = interpolate(lyricsProgress.value, [0, 1], [controlsCenter, lyricsControlsCenter]);
     return { top: center + 100 };
   });
+  const incomingLyricsContentStyle = useAnimatedStyle(() => ({
+    opacity: incomingLyricsReady ? incomingLyricsRevealProgress.value : 0,
+  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
+  const incomingLyricsNoticeStyle = useAnimatedStyle(() => ({
+    opacity: incomingLyricsReady ? 1 - incomingLyricsRevealProgress.value : 1,
+  }), [incomingLyricsReady, incomingLyricsRevealProgress]);
   // Keep each keyed lyrics view mounted through the handoff so the incoming view
   // can become the displayed view without restarting its scroll or line animation.
   const lyricsPanelStyle = useAnimatedStyle(() => ({
@@ -1525,8 +1622,13 @@ const PlayerOverlayView = ({
               incomingLyrics={incomingLyrics}
               incomingHasLyrics={incomingHasLyrics}
               incomingIsLyricsLoading={incomingIsLyricsLoading}
+              incomingLyricsResolutionStatus={incomingLyricsResolutionStatus}
+              incomingLyricsReady={incomingLyricsReady}
+              incomingLyricsRevealProgress={incomingLyricsRevealProgress}
+              lyricsHandoffTrackId={lyricsHandoffTrackId}
               hasLyrics={hasLyrics}
               isLyricsLoading={isLyricsLoading}
+              canShowLyrics={canShowLyrics}
               lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
               lyricCascadeEnabled={lyricCascadeEnabled}
               lyricCascadeStrength={lyricCascadeStrength}
@@ -2217,44 +2319,71 @@ const PlayerOverlayView = ({
       </GestureDetector>
       {visible && lyricsExpanded ? (
         <View pointerEvents="box-none" style={{ position: 'absolute', left: 30, right: 30, top: lyricsTextTop, height: lyricsViewportHeight, zIndex: 21 }}>
-          {lyricsLayers.map((layer) => (
-            <ReanimatedAnimated.View
-              key={layer.id}
-              pointerEvents={layer.incoming || !hasIncomingLyricsTrack ? 'auto' : 'none'}
-              style={[
-                { position: 'absolute', left: 0, right: 0, top: 0, overflow: 'hidden' },
-                layer.incoming ? incomingLyricsPanelStyle : lyricsPanelStyle,
-              ]}
-            >
-              {layer.hasLyrics ? (
-                <PlayerLyrics
-                  key={layer.id}
-                  trackId={layer.track.id}
-                  lyrics={layer.lines}
-                  freezePlayback={!layer.incoming && hasIncomingLyricsTrack}
-                  lyricsAttribution={layer.track.lyricsAttribution}
-                  lyricsSource={layer.track.lyricsSource}
-                  lyricsFileUri={layer.track.lyricsFileUri}
-                  lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
-                  lyricCascadeEnabled={lyricCascadeEnabled}
-                  lyricCascadeStrength={lyricCascadeStrength}
-                  activeLineMagnificationEnabled={activeLineMagnificationEnabled}
-                  activeLineMagnificationStrength={activeLineMagnificationStrength}
-                  lyricsFontSize={lyricsFontSize}
-                  lyricsFontFamily={lyricsFontFamily}
-                  pauseAutoScroll={pauseLyricsAutoScroll}
-                  viewportHeight={lyricsViewportHeight}
-                  scrollGesture={detailsScrollGesture as unknown as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
-                  scrollOffset={layer.incoming ? incomingLyricsScrollOffset : detailsScrollOffset}
-                  onSeek={onSeek}
-                />
-              ) : layer.isLoading ? (
-                <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Checking for lyrics…</Text>
-                </View>
-              ) : null}
-            </ReanimatedAnimated.View>
-          ))}
+          {lyricsLayers.map((layer) => {
+            const isLyricsHandoffLayer = layer.incoming || (
+              layer.track.id === track.id && layer.track.id === lyricsHandoffTrackId
+            );
+            const hasTerminalLyricsState = layer.track.id === track.id
+              && incomingLyricsResolutionStatus !== null
+              && incomingLyricsResolutionStatus !== 'loading';
+            return (
+              <ReanimatedAnimated.View
+                key={layer.id}
+                pointerEvents={layer.incoming || !hasIncomingLyricsTrack ? 'auto' : 'none'}
+                style={[
+                  { position: 'absolute', left: 0, right: 0, top: 0, overflow: 'hidden' },
+                  layer.incoming ? incomingLyricsPanelStyle : lyricsPanelStyle,
+                ]}
+              >
+                {layer.hasLyrics ? (
+                  <ReanimatedAnimated.View style={isLyricsHandoffLayer ? [StyleSheet.absoluteFill, incomingLyricsContentStyle] : { flex: 1 }}>
+                    <PlayerLyrics
+                      key={layer.id}
+                      trackId={layer.track.id}
+                      lyrics={layer.lines}
+                      freezePlayback={(!layer.incoming && hasIncomingLyricsTrack) || (isLyricsHandoffLayer && !incomingLyricsReady)}
+                      lyricsAttribution={layer.track.lyricsAttribution}
+                      lyricsSource={layer.track.lyricsSource}
+                      lyricsFileUri={layer.track.lyricsFileUri}
+                      lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
+                      lyricCascadeEnabled={lyricCascadeEnabled}
+                      lyricCascadeStrength={lyricCascadeStrength}
+                      activeLineMagnificationEnabled={activeLineMagnificationEnabled}
+                      activeLineMagnificationStrength={activeLineMagnificationStrength}
+                      lyricsFontSize={lyricsFontSize}
+                      lyricsFontFamily={lyricsFontFamily}
+                      pauseAutoScroll={pauseLyricsAutoScroll}
+                      viewportHeight={lyricsViewportHeight}
+                      scrollGesture={detailsScrollGesture as unknown as React.ComponentProps<typeof PlayerLyrics>['scrollGesture']}
+                      scrollOffset={layer.incoming ? incomingLyricsScrollOffset : detailsScrollOffset}
+                      onSeek={onSeek}
+                    />
+                  </ReanimatedAnimated.View>
+                ) : layer.isLoading && !isLyricsHandoffLayer ? (
+                  <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Checking for lyrics…</Text>
+                  </View>
+                ) : isLyricsHandoffLayer || hasTerminalLyricsState ? (
+                  <ReanimatedAnimated.View
+                    style={isLyricsHandoffLayer
+                      ? [StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }, incomingLyricsContentStyle]
+                      : { flex: 1, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>
+                      {incomingLyricsResolutionStatus === 'failed' ? 'Lyrics unavailable' : 'No lyrics found'}
+                    </Text>
+                  </ReanimatedAnimated.View>
+                ) : null}
+                {isLyricsHandoffLayer && !incomingLyricsReady ? (
+                  <ReanimatedAnimated.View
+                    style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }, incomingLyricsNoticeStyle]}
+                  >
+                    <Text style={{ color: 'rgba(255,255,255,0.58)', fontSize: 15 }}>Fetching lyrics…</Text>
+                  </ReanimatedAnimated.View>
+                ) : null}
+              </ReanimatedAnimated.View>
+            );
+          })}
         </View>
       ) : null}
       {trackActionsSheet}
@@ -2269,6 +2398,8 @@ const playerOverlayViewPropsAreEqual = (previous: PlayerOverlayViewProps, next: 
     previous.visible !== next.visible ||
     previous.track !== next.track ||
     previous.lyricsLoadingTrackId !== next.lyricsLoadingTrackId ||
+    previous.lyricsResolutionTrackId !== next.lyricsResolutionTrackId ||
+    previous.lyricsResolutionStatus !== next.lyricsResolutionStatus ||
     previous.lineSyncedWordWaveEnabled !== next.lineSyncedWordWaveEnabled ||
     previous.lyricCascadeEnabled !== next.lyricCascadeEnabled ||
     previous.lyricCascadeStrength !== next.lyricCascadeStrength ||

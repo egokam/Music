@@ -801,18 +801,18 @@ const SettingsContent = ({
             </Text>
 
             <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Line synced word wave</Text>
+              <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Line synced lyrics wave</Text>
               <Switch
                 value={lineSyncedWordWaveEnabled}
                 onValueChange={setLineSyncedWordWaveEnabled}
                 trackColor={{ false: isDark ? '#454545' : '#D1D1D6', true: '#FA5265' }}
                 thumbColor="#FFFFFF"
                 style={{ marginRight: -6, transform: [{ translateY: 11 }] }}
-                accessibilityLabel="Animate line-synced lyrics with the word wave"
+                accessibilityLabel="Animate line-synced lyrics with a continuous glowing wave"
               />
             </View>
             <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 8 }}>
-              Animate line-synced lyrics with a moving word highlight. Word-timed lyrics stay animated.
+              Animate line-synced lyrics with a continuous glowing wave across each line. Word-timed lyrics use the same line-wide wave automatically.
             </Text>
             <View style={{ minHeight: 50, borderRadius: 15, backgroundColor: settingSurface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
               <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>Prioritize word-synced lyrics</Text>

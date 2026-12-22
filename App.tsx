@@ -50,6 +50,10 @@ const legacyActiveLineMagnificationStrengthPreferenceKey = 'musiqapp-active-word
 const lyricsFontSizePreferenceKey = 'musiqapp-lyrics-font-size';
 const lyricsFontFamilyPreferenceKey = 'musiqapp-lyrics-font-family';
 type PlaybackCounts = Record<string, number>;
+type LyricsResolutionState = {
+  trackId: string;
+  status: 'loading' | 'ready' | 'not-found' | 'failed';
+};
 type ResolvedLyricsFields = Pick<Track,
   | 'lyrics'
   | 'syncedLyrics'
@@ -244,10 +248,12 @@ const PlayerStatusBridge = ({
   playlist,
   onStatus,
   onTrackIndexChange,
+  getTrackIdForIndex,
 }: {
   playlist: AudioPlaylist;
   onStatus: (status: PlayerPlaybackStatus) => void;
   onTrackIndexChange: (index: number) => void;
+  getTrackIdForIndex: (index: number) => string | null;
 }) => {
   const status = useAudioPlaylistStatus(playlist);
   const lastReportedTrackIndexRef = useRef<number | null>(null);
@@ -260,6 +266,7 @@ const PlayerStatusBridge = ({
 
   useEffect(() => {
     const nextStatus = {
+      trackId: getTrackIdForIndex(status.currentIndex),
       currentTime: status.currentTime,
       duration: status.duration,
       playing: status.playing,
@@ -268,7 +275,7 @@ const PlayerStatusBridge = ({
     };
     publishPlayerPlaybackStatus(nextStatus);
     onStatus(nextStatus);
-  }, [onStatus, status]);
+  }, [getTrackIdForIndex, onStatus, status]);
 
   // trackChanged is the immediate signal. Reconcile from playlist status too,
   // so a missed native event cannot leave the UI and lock-screen metadata stale.
@@ -345,6 +352,7 @@ function AppContent() {
   const [lyricsFontFamily, setLyricsFontFamilyState] = useState('system-default');
   const lyricsFontSizeSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lyricsLoadingTrackId, setLyricsLoadingTrackId] = useState<string | null>(null);
+  const [lyricsResolution, setLyricsResolution] = useState<LyricsResolutionState | null>(null);
   const [isLoadingTracks, setIsLoadingTracks] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [downloadingTrackIds, setDownloadingTrackIds] = useState<string[]>([]);
@@ -410,6 +418,7 @@ function AppContent() {
   const playerVolumeRef = useRef(1);
   const playerPlaybackRateRef = useRef(1);
   const playlistTrackIdsRef = useRef<string[]>([]);
+  const getPlaylistTrackId = useCallback((index: number) => playlistTrackIdsRef.current[index] ?? null, []);
   const playlistTrackSourceKeysRef = useRef<string[]>([]);
   const pendingPlaylistTrackIdRef = useRef<string | null>(null);
   const rewindSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -932,8 +941,20 @@ function AppContent() {
       Boolean(selectedTrack.localUri)
       || !hasLyrics
     );
+    // Local tracks may already carry library lyrics, but resolving them again can
+    // replace those lines with higher-priority embedded lyrics. Keep the handoff
+    // placeholder until that resolution is complete whenever it is uncached.
+    const shouldWaitForLyrics = shouldResolveLyrics && !hasCachedResolution;
+    const initialTrackHasLyrics = Boolean(initialTrack.lyrics?.some((line) => line.text.trim()));
+    const initialLyricsResolutionStatus: LyricsResolutionState['status'] = shouldWaitForLyrics
+      ? 'loading'
+      : initialTrackHasLyrics ? 'ready' : 'not-found';
+    setLyricsResolution({
+      trackId: selectedTrack.id,
+      status: initialLyricsResolutionStatus,
+    });
     const requestVersion = currentVersion;
-    setLyricsLoadingTrackId(shouldResolveLyrics && !hasLyrics && !hasCachedResolution ? selectedTrack.id : null);
+    setLyricsLoadingTrackId(shouldWaitForLyrics ? selectedTrack.id : null);
     if (!isRadioTrack && !isQuranTrack) incrementPlayCount(selectedTrack.id);
 
     if (shouldResolveLyrics) {
@@ -946,6 +967,10 @@ function AppContent() {
           ) return;
           activeTrackRef.current = trackWithLyrics;
           setActiveTrack(trackWithLyrics);
+          setLyricsResolution({
+            trackId: selectedTrack.id,
+            status: trackWithLyrics.lyrics?.some((line) => line.text.trim()) ? 'ready' : 'not-found',
+          });
           downloadsRef.current = downloadsRef.current.map((saved) =>
             saved.id === trackWithLyrics.id
               ? { ...saved, ...trackWithLyrics, localUri: saved.localUri }
@@ -953,7 +978,15 @@ function AppContent() {
           );
           setDownloadedTracks(downloadsRef.current);
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (
+            activeTrackRef.current?.id === selectedTrack.id
+            && getLyricsResolutionVersion(selectedTrack.id) === requestVersion
+            && getLyricsResolutionIdentity(activeTrackRef.current) === requestIdentity
+          ) {
+            setLyricsResolution({ trackId: selectedTrack.id, status: 'failed' });
+          }
+        })
         .finally(() => {
           setLyricsLoadingTrackId((loadingTrackId) => (
             loadingTrackId === selectedTrack.id ? null : loadingTrackId
@@ -1614,6 +1647,7 @@ function AppContent() {
       activeTrackRef.current = null;
       setActiveTrack(null);
       setLyricsLoadingTrackId(null);
+      setLyricsResolution(null);
     }
   }, [player, updateQueueAndNativePlaylist]);
 
@@ -1968,6 +2002,7 @@ function AppContent() {
       activeTrackRef.current = null;
       setActiveTrack(null);
       setLyricsLoadingTrackId(null);
+      setLyricsResolution(null);
     }
     return result.freedBytes;
   }, [player, updateQueueAndNativePlaylist]);
@@ -2178,6 +2213,7 @@ function AppContent() {
             playlist={expoPlaylist}
             onStatus={handlePlayerStatus}
             onTrackIndexChange={handlePlaylistTrackIndexChange}
+            getTrackIdForIndex={getPlaylistTrackId}
           />
           <AndroidUpdatePrompt />
           <PlaybackContext.Provider value={playbackActions}>
@@ -2235,6 +2271,8 @@ function AppContent() {
                 visible={playerVisible}
                 track={activeTrack}
                 lyricsLoadingTrackId={lyricsLoadingTrackId}
+                lyricsResolutionTrackId={lyricsResolution?.trackId ?? null}
+                lyricsResolutionStatus={lyricsResolution?.status ?? null}
                 lineSyncedWordWaveEnabled={lineSyncedWordWaveEnabled}
                 lyricCascadeEnabled={lyricCascadeEnabled}
                 lyricCascadeStrength={lyricCascadeStrength}

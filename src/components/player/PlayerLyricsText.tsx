@@ -12,6 +12,7 @@ import Animated, {
 import {
   createLyricsTextData,
   createLyricsTextFrames,
+  lyricsWaveGlowAtPosition,
   type LyricsTextData,
 } from '../../../lyrics/src/lyrics/text';
 import type { TimedLine } from '../../../lyrics/src/lyrics/engine';
@@ -95,9 +96,7 @@ const LyricsGlyph = memo(({
   activation,
   wavePosition,
   characterCount,
-  glow,
   shadowRadius,
-  effectDurationMs,
   fontSize,
   lineHeight,
   fontFamily,
@@ -110,33 +109,19 @@ const LyricsGlyph = memo(({
   activation?: SharedValue<number>;
   wavePosition: SharedValue<number>;
   characterCount: number;
-  glow: number;
   shadowRadius: number;
-  effectDurationMs: number;
   fontSize: number;
   lineHeight: number;
   fontFamily?: string;
 }) => {
-  const animatedGlow = useSharedValue(glow);
-  useEffect(() => {
-    cancelAnimation(animatedGlow);
-    if (effectDurationMs <= 0) {
-      animatedGlow.value = glow;
-      return;
-    }
-
-    animatedGlow.value = withTiming(glow, { duration: effectDurationMs, easing: Easing.linear });
-  }, [animatedGlow, effectDurationMs, glow]);
-  useEffect(() => () => {
-    cancelAnimation(animatedGlow);
-  }, [animatedGlow]);
-
   const animatedStyle = useAnimatedStyle(() => {
     const lineActivation = activation ? clamp(activation.value, 0, 1) : 1;
     const edge = wavePosition.value;
     const softShare = KARAOKE_REVEAL / Math.max(characterCount * 0.52, 1);
-    const edgeProgress = clamp((edge - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
+    const revealPosition = edge * (1 + softShare) - softShare;
+    const edgeProgress = clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
     const easedFill = edgeProgress * edgeProgress * (3 - 2 * edgeProgress);
+    const glowStrength = lyricsWaveGlowAtPosition(edge, fraction, characterCount) * tintOpacity;
     const currentBaseTint = interpolateColor(
       lineActivation,
       [0, 1],
@@ -150,13 +135,13 @@ const LyricsGlyph = memo(({
 
     return {
       color,
-      textShadowColor: animatedGlow.value > 0
-        ? interpolateColor(lineActivation * animatedGlow.value, [0, 1], ['transparent', 'rgba(245,245,247,1)'])
+      textShadowColor: glowStrength > 0
+        ? interpolateColor(lineActivation * glowStrength, [0, 1], ['transparent', 'rgba(245,245,247,0.95)'])
         : 'transparent',
       textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: shadowRadius * lineActivation,
+      textShadowRadius: shadowRadius * lineActivation * (1 + glowStrength * 2),
     };
-  }, [activeTint, activation, animatedGlow, baseTint, characterCount, fraction.end, fraction.start, shadowRadius, tintOpacity, wavePosition]);
+  }, [activeTint, activation, baseTint, characterCount, fraction.end, fraction.start, shadowRadius, tintOpacity, wavePosition]);
 
   return (
     <Animated.Text
@@ -207,11 +192,6 @@ export const PlayerLyricsText = memo(({
       ? clamp((positionMs - line.startMs) / lineDurationMs, 0, 1)
       : targetPosition
     : 0;
-  const previous = previousPosition.current;
-  const playbackDelta = previous === null ? 0 : Math.abs(positionMs - previous);
-  const effectDurationMs = playbackDelta === 0 || playbackDelta > 1_500
-    ? 0
-    : Math.max(1, Math.min(80, playbackDelta));
   const lineHeight = requestedLineHeight ?? baseSize * VERSE_LINE_HEIGHT;
   const frames = useMemo(() => createLyricsTextFrames(line, data, {
     positionMs,
@@ -285,9 +265,7 @@ export const PlayerLyricsText = memo(({
           activation={activation}
           wavePosition={wavePosition}
           characterCount={frames.length}
-          glow={animateLetters ? frame.glow : 0}
           shadowRadius={frame.shadowRadius * (baseSize / BASE_VERSE_SIZE)}
-          effectDurationMs={effectDurationMs}
           fontSize={baseSize}
           lineHeight={lineHeight}
           fontFamily={fontFamily}
