@@ -368,7 +368,7 @@ const LyricLineItem = React.memo(({
             id: `mobile-${index}-background-${voiceIndex}`,
             text: voice.text,
             startMs: voice.timeMs ?? timedLine.startMs,
-            endMs: timedLine.endMs,
+            endMs: voice.endTimeMs ?? timedLine.endMs,
             words: toTimedWords(voice.words),
           };
           const voiceHasWordTiming = Boolean(voiceLine.words?.some((word) => word.startMs !== undefined));
@@ -514,7 +514,7 @@ const PlayerLyricsView = ({
       id: `${mainLine.id}-background-${voiceIndex}`,
       text: voice.text,
       startMs: voice.timeMs ?? mainLine.startMs,
-      endMs: mainLine.endMs,
+      endMs: voice.endTimeMs ?? mainLine.endMs,
       words: toTimedWords(voice.words),
     }));
     return [mainLine, ...backgroundLines];

@@ -3,6 +3,7 @@
 import {
   KaraokeTimeline,
   graphemes,
+  karaokeWindow,
   pacedWindows,
   wordEffects,
   type TimedLine,
@@ -24,6 +25,8 @@ export type LyricsTextData = {
   timeline: KaraokeTimeline;
   fractions: LyricsTextFraction[];
   worded: boolean;
+  wordTimed: boolean;
+  karaokeWindows: (TimeWindow | undefined)[];
   lineWave: boolean;
 };
 
@@ -71,6 +74,26 @@ export function karaokeRevealPosition(
   return progress * (lastGlyphStart + softShare) - softShare;
 }
 
+/** Per-character reveal within one explicitly timed word, eased over its time window. */
+export function timedWordCharacterEdge(
+  positionMs: number,
+  startMs: number,
+  endMs: number,
+  letterIndex: number,
+  letterCount: number,
+) {
+  'worklet';
+  const duration = Math.max(endMs - startMs, 1);
+  const linearProgress = Math.max(0, Math.min(1, (positionMs - startMs) / duration));
+  const wordProgress = linearProgress * linearProgress * (3 - 2 * linearProgress);
+  const count = Math.max(letterCount, 1);
+  const softShare = KARAOKE_REVEAL / Math.max(count * 0.52, 1);
+  const revealPosition = karaokeRevealPosition(wordProgress, softShare, count, true);
+  const letterStart = Math.max(0, Math.min(count - 1, letterIndex)) / count;
+  const edgeProgress = (revealPosition - letterStart) / Math.max(softShare, 1e-5) + 1;
+  return Math.max(0, Math.min(1, edgeProgress));
+}
+
 export function mixLyricsColor(from: string, to: string, share: number, forcedAlpha?: number) {
   const parseColor = (value: string) => {
     const rgba = value.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?/i);
@@ -103,53 +126,74 @@ export function mixLyricsColor(from: string, to: string, share: number, forcedAl
 
 /** Builds the same song-paced character map used by the React Native preview. */
 export function createLyricsTextData(line: TimedLine, pace?: number): LyricsTextData {
-  const worded = Boolean(line.words?.length);
-  const lineWave = !worded && line.endMs !== undefined;
+  const worded = Boolean(line.words?.some((word) => word.startMs !== undefined));
   const words = worded
     ? line.words!
-    : lineWave
+    : line.endMs !== undefined
       ? [{ text: line.text, startMs: line.startMs, endMs: line.endMs }]
       : [];
   const letters = graphemes(line.text);
-  const weights = words.map((word) => Math.max(graphemes(word.text.trim()).length, 1));
-  const totalWeight = Math.max(weights.reduce((sum, amount) => sum + amount, 0), letters.length, 1);
-  let weightOffset = 0;
-  const fractions = words.flatMap((word, wordIndex) => {
-    const wordLetters = graphemes(word.text.trim());
-    const count = Math.max(wordLetters.length, 1);
-    const start = weightOffset / totalWeight;
-    weightOffset += count;
-    const end = wordIndex === words.length - 1 ? 1 : weightOffset / totalWeight;
-    return wordLetters.map((_, letterIndex) => ({
-      start: start + ((end - start) * letterIndex) / count,
-      end: start + ((end - start) * (letterIndex + 1)) / count,
+  const characterCount = Math.max(letters.length, 1);
+  let wordSearchFrom = 0;
+  const wordRanges = words.map((word) => {
+    const target = graphemes(word.text.trim());
+    if (!target.length) return undefined;
+    for (let start = wordSearchFrom; start <= letters.length - target.length; start += 1) {
+      if (target.every((character, offset) => letters[start + offset] === character)) {
+        wordSearchFrom = start + target.length;
+        return { start, end: start + target.length };
+      }
+    }
+    return undefined;
+  });
+  let previousEnd = 0;
+  const orderedWordRanges = wordRanges.map((range) => {
+    if (!range || range.start < previousEnd) return undefined;
+    previousEnd = range.end;
+    return range;
+  });
+  const lineFractions = letters.map((_, index) => {
+    const directWordIndex = orderedWordRanges.findIndex((range) => range && index >= range.start && index < range.end);
+    const previousWordIndex = orderedWordRanges.reduce((found, range, wordIndex) => (
+      range && range.end <= index ? wordIndex : found
+    ), -1);
+    const nextWordIndex = orderedWordRanges.findIndex((range) => range && range.start > index);
+    const wordIndex = directWordIndex >= 0
+      ? directWordIndex
+      : previousWordIndex >= 0
+        ? previousWordIndex
+        : Math.max(nextWordIndex, 0);
+    const range = orderedWordRanges[wordIndex];
+    const letterCount = range ? range.end - range.start : characterCount;
+    const letterIndex = range
+      ? Math.max(0, Math.min(letterCount - 1, index - range.start))
+      : index;
+    return {
+      start: index / characterCount,
+      end: (index + 1) / characterCount,
       wordIndex,
       letterIndex,
-      letterCount: count,
-    }));
+      letterCount,
+    };
   });
 
-  // Timed word text can omit punctuation or spaces. Keep a continuous row-wide curve.
-  while (fractions.length < letters.length) {
-    const index = fractions.length;
-    fractions.push({
-      start: index / letters.length,
-      end: (index + 1) / letters.length,
-      wordIndex: Math.max(words.length - 1, 0),
-      letterIndex: index,
-      letterCount: letters.length,
-    });
-  }
-  if (fractions.length > letters.length) fractions.length = letters.length;
-  const characterCount = Math.max(letters.length, 1);
-  const lineFractions = fractions.map((fraction, index) => ({
-    ...fraction,
-    start: index / characterCount,
-    end: (index + 1) / characterCount,
-  }));
+  const karaokeWindows = words.map((_, index) => karaokeWindow(undefined, words, line.endMs, index));
+  const distinctWordWindows = new Set(
+    karaokeWindows
+      .filter((window): window is TimeWindow => Boolean(window && window.endMs > window.startMs))
+      .map((window) => `${window.startMs}:${window.endMs}`),
+  ).size;
+  const wordTimed = worded
+    && words.length > 1
+    && orderedWordRanges.length === words.length
+    && orderedWordRanges.every(Boolean)
+    && words.every((word) => word.startMs !== undefined)
+    && karaokeWindows.every((window) => window && window.endMs > window.startMs)
+    && distinctWordWindows > 1;
+  const lineWave = !wordTimed && line.endMs !== undefined;
 
-  // The visible karaoke fill is one tube for the whole line. Line timing sets
-  // the sweep duration; word timestamps never restart it at word edges.
+  // Keep a line-wide clock for unworded lines and as a fallback when word timing
+  // is incomplete. Fully timed words use their own windows in the reveal below.
   const explicitWordEnds = words
     .map((word) => word.endMs)
     .filter((end): end is number => end !== undefined && Number.isFinite(end));
@@ -166,9 +210,11 @@ export function createLyricsTextData(line: TimedLine, pace?: number): LyricsText
   return {
     words,
     windows: pacedWindows(line.startMs, words, line.endMs, pace),
+    karaokeWindows,
     timeline,
     fractions: lineFractions,
     worded,
+    wordTimed,
     lineWave,
   };
 }
@@ -200,7 +246,16 @@ export function createLyricsTextFrames(
     const effects = options.animateLetters
       ? wordEffects(startMs, endMs, options.positionMs, fraction.letterIndex, fraction.letterCount)
       : { rise: 0, glow: 0, swell: 0 };
-    const edgeProgress = clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
+    const wordWindow = data.karaokeWindows[fraction.wordIndex];
+    const edgeProgress = data.wordTimed && wordWindow
+      ? timedWordCharacterEdge(
+        options.positionMs,
+        wordWindow.startMs,
+        wordWindow.endMs,
+        fraction.letterIndex,
+        fraction.letterCount,
+      )
+      : clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
     const lit = options.visibleKaraoke ? edgeProgress * edgeProgress * (3 - 2 * edgeProgress) : 0;
     const color = mixLyricsColor(options.baseTint, FOREGROUND, lit * options.tintOpacity);
     const estimatedWordWidth = fraction.letterCount * options.baseSize * 0.54;

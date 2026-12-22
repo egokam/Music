@@ -30,6 +30,8 @@ export const LrcCheckerRow = ({
   state,
   errorMessage,
   qualityWarning,
+  hasBackgroundVocals = false,
+  isCheckingBetterVersion = false,
   hasRetryCandidate = false,
   disabled: externallyDisabled = false,
   onCheck,
@@ -41,6 +43,8 @@ export const LrcCheckerRow = ({
   state: LrcCheckState;
   errorMessage?: string;
   qualityWarning?: string;
+  hasBackgroundVocals?: boolean;
+  isCheckingBetterVersion?: boolean;
   hasRetryCandidate?: boolean;
   disabled?: boolean;
   onCheck: () => void;
@@ -48,13 +52,12 @@ export const LrcCheckerRow = ({
   onRetry: () => void;
   onPaste: () => void;
 }) => {
-  const review = state === 'candidate' || hasRetryCandidate;
-  const retryableMatch = review || hasRetryCandidate;
-  const lookupDisabled = externallyDisabled || state === 'checking' || (state === 'synced' && !hasRetryCandidate);
+  const retryableMatch = state === 'candidate' || hasRetryCandidate;
+  const lookupDisabled = externallyDisabled || state === 'checking' || isCheckingBetterVersion;
   const pasteDisabled = externallyDisabled || state === 'checking';
 
   return (
-    <View style={{ minHeight: 86, paddingLeft: 20, flexDirection: 'row', alignItems: 'center' }}>
+    <View style={{ minHeight: hasBackgroundVocals ? 100 : 86, paddingLeft: 20, flexDirection: 'row', alignItems: 'center' }}>
       {track.artwork ? (
         <Image
           source={{ uri: track.artwork, headers: getMusicApiHeaders() }}
@@ -67,17 +70,23 @@ export const LrcCheckerRow = ({
         </View>
       )}
 
-      <View style={{ flex: 1, minWidth: 0, minHeight: 86, marginLeft: 12, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: '#29292B', justifyContent: 'center' }}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: hasBackgroundVocals ? 100 : 86, marginLeft: 12, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: '#29292B', justifyContent: 'center' }}>
         <Text numberOfLines={1} style={{ color: 'white', fontSize: 16, fontWeight: '600' }}>{track.title}</Text>
         <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 13, marginTop: 3 }}>{track.artist}</Text>
+        {hasBackgroundVocals ? (
+          <View accessibilityLabel="Includes timed background vocals" style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 2, marginTop: 4, borderRadius: 7, backgroundColor: 'rgba(230,185,76,0.14)' }}>
+            <ThemedIonicons name="mic-outline" size={11} color="#E6B94C" />
+            <Text style={{ color: '#E6B94C', fontSize: 10, fontWeight: '700' }}>Background vocals</Text>
+          </View>
+        ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-          {state === 'checking' ? (
-            <ActivityIndicator size="small" color={stateColor[state]} style={{ marginRight: 5, transform: [{ scale: 0.72 }] }} />
+          {state === 'checking' || isCheckingBetterVersion ? (
+            <ActivityIndicator size="small" color={isCheckingBetterVersion ? '#E6B94C' : stateColor[state]} style={{ marginRight: 5, transform: [{ scale: 0.72 }] }} />
           ) : (
             <ThemedIonicons
-              name={state === 'synced' ? 'checkmark-circle' : state === 'candidate' ? 'help-circle' : state === 'error' ? 'alert-circle' : state === 'plain' ? 'text' : 'ellipse-outline'}
+              name={qualityWarning ? 'sparkles' : state === 'synced' ? 'checkmark-circle' : state === 'candidate' ? 'help-circle' : state === 'error' ? 'alert-circle' : state === 'plain' ? 'text' : 'ellipse-outline'}
               size={13}
-              color={stateColor[state]}
+              color={qualityWarning ? '#E6B94C' : stateColor[state]}
               style={{ marginRight: 5 }}
             />
           )}
@@ -88,7 +97,9 @@ export const LrcCheckerRow = ({
               ? state === 'candidate'
                 ? `Match found; incomplete search: ${errorMessage}`
                 : `Lookup incomplete: ${errorMessage}`
-              : stateLabel[state]}
+              : isCheckingBetterVersion
+                ? 'Checking for a better version…'
+                : stateLabel[state]}
           </Text>
         </View>
       </View>
@@ -96,53 +107,61 @@ export const LrcCheckerRow = ({
       <View style={{ width: 76, alignItems: 'center', justifyContent: 'center', marginRight: 7 }}>
         {retryableMatch ? (
           <>
-            {review ? (
-              <TouchableOpacity
-                onPress={onReview}
-                disabled={lookupDisabled}
-                accessibilityRole="button"
-                accessibilityLabel={`Review synced lyric match for ${track.title}`}
-                style={{ minHeight: 25, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
-              >
-                <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700' }}>Review</Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={{ minHeight: 25, alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: stateColor[state], fontSize: 12, fontWeight: '700' }}>{state === 'synced' ? 'Ready' : 'Text'}</Text>
-              </View>
-            )}
             <TouchableOpacity
-              onPress={onRetry}
+              onPress={onReview}
               disabled={lookupDisabled}
               accessibilityRole="button"
-              accessibilityLabel={`Retry with a different lyric version for ${track.title}`}
-              style={{ minHeight: 24, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
+              accessibilityLabel={`Review synced lyric match for ${track.title}`}
+              style={{ minHeight: 25, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
             >
-              <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+              <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700' }}>Review</Text>
             </TouchableOpacity>
+            {state === 'candidate' ? (
+              <TouchableOpacity
+                onPress={onRetry}
+                disabled={lookupDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Retry with a different lyric version for ${track.title}`}
+                style={{ minHeight: 24, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
+              >
+                <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+              </TouchableOpacity>
+            ) : state === 'synced' ? (
+              <TouchableOpacity
+                onPress={onCheck}
+                disabled={lookupDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={`Refresh lyric scan for ${track.title}`}
+                style={{ width: 28, height: 24, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
+              >
+                <ThemedIonicons name="refresh" size={16} color="#FA5265" />
+              </TouchableOpacity>
+            ) : null}
           </>
         ) : (
-          <TouchableOpacity
-            onPress={onCheck}
-            disabled={lookupDisabled}
-            accessibilityRole="button"
-            accessibilityLabel={state === 'error' ? `Retry lyrics search for ${track.title}` : `Check synced lyrics for ${track.title}`}
-            style={{ minHeight: 38, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
-          >
-            <Text style={{ color: state === 'unchecked' || state === 'missing' || state === 'error' || state === 'plain' ? '#FA5265' : stateColor[state], fontSize: 12, fontWeight: '700' }}>
-              {state === 'synced'
-                ? 'Ready'
-                : state === 'checking'
-                  ? ''
-                  : state === 'error'
-                    ? 'Retry'
-                    : state === 'unchecked'
-                      ? 'Check'
-                      : state === 'missing'
-                        ? 'Search'
-                        : 'Add LRC'}
-            </Text>
-          </TouchableOpacity>
+          state === 'synced' ? (
+            <TouchableOpacity
+              onPress={onCheck}
+              disabled={lookupDisabled}
+              accessibilityRole="button"
+              accessibilityLabel={`Refresh lyric scan for ${track.title}`}
+              style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
+            >
+              <ThemedIonicons name="refresh" size={20} color="#FA5265" />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={onCheck}
+              disabled={lookupDisabled}
+              accessibilityRole="button"
+              accessibilityLabel={state === 'error' ? `Retry lyrics search for ${track.title}` : `Check synced lyrics for ${track.title}`}
+              style={{ minHeight: 38, alignItems: 'center', justifyContent: 'center', opacity: lookupDisabled ? 0.48 : 1 }}
+            >
+              <Text style={{ color: state === 'unchecked' || state === 'missing' || state === 'error' || state === 'plain' ? '#FA5265' : stateColor[state], fontSize: 12, fontWeight: '700' }}>
+                {state === 'checking' ? '' : state === 'error' ? 'Retry' : state === 'unchecked' ? 'Check' : state === 'missing' ? 'Search' : 'Add LRC'}
+              </Text>
+            </TouchableOpacity>
+          )
         )}
         <TouchableOpacity
           onPress={onPaste}

@@ -3,7 +3,7 @@ import { Alert, Animated, Easing, Image, KeyboardAvoidingView, Modal, PanRespond
 import { Slider } from '@expo/ui/community/slider';
 import NativePicker from '@expo/ui/community/picker';
 import { Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
-import { pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
+import { pickerStyle, tag, lineLimit, truncationMode, frame } from '@expo/ui/swift-ui/modifiers';
 import { BlurView } from 'expo-blur';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
@@ -428,9 +428,13 @@ const LyricsFontPicker = ({
     <View style={{ minHeight: 54, borderRadius: 15, backgroundColor: pickerBackground, borderWidth: 1, borderColor: pickerBorder, paddingLeft: 14, paddingRight: 8, flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
       <Text style={{ color: isDark ? '#A1A1A6' : '#6D6D72', fontSize: 14, fontWeight: '600', marginRight: 10 }}>Lyrics font</Text>
       {Platform.OS === 'ios' ? (
-        <SwiftUIHost style={{ flex: 1, height: 48 }}>
+        <SwiftUIHost style={{ flex: 1, height: 41, borderRadius: 15, justifyContent: 'center', backgroundColor: pickerBackground, borderWidth: 1, borderColor: pickerBorder, overflow: 'hidden' }}>
           <SwiftUIPicker
-            label={lyricsFontLabel(value)}
+            label={(
+              <SwiftUIText modifiers={[lineLimit(1), truncationMode('tail'), frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                {lyricsFontLabel(value)}
+              </SwiftUIText>
+            )}
             selection={value}
             onSelectionChange={handleChange}
             modifiers={[pickerStyle('menu')]}

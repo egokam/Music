@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Animated, Easing, Linking, NativeModules, StatusBar } from 'react-native';
+import { Alert, Animated, AppState, Easing, Linking, NativeModules, StatusBar } from 'react-native';
 import { NavigationContainer, useFocusEffect } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -12,6 +12,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
+import * as Network from 'expo-network';
 import { CustomTabBar } from './src/components/navigation/CustomTabBar';
 import { PlayerOverlay } from './src/components/player/PlayerOverlay';
 import {
@@ -327,6 +328,7 @@ function AppContent() {
   const [favoriteTracks, setFavoriteTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [downloadedTracks, setDownloadedTracks] = useState<Track[]>([]);
+  const [wifiConnected, setWifiConnected] = useState(false);
   const [librarySelectionBar, setLibrarySelectionBar] = useState<LibrarySelectionBarState | null>(null);
   const selectionTransitionProgress = useSharedValue(0);
   const selectionBarVisible = librarySelectionBar !== null;
@@ -358,8 +360,8 @@ function AppContent() {
   const [downloadingTrackIds, setDownloadingTrackIds] = useState<string[]>([]);
   const [playerVisible, setPlayerVisible] = useState(false);
   const [isLrcSynchronizerActive, setIsLrcSynchronizerActive] = useState(false);
-  const [isLibraryProfilePageActive, setIsLibraryProfilePageActive] = useState(false);
-  const isLibraryChromeHidden = isLrcSynchronizerActive || isLibraryProfilePageActive;
+  const [isLibrarySubpageChromeHidden, setIsLibrarySubpageChromeHidden] = useState(false);
+  const isLibraryChromeHidden = isLrcSynchronizerActive || isLibrarySubpageChromeHidden;
   const playerChromeHideProgress = useState(
     () => new Animated.Value(isLibraryChromeHidden ? 1 : 0),
   )[0];
@@ -563,6 +565,40 @@ function AppContent() {
   useEffect(() => {
     downloadsRef.current = downloadedTracks;
   }, [downloadedTracks]);
+
+  useEffect(() => {
+    let mounted = true;
+    const updateNetworkState = (state: Network.NetworkState) => {
+      if (mounted) {
+        setWifiConnected(
+          state.type === Network.NetworkStateType.WIFI
+          && state.isConnected === true
+          && state.isInternetReachable !== false,
+        );
+      }
+    };
+    const refreshNetworkState = () => {
+      void Network.getNetworkStateAsync().then(updateNetworkState).catch(() => {
+        if (mounted) setWifiConnected(false);
+      });
+    };
+    refreshNetworkState();
+    const networkSubscription = Network.addNetworkStateListener(updateNetworkState);
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') refreshNetworkState();
+    });
+
+    return () => {
+      mounted = false;
+      networkSubscription.remove();
+      appStateSubscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!wifiConnected || downloadedTracks.length === 0) return;
+    void LrcCheckerService.scanWifiForBetterBackgroundVocals(downloadedTracks).catch(() => undefined);
+  }, [downloadedTracks, wifiConnected]);
 
   useEffect(() => {
     // Expo Go does not include this native module; keep its existing per-player volume behavior there.
@@ -1849,33 +1885,53 @@ function AppContent() {
   }, [saveTrackLyrics]);
 
   const updateTrack = useCallback(async (track: Track, changes: TrackEditChanges) => {
-    const { lyrics, ...metadataChanges } = changes;
-    const updatedMetadata = await MusicCatalogService.updateTrack(track, metadataChanges);
-    if (lyrics === undefined) return updateTrackEverywhere(updatedMetadata);
+    const rewritesActiveMp3 = Boolean(
+      track.localUri && /\.mp3(?:$|[?#])/i.test(track.localUri)
+      && activeTrackRef.current?.id === track.id,
+    );
+    const wasPlaying = playerPlayingRef.current;
+    const playbackPosition = playerCurrentTimeRef.current;
+    if (rewritesActiveMp3) player.pause();
 
-    const editedLyrics = lyrics.trim();
-    if (!editedLyrics) {
-      const clearedTrack = await OfflineMusicService.clearEmbeddedLyrics(updatedMetadata);
-      return updateTrackEverywhere(clearedTrack);
+    try {
+      const { lyrics, ...metadataChanges } = changes;
+      const updatedMetadata = await MusicCatalogService.updateTrack(track, metadataChanges);
+      if (lyrics === undefined) return await updateTrackEverywhere(updatedMetadata);
+
+      const editedLyrics = lyrics.trim();
+      if (!editedLyrics) {
+        const clearedTrack = await OfflineMusicService.clearEmbeddedLyrics(updatedMetadata);
+        return await updateTrackEverywhere(clearedTrack);
+      }
+      const ttml = /<(?:[\w.-]+:)?tt\b/i.test(editedLyrics);
+      const ttmlLines = ttml ? parseTtmlLyrics(editedLyrics) : [];
+      const timed = ttmlLines.length > 0 || parseLyrics(editedLyrics).some((line) => line.timeMs !== null && line.text.trim());
+      const lyricsTrack: Track = {
+        ...updatedMetadata,
+        syncedLyrics: ttml ? undefined : timed ? editedLyrics : undefined,
+        plainLyrics: !ttml && !timed ? editedLyrics : undefined,
+        lyrics: ttml ? ttmlLines : parseLyrics(timed ? editedLyrics : undefined, timed ? undefined : editedLyrics),
+        lyricsFormat: ttml ? 'ttml' : timed ? 'line' : 'plain',
+        lyricsTtml: ttml ? editedLyrics : undefined,
+        lyricsAvailable: Boolean(editedLyrics),
+        hasSyncedLyrics: ttml || timed,
+        hasPlainLyrics: Boolean(!ttml && !timed),
+        lyricsSource: ttml ? 'saved_ttml' : timed ? 'saved_lrc' : undefined,
+        lyricsAttribution: undefined,
+      };
+      return await saveTrackLyrics(lyricsTrack, editedLyrics);
+    } finally {
+      if (rewritesActiveMp3 && track.localUri) {
+        try {
+          rebuildNativeQueue(queueRef.current, track.id, false);
+          await player.seekTo(playbackPosition);
+          if (wasPlaying) player.play();
+        } catch {
+          if (wasPlaying) player.play();
+        }
+      }
     }
-    const ttml = /<(?:[\w.-]+:)?tt\b/i.test(editedLyrics);
-    const ttmlLines = ttml ? parseTtmlLyrics(editedLyrics) : [];
-    const timed = ttmlLines.length > 0 || parseLyrics(editedLyrics).some((line) => line.timeMs !== null && line.text.trim());
-    const lyricsTrack: Track = {
-      ...updatedMetadata,
-      syncedLyrics: ttml ? undefined : timed ? editedLyrics : undefined,
-      plainLyrics: !ttml && !timed ? editedLyrics : undefined,
-      lyrics: ttml ? ttmlLines : parseLyrics(timed ? editedLyrics : undefined, timed ? undefined : editedLyrics),
-      lyricsFormat: ttml ? 'ttml' : timed ? 'line' : 'plain',
-      lyricsTtml: ttml ? editedLyrics : undefined,
-      lyricsAvailable: Boolean(editedLyrics),
-      hasSyncedLyrics: ttml || timed,
-      hasPlainLyrics: Boolean(!ttml && !timed),
-      lyricsSource: ttml ? 'saved_ttml' : timed ? 'saved_lrc' : undefined,
-      lyricsAttribution: undefined,
-    };
-    return saveTrackLyrics(lyricsTrack, editedLyrics);
-  }, [saveTrackLyrics, updateTrackEverywhere]);
+  }, [player, rebuildNativeQueue, saveTrackLyrics, updateTrackEverywhere]);
 
   const savePlayerMenuTrack = useCallback(async (track: Track, changes: TrackEditChanges) => {
     await updateTrack(track, changes);
@@ -2226,8 +2282,9 @@ function AppContent() {
                     const focusedTab = navigationState?.routes[navigationState.index ?? 0];
                     const focusedTabState = focusedTab?.name === 'Library' ? focusedTab.state : undefined;
                     const focusedLibraryScreen = focusedTabState?.routes?.[focusedTabState.index ?? 0];
-                    setIsLibraryProfilePageActive(
-                      focusedLibraryScreen?.name === 'ProfileSettings'
+                    setIsLibrarySubpageChromeHidden(
+                      focusedLibraryScreen?.name === 'Providers'
+                        || focusedLibraryScreen?.name === 'ProfileSettings'
                         || focusedLibraryScreen?.name === 'Account'
                         || focusedLibraryScreen?.name === 'EditPassword'
                         || focusedLibraryScreen?.name === 'ChangeEmail',

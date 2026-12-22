@@ -60,6 +60,14 @@ const ensureDirectory = () => {
   }
 };
 
+const copyFileAndVerify = async (source: File, destination: File, failureMessage: string) => {
+  const expectedSize = source.size ?? 0;
+  if (!source.exists || expectedSize <= 0) throw new Error(failureMessage);
+  if (source.uri === destination.uri) throw new Error(`${failureMessage} Source and destination are the same file.`);
+  await source.copy(destination, { overwrite: true });
+  if (!destination.exists || (destination.size ?? 0) !== expectedSize) throw new Error(failureMessage);
+};
+
 const writeIndexToDisk = (tracks: Track[]) => {
   const safeTracks = tracks.map(withoutLegacyApiLyrics);
   const contents = JSON.stringify(safeTracks);
@@ -80,7 +88,24 @@ const writeIndexToDisk = (tracks: Track[]) => {
         // Do not replace the last valid pending snapshot with an invalid index.
       }
     }
-    await pendingFile.move(new File(downloadsDirectory, 'downloads.json'), { overwrite: true });
+    const destination = new File(downloadsDirectory, 'downloads.json');
+    try {
+      await copyFileAndVerify(pendingFile, destination, 'Could not install the updated library index.');
+      const installed = JSON.parse(await destination.text()) as unknown;
+      if (!Array.isArray(installed) || installed.length !== safeTracks.length) {
+        throw new Error('Could not verify the updated music library index.');
+      }
+      if (pendingFile.exists) pendingFile.delete();
+    } catch (error) {
+      if (backupIndexFile.exists) {
+        try {
+          await copyFileAndVerify(backupIndexFile, destination, 'Could not restore the previous music library index.');
+        } catch {
+          // Keep the verified backup file so a later library load can recover it.
+        }
+      }
+      throw error;
+    }
   });
   indexWriteQueue = operation.catch(() => undefined);
   return operation;
@@ -688,7 +713,12 @@ const readIndexedTracks = async (): Promise<Track[]> => {
   const pending = await parseTrackIndex(pendingIndexFile());
   if (pending) {
     try {
-      await pendingIndexFile().move(new File(downloadsDirectory, 'downloads.json'), { overwrite: true });
+      await copyFileAndVerify(
+        pendingIndexFile(),
+        new File(downloadsDirectory, 'downloads.json'),
+        'Could not recover the saved music library index.',
+      );
+      if (pendingIndexFile().exists) pendingIndexFile().delete();
     } catch {
       // The pending snapshot is still readable even if promotion fails.
     }
@@ -1665,15 +1695,30 @@ export const OfflineMusicService = {
     const replacement = new File(replacementUri);
     const stagingUri = new File(downloadsDirectory, `${safeName(track.id)}.sync-pending`).uri;
     const backupUri = new File(downloadsDirectory, `${safeName(track.id)}.sync-backup`).uri;
+    const installMarkerUri = new File(downloadsDirectory, `${safeName(track.id)}.sync-installing`).uri;
     const originalFile = () => new File(originalUri);
     const stagingFile = () => new File(stagingUri);
     const backupFile = () => new File(backupUri);
+    const installMarkerFile = () => new File(installMarkerUri);
 
-    if (backupFile().exists) {
+    if (installMarkerFile().exists) {
+      if (backupFile().exists) {
+        try {
+          await copyFileAndVerify(backupFile(), originalFile(), 'Could not restore the original MP3.');
+          backupFile().delete();
+        } catch {
+          throw new Error(`Could not restore the original MP3. Its backup is at ${backupUri}.`);
+        }
+      } else if (!originalFile().exists) {
+        throw new Error(`Could not restore the original MP3. Its backup is missing; expected it at ${backupUri}.`);
+      }
+      installMarkerFile().delete();
+    } else if (backupFile().exists) {
       if (originalFile().exists) backupFile().delete();
       else {
         try {
-          await backupFile().move(originalFile(), { overwrite: true });
+          await copyFileAndVerify(backupFile(), originalFile(), 'Could not restore the original MP3.');
+          backupFile().delete();
         } catch {
           throw new Error(`Could not restore the original MP3. Its backup is at ${backupUri}.`);
         }
@@ -1682,7 +1727,10 @@ export const OfflineMusicService = {
     if (!replacement.exists || (replacement.size ?? 0) <= 0) {
       throw new Error('The synchronized MP3 could not be found. The library track was not changed.');
     }
-    if (originalUri === replacement.uri) throw new Error('The synchronized copy must be separate from the library original.');
+    if (originalUri === replacement.uri || originalUri === stagingUri || originalUri === backupUri || originalUri === installMarkerUri) {
+      throw new Error('The synchronized MP3 paths overlap. The library track was not changed.');
+    }
+    if (replacement.uri === stagingUri) throw new Error('The synchronized staging file must be separate from its source.');
 
     if (stagingFile().exists) stagingFile().delete();
 
@@ -1696,26 +1744,31 @@ export const OfflineMusicService = {
     let hasBackup = false;
     try {
       if (originalFile().exists) {
-        await originalFile().move(backupFile());
+        await copyFileAndVerify(originalFile(), backupFile(), 'Could not create a recovery copy of the original MP3.');
         hasBackup = true;
       }
+      installMarkerFile().create({ intermediates: true, overwrite: true });
+      await installMarkerFile().write('installing');
       try {
-        // File.move mutates the source File's URI. Use fresh File references for
-        // both paths so the staged file cannot accidentally target its backup.
-        await stagingFile().move(originalFile(), { overwrite: true });
+        await copyFileAndVerify(stagingFile(), originalFile(), 'The synchronized MP3 could not replace the original completely.');
         const installedFile = originalFile();
         if (!installedFile.exists || (installedFile.size ?? 0) !== expectedSize) {
           throw new Error('The synchronized MP3 could not replace the original completely.');
         }
+        installMarkerFile().delete();
       } catch (error) {
         const installedFile = originalFile();
         if (installedFile.exists) installedFile.delete();
         if (hasBackup && backupFile().exists) {
           try {
-            await backupFile().move(originalFile(), { overwrite: true });
+            await copyFileAndVerify(backupFile(), originalFile(), 'The original MP3 could not be restored.');
+            backupFile().delete();
+            installMarkerFile().delete();
           } catch {
             throw new Error(`Could not restore the original MP3. Its backup is at ${backupUri}.`);
           }
+        } else if (installMarkerFile().exists) {
+          installMarkerFile().delete();
         }
         throw error;
       }
@@ -1775,6 +1828,43 @@ export const OfflineMusicService = {
         artwork: copiedArtwork.uri,
         artworkFileUri: copiedArtwork.uri,
       };
+    }
+
+    const localAudioUri = previousTrack.localUri ?? updatedTrack.localUri;
+    if (localAudioUri && new File(localAudioUri).extension.toLowerCase() === '.mp3') {
+      let preparedMetadataMp3: File | undefined;
+      try {
+        const audioFile = new File(localAudioUri);
+        if (!audioFile.exists || (audioFile.size ?? 0) === 0) {
+          throw new Error('The local MP3 is missing or empty. Track details were not saved.');
+        }
+        let artworkFile = existingTrackArtworkFile(updatedTrack);
+        if (!artworkFile) {
+          try {
+            const cachedArtworkUri = await cacheArtworkForTrack(audioFile, downloadsDirectory, updatedTrack.id, updatedTrack.artwork);
+            if (cachedArtworkUri) artworkFile = new File(cachedArtworkUri);
+          } catch {
+            // Keep the MP3's existing APIC art if the remote/library artwork cannot be read now.
+          }
+        }
+        const artworkPayload = artworkFile?.exists ? await artworkPayloadFromFile(artworkFile) : undefined;
+        preparedMetadataMp3 = await Id3SynchronizedLyricsService.createVerifiedMp3WithMetadata(
+          audioFile.uri,
+          audioFile.name,
+          {
+            title: updatedTrack.title.trim() || previousTrack.title.trim(),
+            artist: updatedTrack.artist.trim() || previousTrack.artist.trim(),
+            album: updatedTrack.album.trim(),
+          },
+          artworkPayload,
+        );
+        await this.replaceTrackAudio(previousTrack, preparedMetadataMp3.uri);
+      } catch (error) {
+        if (copiedArtwork?.exists) copiedArtwork.delete();
+        throw error;
+      } finally {
+        if (preparedMetadataMp3?.exists) preparedMetadataMp3.delete();
+      }
     }
 
     const updatedTracks = current.map((item) => item.id === track.id

@@ -1,5 +1,6 @@
 import * as BackgroundTask from 'expo-background-task';
 import { Directory, File, Paths } from 'expo-file-system';
+import * as Network from 'expo-network';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
 import type { LrcCheckState } from '../components/library/LrcCheckerRow';
@@ -8,6 +9,7 @@ import { lyricsCandidateSignature, MusicCatalogService } from './MusicCatalogSer
 
 const BACKGROUND_TASK_NAME = 'musiqapp-lrc-scan';
 const BACKGROUND_BATCH_SIZE = 24;
+const BACKGROUND_VOCAL_BATCH_SIZE = 5;
 const BACKGROUND_MINIMUM_INTERVAL_MINUTES = 15;
 const storageDirectory = new Directory(Paths.document, 'musiqapp-lyrics');
 const storageFile = new File(storageDirectory, 'lrc-checker.json');
@@ -15,6 +17,8 @@ const storageFile = new File(storageDirectory, 'lrc-checker.json');
 export type LrcCheckerRecord = {
   state: LrcCheckState;
   result?: Track;
+  betterBackgroundResult?: Track | null;
+  backgroundVocalsChecking?: boolean;
   pendingReview?: boolean;
   error?: string;
   excludedCandidateSignatures?: string[];
@@ -37,6 +41,9 @@ type PersistedLrcCheckerState = LrcCheckerSnapshot & {
   version: 1;
   scanTracks: Track[];
   completedTrackIds: string[];
+  backgroundVocalTrackIds: string[];
+  backgroundVocalCompletedTrackIds: string[];
+  backgroundVocalScanActive: boolean;
 };
 
 type ScanCallbacks = {
@@ -57,6 +64,23 @@ const EMPTY_SNAPSHOT: LrcCheckerSnapshot = {
 const isTimedLrc = (value: string | undefined) => Boolean(
   value?.match(/^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*\S/m),
 );
+
+const trackHasBackgroundVocals = (track: Track | undefined) => Boolean(
+  track?.lyrics?.some((line) => line.background?.some((voice) => voice.text.trim()))
+  || /\brole\s*=\s*["']x-bg["']/i.test(track?.lyricsTtml ?? '')
+  || /\[bg:/i.test(track?.syncedLyrics ?? ''),
+);
+
+const isWifiAvailable = async () => {
+  try {
+    const state = await Network.getNetworkStateAsync();
+    return state.type === Network.NetworkStateType.WIFI
+      && state.isConnected === true
+      && state.isInternetReachable !== false;
+  } catch {
+    return false;
+  }
+};
 
 const minimalTrack = (track: Track): Track => ({
   id: track.id,
@@ -151,6 +175,9 @@ const makeDefaultPersistedState = (): PersistedLrcCheckerState => ({
   records: {},
   scanTracks: [],
   completedTrackIds: [],
+  backgroundVocalTrackIds: [],
+  backgroundVocalCompletedTrackIds: [],
+  backgroundVocalScanActive: false,
 });
 
 let persistedState = makeDefaultPersistedState();
@@ -158,6 +185,7 @@ let hydrated = false;
 let hydrationPromise: Promise<void> | undefined;
 let writeQueue: Promise<void> = Promise.resolve();
 let foregroundRun: Promise<void> | undefined;
+let backgroundVocalRun: Promise<void> | undefined;
 let stopRequested = false;
 let listeners = new Set<(snapshot: LrcCheckerSnapshot) => void>();
 
@@ -197,6 +225,7 @@ const hydrate = async () => {
                 pendingReview: false,
                 error: undefined,
                 excludedCandidateSignatures: [],
+                backgroundVocalsChecking: false,
                 previousResults,
               }];
             }
@@ -204,12 +233,14 @@ const hydrate = async () => {
               ? {
                   ...record,
                   state: 'error',
+                  backgroundVocalsChecking: false,
                   pendingReview: record?.pendingReview === true,
                   error: 'Lookup interrupted; it will be retried.',
                   previousResults,
                 }
               : {
                   ...record,
+                  backgroundVocalsChecking: false,
                   pendingReview: record?.pendingReview === true || record?.state === 'candidate',
                   excludedCandidateSignatures: Array.isArray(record?.excludedCandidateSignatures)
                     ? record.excludedCandidateSignatures.filter((signature): signature is string => typeof signature === 'string')
@@ -223,6 +254,12 @@ const hydrate = async () => {
           const completedTrackIds = Array.isArray(value.completedTrackIds)
             ? value.completedTrackIds.filter((trackId): trackId is string => typeof trackId === 'string' && !legacyProviderTrackIds.has(trackId))
             : scanTracks.filter((track) => isCompleteRecord(records[track.id])).map((track) => track.id);
+          const backgroundVocalTrackIds = Array.isArray(value.backgroundVocalTrackIds)
+            ? [...new Set(value.backgroundVocalTrackIds.filter((trackId): trackId is string => typeof trackId === 'string'))]
+            : [];
+          const backgroundVocalCompletedTrackIds = Array.isArray(value.backgroundVocalCompletedTrackIds)
+            ? [...new Set(value.backgroundVocalCompletedTrackIds.filter((trackId): trackId is string => typeof trackId === 'string'))]
+            : [];
           persistedState = {
             version: 1,
             records,
@@ -237,6 +274,10 @@ const hydrate = async () => {
             scanError: typeof value.scanError === 'string' ? value.scanError : null,
             scanTracks,
             completedTrackIds,
+            backgroundVocalTrackIds,
+            backgroundVocalCompletedTrackIds,
+            backgroundVocalScanActive: value.backgroundVocalScanActive === true
+              && backgroundVocalTrackIds.some((trackId) => !backgroundVocalCompletedTrackIds.includes(trackId)),
           };
           if (legacyProviderTrackIds.size > 0) await persist().catch(() => undefined);
         } catch {
@@ -281,6 +322,12 @@ const setRecord = async (trackId: string, record: LrcCheckerRecord) => {
       ),
       excludedCandidateSignatures: record.excludedCandidateSignatures ?? previous?.excludedCandidateSignatures,
       result: record.result ? minimalTrack(record.result) : undefined,
+      betterBackgroundResult: record.betterBackgroundResult === null
+        ? undefined
+        : record.betterBackgroundResult
+          ? minimalTrack(record.betterBackgroundResult)
+          : previous?.betterBackgroundResult,
+      backgroundVocalsChecking: record.backgroundVocalsChecking ?? previous?.backgroundVocalsChecking,
       previousResults: (record.previousResults ?? previous?.previousResults)?.slice(-MAX_PREVIOUS_RESULTS).map(minimalTrack),
     };
     state.progress.completed = state.scanTracks.filter((track) => state.completedTrackIds.includes(track.id)).length;
@@ -422,6 +469,12 @@ const unregisterBackgroundTask = async () => {
   }
 };
 
+const maybeUnregisterBackgroundTask = async () => {
+  if (!persistedState.isScanning && !persistedState.backgroundVocalScanActive) {
+    await unregisterBackgroundTask();
+  }
+};
+
 const recordFromResult = (result: Track): LrcCheckerRecord => {
   const hasTimedLyrics = isTimedLrc(result.syncedLyrics)
     || result.lyrics?.some((line) => line.timeMs !== null && line.text.trim());
@@ -447,6 +500,132 @@ const recordFromResult = (result: Track): LrcCheckerRecord => {
   return { state: 'missing' };
 };
 
+const stateFromLibraryTrack = (track: Track): LrcCheckState => {
+  if (isTimedLrc(track.syncedLyrics) || track.lyrics?.some((line) => line.timeMs !== null && line.text.trim())) return 'synced';
+  if (track.plainLyrics?.trim() || track.lyrics?.some((line) => line.text.trim())) return 'plain';
+  return track.hasSyncedLyrics ? 'synced' : track.hasPlainLyrics ? 'plain' : 'unchecked';
+};
+
+const markBackgroundVocalTrackCompleted = async (trackId: string) => {
+  await updateState((state) => {
+    if (!state.backgroundVocalCompletedTrackIds.includes(trackId)) {
+      state.backgroundVocalCompletedTrackIds.push(trackId);
+    }
+  });
+};
+
+const hasPendingBackgroundVocalTracks = () => persistedState.backgroundVocalTrackIds
+  .some((trackId) => !persistedState.backgroundVocalCompletedTrackIds.includes(trackId));
+
+const scanForBetterBackgroundVocals = async (track: Track, forceSearch = false) => {
+  const previous = persistedState.records[track.id];
+  if (trackHasBackgroundVocals(track) && !forceSearch) {
+    await markBackgroundVocalTrackCompleted(track.id);
+    return true;
+  }
+
+  await setRecord(track.id, {
+    ...previous,
+    state: previous?.state ?? stateFromLibraryTrack(track),
+    result: previous?.result,
+    betterBackgroundResult: previous?.betterBackgroundResult,
+    backgroundVocalsChecking: true,
+  });
+
+  try {
+    const candidate = await MusicCatalogService.searchLyricsForChecker(track, [], true);
+    const candidateSignature = lyricsCandidateSignature(candidate);
+    const currentSignature = lyricsCandidateSignature(track);
+    const isBetterCandidate = trackHasBackgroundVocals(candidate)
+      && Boolean(candidateSignature)
+      && candidateSignature !== currentSignature;
+
+    if (isBetterCandidate) {
+      await setRecord(track.id, {
+        ...persistedState.records[track.id],
+        state: persistedState.records[track.id]?.state ?? stateFromLibraryTrack(track),
+        betterBackgroundResult: rebindResultToTrack(candidate, track),
+        backgroundVocalsChecking: false,
+      });
+      return true;
+    }
+
+    await setRecord(track.id, {
+      ...persistedState.records[track.id],
+      state: persistedState.records[track.id]?.state ?? stateFromLibraryTrack(track),
+      backgroundVocalsChecking: false,
+    });
+
+    return true;
+  } catch {
+    await setRecord(track.id, {
+      ...persistedState.records[track.id],
+      state: persistedState.records[track.id]?.state ?? stateFromLibraryTrack(track),
+      backgroundVocalsChecking: false,
+    });
+    return false;
+  }
+};
+
+const runQueuedBackgroundVocalScan = async (
+  sourceTracks?: Track[],
+  maximumTracks = Number.POSITIVE_INFINITY,
+  isExpired: () => boolean = () => false,
+) => {
+  if (backgroundVocalRun) return backgroundVocalRun;
+
+  const run = (async () => {
+    let trackMap = new Map((sourceTracks ?? []).map((track) => [track.id, track]));
+    let libraryLoaded = false;
+    let processed = 0;
+
+    while (hasPendingBackgroundVocalTracks() && !persistedState.isScanning && processed < maximumTracks && !isExpired()) {
+      if (!(await isWifiAvailable())) return;
+
+      const trackId = persistedState.backgroundVocalTrackIds.find((id) => (
+        !persistedState.backgroundVocalCompletedTrackIds.includes(id)
+      ));
+      if (!trackId) break;
+
+      let track = trackMap.get(trackId);
+      if (!track && !libraryLoaded) {
+        libraryLoaded = true;
+        const allTracks = await MusicCatalogService.searchAllTracks();
+        trackMap = new Map(allTracks.map((item) => [item.id, item]));
+        track = trackMap.get(trackId);
+      }
+
+      if (!track) {
+        await markBackgroundVocalTrackCompleted(trackId);
+        processed += 1;
+        continue;
+      }
+
+      const completed = await scanForBetterBackgroundVocals(track);
+      if (!completed) return;
+      await markBackgroundVocalTrackCompleted(trackId);
+      processed += 1;
+      if (processed < maximumTracks && hasPendingBackgroundVocalTracks()) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+      }
+    }
+
+    if (!hasPendingBackgroundVocalTracks() && persistedState.backgroundVocalScanActive) {
+      await updateState((state) => {
+        state.backgroundVocalScanActive = false;
+      });
+      await maybeUnregisterBackgroundTask();
+    }
+  })();
+
+  backgroundVocalRun = run;
+  try {
+    await run;
+  } finally {
+    if (backgroundVocalRun === run) backgroundVocalRun = undefined;
+  }
+};
+
 const retainPendingReview = (previous: LrcCheckerRecord | undefined, next: LrcCheckerRecord): LrcCheckerRecord => {
   if (!previous?.pendingReview || !previous.result) return next;
   if (!next.result) return { ...previous, state: 'candidate' };
@@ -467,7 +646,12 @@ const isSessionFinished = () => persistedState.scanTracks.every((track) => persi
 
 const finishSession = async () => {
   await setScanStatus({ isScanning: false, isLoadingCatalog: false, isStopping: false });
-  await unregisterBackgroundTask();
+  await maybeUnregisterBackgroundTask();
+  if (persistedState.backgroundVocalScanActive) {
+    setTimeout(() => {
+      void runQueuedBackgroundVocalScan().catch(() => undefined);
+    }, 0);
+  }
 };
 
 const runForegroundScan = async (callbacks: ScanCallbacks, resumeExisting = false) => {
@@ -534,9 +718,9 @@ const runForegroundScan = async (callbacks: ScanCallbacks, resumeExisting = fals
 
 const runBackgroundBatch = async () => {
   await hydrate();
-  if (!persistedState.isScanning || foregroundRun) return;
+  if ((!persistedState.isScanning && !persistedState.backgroundVocalScanActive) || foregroundRun) return;
 
-  if (persistedState.scanTracks.length === 0) {
+  if (persistedState.isScanning && persistedState.scanTracks.length === 0) {
     await setSessionTracks(await MusicCatalogService.searchAllTracks());
   }
 
@@ -546,36 +730,42 @@ const runBackgroundBatch = async () => {
     : undefined;
 
   try {
-    let processed = 0;
-    for (const track of persistedState.scanTracks) {
-      if (expired || processed >= BACKGROUND_BATCH_SIZE) break;
-      const previous = persistedState.records[track.id];
-      if (persistedState.completedTrackIds.includes(track.id)) continue;
-      await setRecord(track.id, {
-        state: 'checking',
-        result: previous?.result,
-        pendingReview: previous?.pendingReview,
-        excludedCandidateSignatures: previous?.excludedCandidateSignatures,
-        previousResults: previous?.previousResults,
-      });
-      try {
-        const result = await MusicCatalogService.searchLyricsForChecker(track, previous?.excludedCandidateSignatures);
-        const nextRecord = retainPendingReview(previous, recordFromResult(result));
-        await setRecord(track.id, nextRecord);
-        if (isCompleteRecord(nextRecord)) await markScanTrackCompleted(track.id);
-      } catch (error) {
+    if (persistedState.isScanning) {
+      let processed = 0;
+      for (const track of persistedState.scanTracks) {
+        if (expired || processed >= BACKGROUND_BATCH_SIZE) break;
+        const previous = persistedState.records[track.id];
+        if (persistedState.completedTrackIds.includes(track.id)) continue;
         await setRecord(track.id, {
-          state: 'error',
+          state: 'checking',
           result: previous?.result,
+          pendingReview: previous?.pendingReview,
           excludedCandidateSignatures: previous?.excludedCandidateSignatures,
           previousResults: previous?.previousResults,
-          error: error instanceof Error ? error.message : 'The lyrics service request failed. Try again later.',
         });
+        try {
+          const result = await MusicCatalogService.searchLyricsForChecker(track, previous?.excludedCandidateSignatures);
+          const nextRecord = retainPendingReview(previous, recordFromResult(result));
+          await setRecord(track.id, nextRecord);
+          if (isCompleteRecord(nextRecord)) await markScanTrackCompleted(track.id);
+        } catch (error) {
+          await setRecord(track.id, {
+            state: 'error',
+            result: previous?.result,
+            excludedCandidateSignatures: previous?.excludedCandidateSignatures,
+            previousResults: previous?.previousResults,
+            error: error instanceof Error ? error.message : 'The lyrics service request failed. Try again later.',
+          });
+        }
+        processed += 1;
       }
-      processed += 1;
+
+      if (isSessionFinished()) await finishSession();
     }
 
-    if (isSessionFinished()) await finishSession();
+    if (!expired && persistedState.backgroundVocalScanActive) {
+      await runQueuedBackgroundVocalScan(undefined, BACKGROUND_VOCAL_BATCH_SIZE, () => expired);
+    }
   } finally {
     expirationSubscription?.remove();
   }
@@ -603,6 +793,57 @@ export const LrcCheckerService = {
     listeners.add(listener);
     listener(copySnapshot(persistedState));
     return () => listeners.delete(listener);
+  },
+
+  async scanWifiForBetterBackgroundVocals(tracks: Track[]) {
+    await hydrate();
+    if (!tracks.length || !(await isWifiAvailable())) return;
+
+    const uniqueTracks = [...new Map(tracks.map((track) => [track.id, track])).values()];
+    await updateState((state) => {
+      const ids = new Set(state.backgroundVocalTrackIds);
+      for (const track of uniqueTracks) {
+        ids.add(track.id);
+        if (trackHasBackgroundVocals(track) || state.records[track.id]?.betterBackgroundResult) {
+          if (!state.backgroundVocalCompletedTrackIds.includes(track.id)) {
+            state.backgroundVocalCompletedTrackIds.push(track.id);
+          }
+        }
+      }
+      state.backgroundVocalTrackIds = [...ids];
+      state.backgroundVocalScanActive = hasPendingBackgroundVocalTracks();
+    });
+
+    if (!persistedState.backgroundVocalScanActive) {
+      await maybeUnregisterBackgroundTask();
+      return;
+    }
+
+    await registerBackgroundTask();
+    void runQueuedBackgroundVocalScan(uniqueTracks).catch(() => undefined);
+  },
+
+  async refreshBetterBackgroundVocals(track: Track) {
+    await hydrate();
+    const previous = persistedState.records[track.id];
+    await setRecord(track.id, {
+      ...previous,
+      state: previous?.state ?? stateFromLibraryTrack(track),
+      result: previous?.result,
+      betterBackgroundResult: previous?.betterBackgroundResult,
+      backgroundVocalsChecking: true,
+    });
+    const completed = await scanForBetterBackgroundVocals(track, true);
+    if (completed && persistedState.backgroundVocalTrackIds.includes(track.id)) {
+      await markBackgroundVocalTrackCompleted(track.id);
+      if (!hasPendingBackgroundVocalTracks() && persistedState.backgroundVocalScanActive) {
+        await updateState((state) => {
+          state.backgroundVocalScanActive = false;
+        });
+        await maybeUnregisterBackgroundTask();
+      }
+    }
+    return persistedState.records[track.id];
   },
 
   async startScan(loadAllTracks: () => Promise<Track[]>, checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>) {

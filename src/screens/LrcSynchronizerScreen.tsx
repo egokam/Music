@@ -29,7 +29,9 @@ import { SongsHeader } from '../components/songs/SongsHeader';
 import { TrackListSkeleton } from '../components/Skeleton';
 import { Id3SynchronizedLyricsService, readEmbeddedMp3Lyrics } from '../services/Id3SynchronizedLyricsService';
 import { OfflineMusicService } from '../services/OfflineMusicService';
-import type { Track } from '../types';
+import { parseLyrics as parseStructuredLyrics } from '../services/LyricsParser';
+import { parseTtmlLyrics, serializeTtmlLyrics } from '../services/MusicCatalogService';
+import type { LyricLine, LyricVoice, Track } from '../types';
 
 type ImportedMp3 = {
   libraryTrack: Track;
@@ -41,6 +43,7 @@ type ImportedMp3 = {
   lyricsSource: 'embedded' | 'sidecar' | 'pasted';
   hadSyncedLyrics: boolean;
   duration: number;
+  backgroundVocals?: { parentText: string; parentIndex: number; voices: LyricVoice[] }[];
 };
 
 type LyricSidecar = { file: File; text: string };
@@ -167,24 +170,37 @@ const clearEmbeddedTimestamps = (lyrics: string) => splitLyricText(lyrics)
 const ttmlParagraphToText = (rawLine: string) => {
   let text = '';
   let spanDepth = 0;
+  let ignoredBackgroundDepth = 0;
   const tokens = /<\/?(?:[\w.-]+:)?span\b[^>]*>|<(?:[\w.-]+:)?br\b[^>]*\/?\s*>|([^<]+)|<[^>]*>/gi;
   for (const token of rawLine.matchAll(tokens)) {
     const markup = token[0];
     if (/^<(?:(?:[\w.-]+:)?br)\b/i.test(markup)) {
-      text += '\n';
+      if (ignoredBackgroundDepth === 0) text += '\n';
       continue;
     }
     if (/^<\/?(?:[\w.-]+:)?span\b/i.test(markup)) {
       const closing = /^<\//.test(markup);
       if (closing) {
+        if (ignoredBackgroundDepth > 0) {
+          ignoredBackgroundDepth -= 1;
+          continue;
+        }
         spanDepth = Math.max(0, spanDepth - 1);
       } else {
+        if (ignoredBackgroundDepth > 0) {
+          if (!/\/\s*>$/.test(markup)) ignoredBackgroundDepth += 1;
+          continue;
+        }
+        if (/\b(?:[\w.-]+:)?role\s*=\s*["']x-bg["']/i.test(markup)) {
+          if (!/\/\s*>$/.test(markup)) ignoredBackgroundDepth = 1;
+          continue;
+        }
         if (spanDepth === 0 && text && !/\s$/.test(text)) text += ' ';
         if (!/\/\s*>$/.test(markup)) spanDepth += 1;
       }
       continue;
     }
-    if (token[1] !== undefined) text += decodeXmlEntities(token[1]);
+    if (token[1] !== undefined && ignoredBackgroundDepth === 0) text += decodeXmlEntities(token[1]);
   }
   return text.replace(/\u00a0/g, ' ');
 };
@@ -205,15 +221,36 @@ const lyricsToPlainLines = (lyrics: string) => {
   return hasLrcTimestamps(lyrics) ? clearEmbeddedTimestamps(lyrics) : lyrics;
 };
 
+const parsedLyricsWithBackgrounds = (sourceLyrics: string): LyricLine[] => (
+  /<(?:[\w.-]+:)?tt\b/i.test(sourceLyrics) || /<(?:[\w.-]+:)?p\b[^>]*>/i.test(sourceLyrics)
+    ? parseTtmlLyrics(sourceLyrics)
+    : parseStructuredLyrics(sourceLyrics)
+);
+
+const lyricsWithoutBackgrounds = (sourceLyrics: string) => (
+  /<(?:[\w.-]+:)?tt\b/i.test(sourceLyrics) || /<(?:[\w.-]+:)?p\b[^>]*>/i.test(sourceLyrics)
+    ? ttmlToPlainLines(sourceLyrics)
+    : parsedLyricsWithBackgrounds(sourceLyrics).map((line) => line.text.trim()).filter(Boolean).join('\n')
+);
+
+const backgroundVocalsFromLyrics = (sourceLyrics: string) => parsedLyricsWithBackgrounds(sourceLyrics)
+  .flatMap((line, parentIndex) => line.background?.length
+    ? [{ parentText: line.text.trim(), parentIndex, voices: line.background }]
+    : []);
+
 const getEmbeddedLyrics = (metadata: Awaited<ReturnType<typeof parseBuffer>>) => {
   const appLyrics = readEmbeddedMp3Lyrics(metadata.native);
   if (appLyrics) {
     const sourceLyrics = appLyrics.text.trim();
-    const lyrics = lyricsToPlainLines(sourceLyrics);
+    const backgroundVocals = backgroundVocalsFromLyrics(sourceLyrics);
+    const lyrics = backgroundVocals.length
+      ? lyricsWithoutBackgrounds(sourceLyrics)
+      : lyricsToPlainLines(sourceLyrics);
     return {
       lyrics: lyrics || null,
       sourceLyrics,
       hadSyncedLyrics: appLyrics.format === 'ttml' || appLyrics.format === 'line' || hasLrcTimestamps(sourceLyrics),
+      backgroundVocals,
     };
   }
 
@@ -281,10 +318,13 @@ const getEmbeddedLyrics = (metadata: Awaited<ReturnType<typeof parseBuffer>>) =>
     || commonLyrics.some(hasLrcTimestamps)
   );
   const lyrics = sourceLyrics
-    ? lyricsToPlainLines(sourceLyrics)
+    ? backgroundVocalsFromLyrics(sourceLyrics).length
+      ? lyricsWithoutBackgrounds(sourceLyrics)
+      : lyricsToPlainLines(sourceLyrics)
     : null;
+  const backgroundVocals = sourceLyrics ? backgroundVocalsFromLyrics(sourceLyrics) : [];
 
-  return { lyrics, sourceLyrics, hadSyncedLyrics };
+  return { lyrics, sourceLyrics, hadSyncedLyrics, backgroundVocals };
 };
 
 const readLyricsSidecars = async (track: Track, audioFile: File): Promise<LyricSidecar[]> => {
@@ -465,7 +505,12 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
       if (!file.name.toLocaleLowerCase().endsWith('.mp3')) throw new Error('Only local MP3 tracks can be synchronized.');
 
       const metadata = await parseBuffer(await file.bytes(), 'audio/mpeg');
-      const { lyrics: embeddedLyrics, sourceLyrics: embeddedSourceLyrics, hadSyncedLyrics: embeddedHadSyncedLyrics } = getEmbeddedLyrics(metadata);
+      const {
+        lyrics: embeddedLyrics,
+        sourceLyrics: embeddedSourceLyrics,
+        hadSyncedLyrics: embeddedHadSyncedLyrics,
+        backgroundVocals: embeddedBackgroundVocals,
+      } = getEmbeddedLyrics(metadata);
       const sidecars = await readLyricsSidecars(track, file);
       const sidecar = sidecars[0];
       const hasEmbeddedLyrics = Boolean(embeddedSourceLyrics?.trim());
@@ -493,6 +538,28 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
           onBack();
           return;
         }
+      }
+
+      const selectedBackgroundVocals = source === 'embedded' ? embeddedBackgroundVocals : [];
+      let keepBackgroundVocals = false;
+      if (selectedBackgroundVocals.length > 0) {
+        const backgroundChoice = await new Promise<'remove' | 'keep' | null>((resolve) => {
+          Alert.alert(
+            'Background words found',
+            "This track has background words that you can't sync. What do you prefer?",
+            [
+              { text: 'Remove Bg Words', style: 'destructive', onPress: () => resolve('remove') },
+              { text: 'Keep them as they are', onPress: () => resolve('keep') },
+              { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+            ],
+            { cancelable: false },
+          );
+        });
+        if (!backgroundChoice) {
+          onBack();
+          return;
+        }
+        keepBackgroundVocals = backgroundChoice === 'keep';
       }
 
       let libraryTrack = track;
@@ -536,6 +603,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
         lyricsSource: source ?? 'embedded',
         hadSyncedLyrics,
         duration: metadata.format.duration ?? track.durationSeconds ?? 0,
+        ...(keepBackgroundVocals ? { backgroundVocals: selectedBackgroundVocals } : {}),
       };
       player.pause();
       player.replace({ uri: imported.uri });
@@ -560,7 +628,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
 
   const applyPastedLyrics = () => {
     if (!selectedMp3 || !pastedLyrics.trim()) return;
-    setSelectedMp3({ ...selectedMp3, lyrics: pastedLyrics, lyricsSource: 'pasted', hadSyncedLyrics: false });
+    setSelectedMp3({ ...selectedMp3, lyrics: pastedLyrics, lyricsSource: 'pasted', hadSyncedLyrics: false, backgroundVocals: undefined });
     loadLyrics(pastedLyrics);
     setPasteModalVisible(false);
   };
@@ -1097,12 +1165,37 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
       };
       const previewWasPlaying = playerStatusRef.current.playing;
       const previewPosition = playerStatusRef.current.currentTime;
-      const savedTrack = await saveSynchronizedTrack(
+      let savedTrack = await saveSynchronizedTrack(
         selectedMp3.libraryTrack,
         verifiedMp3.uri,
         syncedLyrics,
         mode,
       );
+      if (selectedMp3.backgroundVocals?.length) {
+        const normalizeLyricText = (text: string) => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+        const unusedBackgrounds = [...selectedMp3.backgroundVocals];
+        const synchronizedTtmlLines: LyricLine[] = entries.map((entry, index) => {
+          const matchingBackgroundIndex = unusedBackgrounds.findIndex((background) => (
+            normalizeLyricText(background.parentText) === normalizeLyricText(entry.text)
+          ));
+          const fallbackBackgroundIndex = matchingBackgroundIndex < 0
+            ? unusedBackgrounds.findIndex((background) => background.parentIndex === index)
+            : matchingBackgroundIndex;
+          const background = fallbackBackgroundIndex < 0 ? undefined : unusedBackgrounds.splice(fallbackBackgroundIndex, 1)[0];
+          return {
+            timeMs: entry.timestampMs,
+            text: entry.text,
+            ...(background ? { background: background.voices } : {}),
+          };
+        });
+        const synchronizedTtml = serializeTtmlLyrics(synchronizedTtmlLines);
+        savedTrack = await updateTrack(savedTrack, {
+          title: savedTrack.title,
+          artist: savedTrack.artist,
+          album: savedTrack.album,
+          lyrics: synchronizedTtml,
+        });
+      }
       if (!savedTrack.localUri) throw new Error('The saved library track has no audio file.');
       preparedMp3Ref.current = null;
       try {
@@ -1131,6 +1224,7 @@ export const LrcSynchronizerEditorScreen = ({ onBack, track }: { onBack: () => v
         lyrics: syncedLyrics,
         lyricsSource: 'embedded' as const,
         hadSyncedLyrics: true,
+        backgroundVocals: undefined,
       };
       setSelectedMp3(savedLyrics);
       Alert.alert(

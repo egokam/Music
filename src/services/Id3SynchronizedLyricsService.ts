@@ -15,6 +15,12 @@ export type EmbeddedMp3ArtworkPayload = {
   mimeType: string;
 };
 
+export type Mp3StandardMetadata = {
+  title: string;
+  artist: string;
+  album: string;
+};
+
 export type SynchronizedLyricEntry = {
   text: string;
   timestampMs: number;
@@ -245,18 +251,29 @@ const createApicFrame = ({ bytes, mimeType }: EmbeddedMp3ArtworkPayload) => crea
   bytes,
 ]));
 
+const createTextFrame = (id: 'TIT2' | 'TPE1' | 'TALB', value: string) => createId3Frame(id, concatenate([
+  new Uint8Array([3]),
+  encodeUtf8(value),
+]));
+
 const createId3TagWithFrames = (
   sourceTag: Uint8Array,
   extraFrames: Uint8Array[],
-  options: { replaceLyrics?: boolean; artwork?: EmbeddedMp3ArtworkPayload } = {},
+  options: { replaceLyrics?: boolean; artwork?: EmbeddedMp3ArtworkPayload; metadata?: Mp3StandardMetadata } = {},
 ) => {
   const { frames } = parseId3Frames(sourceTag);
   const frameBytes: Uint8Array[] = frames.filter((frame) => (
     !(options.replaceLyrics !== false && isLyricsFrame(frame))
+    && !(options.metadata && ['TIT2', 'TPE1', 'TALB'].includes(frame.id))
     && !(options.artwork && (frame.id === 'APIC' || frame.id === 'PIC'))
   ))
     .map(({ id, payload }) => createId3Frame(id, payload));
   frameBytes.push(...extraFrames);
+  if (options.metadata) {
+    if (options.metadata.title) frameBytes.push(createTextFrame('TIT2', options.metadata.title));
+    if (options.metadata.artist) frameBytes.push(createTextFrame('TPE1', options.metadata.artist));
+    if (options.metadata.album) frameBytes.push(createTextFrame('TALB', options.metadata.album));
+  }
   if (options.artwork) frameBytes.push(createApicFrame(options.artwork));
   const frameData = concatenate(frameBytes);
   const header = concatenate([
@@ -488,6 +505,56 @@ export const Id3SynchronizedLyricsService = {
           || JSON.stringify(embedded.attribution) !== JSON.stringify(payload.attribution)
         ) {
           throw new Error('The embedded lyrics could not be verified. The original MP3 was not changed.');
+        }
+      },
+    );
+  },
+
+  async createVerifiedMp3WithMetadata(
+    sourceUri: string,
+    sourceFileName: string,
+    metadata: Mp3StandardMetadata,
+    artwork?: EmbeddedMp3ArtworkPayload,
+  ) {
+    const normalizedMetadata = {
+      title: metadata.title.replace(/\u0000/g, '').trim(),
+      artist: metadata.artist.replace(/\u0000/g, '').trim(),
+      album: metadata.album.replace(/\u0000/g, '').trim(),
+    };
+    const source = new File(sourceUri);
+    if (!source.exists || (source.size ?? 0) === 0) throw new Error('The original MP3 is no longer available.');
+    const sourceLyrics = readEmbeddedMp3Lyrics((await parseBuffer(await readMetadataSample(source), 'audio/mpeg')).native);
+
+    return rewriteMp3(
+      sourceUri,
+      sourceFileName,
+      'metadata-updated',
+      (sourceTag) => createId3TagWithFrames(sourceTag, [], {
+        replaceLyrics: false,
+        metadata: normalizedMetadata,
+        artwork,
+      }),
+      async (output) => {
+        if (!output.exists || (output.size ?? 0) === 0) throw new Error('The MP3 metadata could not be written.');
+        const rewrittenMetadata = await parseBuffer(await readMetadataSample(output), 'audio/mpeg');
+        const title = rewrittenMetadata.common.title?.trim() ?? '';
+        const artist = rewrittenMetadata.common.artist?.trim() ?? '';
+        const album = rewrittenMetadata.common.album?.trim() ?? '';
+        if (title !== normalizedMetadata.title || artist !== normalizedMetadata.artist || album !== normalizedMetadata.album) {
+          throw new Error('The MP3 title, artist, or album could not be verified. The original file was not changed.');
+        }
+
+        const rewrittenLyrics = readEmbeddedMp3Lyrics(rewrittenMetadata.native);
+        if (JSON.stringify(rewrittenLyrics) !== JSON.stringify(sourceLyrics)) {
+          throw new Error('The custom embedded lyrics could not be preserved. The original file was not changed.');
+        }
+
+        if (artwork) {
+          const pictureMatches = (rewrittenMetadata.common.picture ?? []).some((picture) => (
+            picture.data.length === artwork.bytes.length
+            && picture.data.every((byte, index) => byte === artwork.bytes[index])
+          ));
+          if (!pictureMatches) throw new Error('The MP3 artwork could not be verified. The original file was not changed.');
         }
       },
     );

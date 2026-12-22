@@ -35,14 +35,40 @@ const parseState = async (file: File): Promise<PlaylistState | null> => {
   }
 };
 
+const copyAndVerifyStateFile = async (source: File, destination: File) => {
+  const expectedSize = source.size ?? 0;
+  if (!source.exists || expectedSize <= 0 || source.uri === destination.uri) {
+    throw new Error('Could not safely copy the saved playlists.');
+  }
+  await source.copy(destination, { overwrite: true });
+  if (!destination.exists || (destination.size ?? 0) !== expectedSize || !(await parseState(destination))) {
+    throw new Error('Could not verify the saved playlists.');
+  }
+};
+
+const removePendingStateFile = () => {
+  try {
+    if (pendingStateFile.exists) pendingStateFile.delete();
+  } catch {
+    // A leftover pending snapshot can be cleaned up during the next read.
+  }
+};
+
 const readState = async (): Promise<PlaylistState> => {
   ensureDirectory();
   const pending = await parseState(pendingStateFile);
   if (pending) {
     try {
-      await pendingStateFile.move(stateFile, { overwrite: true });
+      await copyAndVerifyStateFile(pendingStateFile, stateFile);
+      removePendingStateFile();
     } catch {
-      // A valid pending copy is still safe to read if promotion fails.
+      if (await parseState(backupStateFile)) {
+        try {
+          await copyAndVerifyStateFile(backupStateFile, stateFile);
+        } catch {
+          // The pending snapshot remains readable even if recovery cannot be written.
+        }
+      }
     }
     return pending;
   }
@@ -87,7 +113,19 @@ const writeState = async (state: PlaylistState) => {
   if (await parseState(stateFile)) {
     await stateFile.copy(backupStateFile, { overwrite: true });
   }
-  await pendingStateFile.move(stateFile, { overwrite: true });
+  try {
+    await copyAndVerifyStateFile(pendingStateFile, stateFile);
+    removePendingStateFile();
+  } catch (error) {
+    if (await parseState(backupStateFile)) {
+      try {
+        await copyAndVerifyStateFile(backupStateFile, stateFile);
+      } catch {
+        // Preserve the pending snapshot and the original write error for recovery.
+      }
+    }
+    throw error;
+  }
 };
 
 const updateState = async <T,>(mutate: (state: PlaylistState) => T | Promise<T>): Promise<T> => {

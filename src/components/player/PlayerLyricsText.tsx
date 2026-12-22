@@ -13,6 +13,7 @@ import {
   createLyricsTextData,
   createLyricsTextFrames,
   karaokeRevealPosition,
+  timedWordCharacterEdge,
   type LyricsTextData,
 } from '../../../lyrics/src/lyrics/text';
 import type { TimedLine } from '../../../lyrics/src/lyrics/engine';
@@ -97,6 +98,9 @@ const LyricsGlyph = memo(({
   wavePosition,
   characterCount,
   lineWave,
+  wordTimed,
+  wordStartMs,
+  wordEndMs,
   fontSize,
   lineHeight,
   fontFamily,
@@ -110,6 +114,9 @@ const LyricsGlyph = memo(({
   wavePosition: SharedValue<number>;
   characterCount: number;
   lineWave: boolean;
+  wordTimed: boolean;
+  wordStartMs: number;
+  wordEndMs: number;
   fontSize: number;
   lineHeight: number;
   fontFamily?: string;
@@ -119,7 +126,9 @@ const LyricsGlyph = memo(({
     const edge = wavePosition.value;
     const softShare = KARAOKE_REVEAL / Math.max(characterCount * 0.52, 1);
     const revealPosition = karaokeRevealPosition(edge, softShare, characterCount, lineWave);
-    const edgeProgress = clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
+    const edgeProgress = wordTimed
+      ? timedWordCharacterEdge(edge, wordStartMs, wordEndMs, fraction.letterIndex, fraction.letterCount)
+      : clamp((revealPosition - fraction.start) / Math.max(softShare, 1e-5) + 1, 0, 1);
     const easedFill = edgeProgress * edgeProgress * (3 - 2 * edgeProgress);
     const currentBaseTint = interpolateColor(
       lineActivation,
@@ -179,7 +188,9 @@ export const PlayerLyricsText = memo(({
   const pulsePosition = useSharedValue(0);
   const previousPosition = useRef<number | null>(null);
   const followsPlayback = visibleKaraoke || linePulseStrength > 0;
-  const targetPosition = followsPlayback ? data.timeline.positionAt(positionMs) : 0;
+  const targetPosition = followsPlayback
+    ? data.wordTimed ? positionMs : data.timeline.positionAt(positionMs)
+    : 0;
   const lineDurationMs = line.endMs !== undefined ? line.endMs - line.startMs : 0;
   const targetPulsePosition = linePulseStrength > 0
     ? lineDurationMs > 0
@@ -248,23 +259,29 @@ export const PlayerLyricsText = memo(({
 
   return (
     <Animated.Text accessibilityRole="text" accessibilityLabel={line.text} style={[textStyle, rootStyle]}>
-      {frames.map((frame, index) => (
-        <LyricsGlyph
-          key={`${index}-${frame.character}`}
-          character={frame.character}
-          fraction={frame.fraction}
-          baseTint={baseTint}
-          activeTint={activeTint}
-          tintOpacity={visibleKaraoke ? tintOpacity : 0}
-          activation={activation}
-          wavePosition={wavePosition}
-          characterCount={frames.length}
-          lineWave={data.lineWave}
-          fontSize={baseSize}
-          lineHeight={lineHeight}
-          fontFamily={fontFamily}
-        />
-      ))}
+      {frames.map((frame, index) => {
+        const wordWindow = data.wordTimed ? data.karaokeWindows[frame.fraction.wordIndex] : undefined;
+        return (
+          <LyricsGlyph
+            key={`${index}-${frame.character}`}
+            character={frame.character}
+            fraction={frame.fraction}
+            baseTint={baseTint}
+            activeTint={activeTint}
+            tintOpacity={visibleKaraoke ? tintOpacity : 0}
+            activation={activation}
+            wavePosition={wavePosition}
+            characterCount={frames.length}
+            lineWave={data.lineWave}
+            wordTimed={data.wordTimed}
+            wordStartMs={wordWindow?.startMs ?? 0}
+            wordEndMs={wordWindow?.endMs ?? 0}
+            fontSize={baseSize}
+            lineHeight={lineHeight}
+            fontFamily={fontFamily}
+          />
+        );
+      })}
     </Animated.Text>
   );
 });

@@ -13,6 +13,7 @@ export type LyricWord = {
 
 export type LyricVoice = {
   timeMs: number | null;
+  endTimeMs?: number | null;
   text: string;
   words?: LyricWord[];
 };

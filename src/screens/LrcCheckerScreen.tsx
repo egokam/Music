@@ -19,7 +19,7 @@ import { TrackListSkeleton } from '../components/Skeleton';
 import { LrcCheckerRow, type LrcCheckState } from '../components/library/LrcCheckerRow';
 import { NativeBackButton } from '../components/songs/SongsHeader';
 import { LrcCheckerService } from '../services/LrcCheckerService';
-import { lyricsCandidateSignature } from '../services/MusicCatalogService';
+import { lyricsCandidateSignature, parseLyrics } from '../services/MusicCatalogService';
 import type { Track } from '../types';
 
 const isTimedLrc = (value: string | undefined) => Boolean(
@@ -47,6 +47,12 @@ const lyricsTextForTrack = (track: Track) => {
   if (track.plainLyrics?.trim()) return track.plainLyrics;
   return track.lyrics?.map((line) => line.text).filter(Boolean).join('\n') ?? '';
 };
+
+const hasBackgroundVocals = (track: Track | null | undefined) => Boolean(
+  track?.lyrics?.some((line) => line.background?.some((voice) => voice.text.trim()))
+  || /\brole\s*=\s*["']x-bg["']/i.test(track?.lyricsTtml ?? '')
+  || /\[bg:/i.test(track?.syncedLyrics ?? ''),
+);
 
 const LRC_TIMESTAMP = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_PREFIX = /^\s*((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$/;
@@ -249,6 +255,26 @@ export const LrcCheckerScreen = ({
     return result;
   };
 
+  const refreshBackgroundVocals = async (track: Track) => {
+    if (retryingTrackId) return;
+    setRetryingTrackId(track.id);
+    try {
+      const record = await LrcCheckerService.refreshBetterBackgroundVocals(track);
+      if (record?.betterBackgroundResult) return;
+      Alert.alert(
+        'No better version found',
+        'The enabled lyric sources did not return a different version with background vocals. You can refresh again later.',
+      );
+    } catch (error) {
+      Alert.alert(
+        'Could not refresh lyrics',
+        error instanceof Error ? error.message : 'Try scanning this track again later.',
+      );
+    } finally {
+      setRetryingTrackId(null);
+    }
+  };
+
   const retryWithDifferentLyrics = async (track: Track) => {
     if (retryingTrackId) return;
     const previousResult = reviewTrack?.id === track.id
@@ -363,7 +389,11 @@ export const LrcCheckerScreen = ({
 
       try {
         await onSaveTrackLyrics(candidate, lyrics);
-        await LrcCheckerService.updateRecord(track.id, { state: candidate.lyricsFormat === 'plain' ? 'plain' : 'synced', result: candidate });
+        await LrcCheckerService.updateRecord(track.id, {
+          state: candidate.lyricsFormat === 'plain' ? 'plain' : 'synced',
+          result: candidate,
+          betterBackgroundResult: null,
+        });
         savedCount += 1;
       } catch (error) {
         failedCount += 1;
@@ -399,6 +429,7 @@ export const LrcCheckerScreen = ({
       await LrcCheckerService.updateRecord(reviewTrack.id, {
         state: reviewTrack.lyricsFormat === 'plain' ? 'plain' : 'synced',
         result: { ...saved, lyricsQualityWarning: undefined },
+        betterBackgroundResult: null,
       });
       setReviewTrack(null);
     } catch (error) {
@@ -464,7 +495,7 @@ export const LrcCheckerScreen = ({
     setIsSavingCustomLrc(true);
     try {
       const saved = await onSaveTrackLyrics(customLrcTrack, customLrcText.trim());
-      await LrcCheckerService.updateRecord(customLrcTrack.id, { state: 'synced', result: saved });
+      await LrcCheckerService.updateRecord(customLrcTrack.id, { state: 'synced', result: saved, betterBackgroundResult: null });
       setCustomLrcTrack(null);
       setCustomLrcText('');
       setCustomLrcPreview(false);
@@ -484,10 +515,11 @@ export const LrcCheckerScreen = ({
     setCustomLrcError(null);
   };
 
-  const reviewLines = reviewTrack?.lyrics?.map((line) => line.text).filter((line) => line.trim()).slice(0, 8)
-    ?? reviewTrack?.syncedLyrics?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 8)
-    ?? reviewTrack?.plainLyrics?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 8)
-    ?? [];
+  const reviewLines = reviewTrack
+    ? (reviewTrack.lyrics?.length ? reviewTrack.lyrics : parseLyrics(reviewTrack.syncedLyrics, reviewTrack.plainLyrics))
+      .filter((line) => line.text.trim() || line.background?.some((voice) => voice.text.trim()))
+      .slice(0, 8)
+    : [];
   const hasPreviousReview = Boolean(reviewTrack && scanSnapshot.records[reviewTrack.id]?.previousResults?.length);
   const isScanning = scanSnapshot.isScanning;
   const isStopping = scanSnapshot.isStopping;
@@ -606,17 +638,23 @@ export const LrcCheckerScreen = ({
           renderItem={({ item }) => {
             const state = stateFor(item);
             const record = scanSnapshot.records[item.id];
-            const result = record?.result;
+            const betterBackgroundResult = record?.betterBackgroundResult;
+            const result = betterBackgroundResult ?? record?.result;
             const rowState = record?.pendingReview && (state === 'unchecked' || state === 'error') ? 'candidate' : state;
             return (
               <LrcCheckerRow
                 track={item}
                 state={rowState}
                 errorMessage={record?.error}
-                qualityWarning={rowState === 'candidate' ? result?.lyricsQualityWarning : undefined}
+                qualityWarning={betterBackgroundResult ? 'Better version found' : rowState === 'candidate' ? result?.lyricsQualityWarning : undefined}
+                hasBackgroundVocals={hasBackgroundVocals(result)}
+                isCheckingBetterVersion={record?.backgroundVocalsChecking}
                 hasRetryCandidate={Boolean(result)}
                 disabled={isApplyingAll || (isScanning && rowState !== 'candidate') || retryingTrackId === item.id}
-                onCheck={() => void checkTrack(item, undefined, true).catch(() => undefined)}
+                onCheck={() => {
+                  if (state === 'synced') void refreshBackgroundVocals(item);
+                  else void checkTrack(item, undefined, true).catch(() => undefined);
+                }}
                 onReview={() => result && setReviewTrack(result)}
                 onRetry={() => void retryWithDifferentLyrics(item)}
                 onPaste={() => openCustomLrc(item)}
@@ -719,12 +757,25 @@ export const LrcCheckerScreen = ({
                 Search incomplete. Some sources could not be checked, so a higher quality match may still exist.
               </Text>
             ) : null}
-            <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700', letterSpacing: 0.6, marginTop: 20, marginBottom: 9 }}>
-              {reviewTrack?.lyricsFormat === 'ttml' ? 'TTML LYRICS PREVIEW' : reviewTrack?.lyricsFormat === 'word' ? 'WORD-SYNCED LYRICS PREVIEW' : reviewTrack?.lyricsFormat === 'plain' ? 'PLAIN LYRICS PREVIEW' : 'SYNCED LYRICS PREVIEW'}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, marginBottom: 9 }}>
+              <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700', letterSpacing: 0.6 }}>
+                {reviewTrack?.lyricsFormat === 'ttml' ? 'TTML LYRICS PREVIEW' : reviewTrack?.lyricsFormat === 'word' ? 'WORD-SYNCED LYRICS PREVIEW' : reviewTrack?.lyricsFormat === 'plain' ? 'PLAIN LYRICS PREVIEW' : 'SYNCED LYRICS PREVIEW'}
+              </Text>
+              {hasBackgroundVocals(reviewTrack) ? (
+                <View accessibilityLabel="Includes timed background vocals" style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(230,185,76,0.14)' }}>
+                  <ThemedIonicons name="mic-outline" size={12} color="#E6B94C" />
+                  <Text style={{ color: '#E6B94C', fontSize: 10, fontWeight: '700' }}>BACKGROUND VOCALS</Text>
+                </View>
+              ) : null}
+            </View>
             <View style={{ maxHeight: 290 }}>
               {reviewLines.map((line, index) => (
-                <Text key={`${reviewTrack?.id}-preview-${index}`} numberOfLines={1} style={{ color: 'white', fontSize: 14, lineHeight: 23, fontWeight: '600' }}>{line}</Text>
+                <View key={`${reviewTrack?.id}-preview-${index}`} style={{ paddingBottom: 3 }}>
+                  {line.text.trim() ? <Text numberOfLines={1} style={{ color: 'white', fontSize: 14, lineHeight: 23, fontWeight: '600' }}>{line.text}</Text> : null}
+                  {line.background?.map((voice, voiceIndex) => (
+                    <Text key={`${reviewTrack?.id}-preview-${index}-background-${voiceIndex}`} numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 12, lineHeight: 18, fontWeight: '500' }}>{voice.text}</Text>
+                  ))}
+                </View>
               ))}
             </View>
             <Text style={{ color: '#8E8E93', fontSize: 12, lineHeight: 17, marginTop: 13 }}>

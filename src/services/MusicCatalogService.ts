@@ -1,6 +1,6 @@
 import { File } from 'expo-file-system';
 import { parse as parseYaml } from 'yaml';
-import type { LyricsAttribution, LyricsFormat, LyricLine, LyricSyllable, LyricWord, PlaylistSummary, Track } from '../types';
+import type { LyricsAttribution, LyricsFormat, LyricLine, LyricSyllable, LyricVoice, LyricWord, PlaylistSummary, Track } from '../types';
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
@@ -245,6 +245,35 @@ const lrcTimestampFromMs = (timeMs: number) => {
   return `[${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}.${fraction}]`;
 };
 
+const providerWords = (value: unknown): LyricWord[] => Array.isArray(value) ? value.flatMap((entry): LyricWord[] => {
+  const word = asRecord(entry);
+  if (!word || typeof word.text !== 'string' || !word.text.trim()) return [];
+  const startValue = word.startTimeMs ?? word.start_ms ?? word.start;
+  const endValue = word.endTimeMs ?? word.end_ms ?? word.end;
+  return [{
+    text: word.text,
+    startTimeMs: typeof startValue === 'number' ? startValue : null,
+    endTimeMs: typeof endValue === 'number' ? endValue : null,
+  }];
+}) : [];
+
+const providerBackgroundVoices = (value: unknown): LyricVoice[] => Array.isArray(value)
+  ? value.flatMap((entry): LyricVoice[] => {
+      const voice = asRecord(entry);
+      if (!voice) return [];
+      const words = providerWords(voice.words);
+      const text = typeof voice.text === 'string' && voice.text.trim()
+        ? voice.text.trim()
+        : words.map((word) => word.text).join('').trim();
+      if (!text) return [];
+      const startValue = voice.timeMs ?? voice.startTimeMs ?? voice.start_ms ?? voice.start;
+      const endValue = voice.endTimeMs ?? voice.end_ms ?? voice.end;
+      const start = typeof startValue === 'number' ? startValue : words.find((word) => word.startTimeMs !== null)?.startTimeMs ?? null;
+      const end = typeof endValue === 'number' ? endValue : [...words].reverse().find((word) => word.endTimeMs !== null)?.endTimeMs;
+      return [{ timeMs: start, ...(end !== undefined ? { endTimeMs: end } : {}), text, ...(words.length ? { words } : {}) }];
+    })
+  : [];
+
 const lrcFromLyricLines = (lyrics: LyricLine[]) => lyrics
   .filter((line) => line.timeMs !== null && line.text.trim())
   .map((line) => `${lrcTimestampFromMs(line.timeMs!)}${line.text.trim()}`)
@@ -256,31 +285,37 @@ export const parseTtmlLyrics = (ttml: string): LyricLine[] => {
   for (const paragraph of paragraphs) {
     const paragraphAttributes = xmlAttributes(paragraph[1]);
     const rawContent = paragraph[2];
-    const text = xmlText(rawContent);
-    if (!text) continue;
-
-    const words: LyricWord[] = [];
-    let currentWordText = '';
-    let currentSyllables: LyricSyllable[] = [];
-    const flushWord = () => {
-      const trimmed = currentWordText.trim();
+    type TtmlStream = {
+      rawText: string;
+      words: LyricWord[];
+      currentWordText: string;
+      currentSyllables: LyricSyllable[];
+    };
+    const makeStream = (): TtmlStream => ({ rawText: '', words: [], currentWordText: '', currentSyllables: [] });
+    const main = makeStream();
+    const backgrounds: { startTimeMs: number | null; endTimeMs: number | null; stream: TtmlStream }[] = [];
+    const flushWord = (stream: TtmlStream) => {
+      const trimmed = stream.currentWordText.trim();
       if (trimmed) {
-        const starts = currentSyllables.map((syllable) => syllable.startTimeMs).filter((time): time is number => time !== null);
-        const ends = currentSyllables.map((syllable) => syllable.endTimeMs).filter((time): time is number => time !== null);
-        words.push({
+        const starts = stream.currentSyllables.map((syllable) => syllable.startTimeMs).filter((time): time is number => time !== null);
+        const ends = stream.currentSyllables.map((syllable) => syllable.endTimeMs).filter((time): time is number => time !== null);
+        stream.words.push({
           text: trimmed,
           startTimeMs: starts.length ? Math.min(...starts) : null,
           endTimeMs: ends.length ? Math.max(...ends) : null,
-          ...(currentSyllables.length ? { syllables: currentSyllables } : {}),
+          ...(stream.currentSyllables.length ? { syllables: stream.currentSyllables } : {}),
         });
       }
-      currentWordText = '';
-      currentSyllables = [];
+      stream.currentWordText = '';
+      stream.currentSyllables = [];
     };
+    const textOf = (stream: TtmlStream) => stream.rawText.replace(/\s+/g, ' ').trim();
 
     // TTML commonly nests timed spans (for example, syllables inside a word).
-    // Tokenize the XML stream so nested span boundaries do not truncate timing.
-    const activeTimings: { startTimeMs: number | null; endTimeMs: number | null }[] = [];
+    // Tokenize the XML stream so nested span boundaries do not truncate timing. Apple-style
+    // `ttm:role="x-bg"` spans are collected into separate subtitle lanes instead of being folded
+    // into the lead lyric text.
+    const activeTimings: { startTimeMs: number | null; endTimeMs: number | null; backgroundIndex: number | null }[] = [];
     const tokens = /<(\/)?(?:[\w.-]+:)?span\b([^>]*)>|<(?:[\w.-]+:)?br\b[^>]*\/?>|([^<]+)|<[^>]*>/gi;
     for (const token of rawContent.matchAll(tokens)) {
       const fullToken = token[0];
@@ -295,34 +330,74 @@ export const parseTtmlLyrics = (ttml: string): LyricLine[] => {
           startTimeMs: ttmlTimeMs(attributes.begin) ?? ttmlTimeMs(attributes.start) ?? parent?.startTimeMs ?? ttmlTimeMs(paragraphAttributes.begin),
           endTimeMs: ttmlTimeMs(attributes.end) ?? ttmlTimeMs(attributes.stop) ?? parent?.endTimeMs ?? ttmlTimeMs(paragraphAttributes.end),
         };
-        if (!/\/\s*>$/.test(fullToken)) activeTimings.push(timing);
+        let backgroundIndex = parent?.backgroundIndex ?? null;
+        if (attributes.role === 'x-bg' && backgroundIndex === null) {
+          backgroundIndex = backgrounds.length;
+          backgrounds.push({
+            startTimeMs: ttmlTimeMs(attributes.begin) ?? ttmlTimeMs(attributes.start),
+            endTimeMs: ttmlTimeMs(attributes.end) ?? ttmlTimeMs(attributes.stop),
+            stream: makeStream(),
+          });
+        }
+        if (!/\/\s*>$/.test(fullToken)) activeTimings.push({ ...timing, backgroundIndex });
         continue;
       }
       if (/^<(?:(?:[\w.-]+:)?br)\b/i.test(fullToken)) {
-        flushWord();
+        const backgroundIndex = activeTimings.at(-1)?.backgroundIndex;
+        const stream = backgroundIndex === null || backgroundIndex === undefined ? main : backgrounds[backgroundIndex].stream;
+        stream.rawText += ' ';
+        flushWord(stream);
         continue;
       }
       if (token[3] === undefined) continue;
       const decoded = xmlDecode(token[3]).replace(/\u00a0/g, ' ');
       const activeTiming = activeTimings.at(-1);
+      const backgroundIndex = activeTiming?.backgroundIndex;
+      const stream = backgroundIndex === null || backgroundIndex === undefined ? main : backgrounds[backgroundIndex].stream;
+      stream.rawText += decoded;
       for (const part of decoded.matchAll(/\s+|\S+/gu)) {
         if (/^\s+$/u.test(part[0])) {
-          flushWord();
+          flushWord(stream);
           continue;
         }
-        currentWordText += part[0];
-        if (activeTiming) currentSyllables.push({ text: part[0], ...activeTiming });
+        stream.currentWordText += part[0];
+        if (activeTiming) stream.currentSyllables.push({
+          text: part[0],
+          startTimeMs: activeTiming.startTimeMs,
+          endTimeMs: activeTiming.endTimeMs,
+        });
       }
     }
-    flushWord();
+    flushWord(main);
+    for (const background of backgrounds) flushWord(background.stream);
 
-    const lineStart = ttmlTimeMs(paragraphAttributes.begin) ?? words.find((word) => word.startTimeMs !== null)?.startTimeMs ?? null;
+    const text = textOf(main);
+    const words = main.words;
+    const parsedBackgrounds = backgrounds.flatMap(({ startTimeMs, endTimeMs, stream }) => {
+      const backgroundText = textOf(stream);
+      if (!backgroundText) return [];
+      const firstWordStart = stream.words.find((word) => word.startTimeMs !== null)?.startTimeMs ?? null;
+      const lastWordEnd = [...stream.words].reverse().find((word) => word.endTimeMs !== null)?.endTimeMs ?? null;
+      const timeMs = startTimeMs ?? firstWordStart ?? ttmlTimeMs(paragraphAttributes.begin);
+      return [{
+        timeMs,
+        text: backgroundText,
+        ...(stream.words.some((word) => word.startTimeMs !== null || word.endTimeMs !== null)
+          ? { words: stream.words }
+          : {}),
+        ...(endTimeMs !== null || lastWordEnd !== null ? { endTimeMs: endTimeMs ?? lastWordEnd } : {}),
+      }];
+    });
+    if (!text && !parsedBackgrounds.length) continue;
+
+    const lineStart = ttmlTimeMs(paragraphAttributes.begin) ?? words.find((word) => word.startTimeMs !== null)?.startTimeMs ?? parsedBackgrounds[0]?.timeMs ?? null;
     const lineEnd = ttmlTimeMs(paragraphAttributes.end) ?? [...words].reverse().find((word) => word.endTimeMs !== null)?.endTimeMs ?? null;
     lines.push({
       timeMs: lineStart,
       endTimeMs: lineEnd,
       text,
       ...(words.some((word) => word.startTimeMs !== null || word.endTimeMs !== null) ? { words } : {}),
+      ...(parsedBackgrounds.length ? { background: parsedBackgrounds } : {}),
     });
   }
   return lines;
@@ -341,20 +416,36 @@ const ttmlTimeFromMs = (timeMs: number) => {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${seconds}`;
 };
 
-const serializeLyricsAsTtml = (lines: LyricLine[]) => {
+export const serializeTtmlLyrics = (lines: LyricLine[]) => {
   const body = lines.map((line) => {
     const begin = line.timeMs !== null ? ` begin="${ttmlTimeFromMs(line.timeMs)}"` : '';
     const end = typeof line.endTimeMs === 'number' ? ` end="${ttmlTimeFromMs(line.endTimeMs)}"` : '';
-    const content = line.words?.length
-      ? line.words.map((word) => {
-          const wordBegin = word.startTimeMs !== null ? ` begin="${ttmlTimeFromMs(word.startTimeMs)}"` : '';
-          const wordEnd = word.endTimeMs !== null ? ` end="${ttmlTimeFromMs(word.endTimeMs)}"` : '';
-          return `<span${wordBegin}${wordEnd}>${escapeXmlText(word.text)}</span>`;
-        }).join('')
-      : escapeXmlText(line.text);
-    return `<p${begin}${end}>${content}</p>`;
+    const timedContent = (words: LyricWord[], text: string) => {
+      if (!words.length) return escapeXmlText(text);
+      let cursor = 0;
+      let output = '';
+      for (const word of words) {
+        const spoken = word.text.trim();
+        if (!spoken) continue;
+        const position = text.indexOf(spoken, cursor);
+        if (position < cursor) continue;
+        const prefix = text.slice(cursor, position);
+        const wordBegin = word.startTimeMs !== null ? ` begin="${ttmlTimeFromMs(word.startTimeMs)}"` : '';
+        const wordEnd = word.endTimeMs !== null ? ` end="${ttmlTimeFromMs(word.endTimeMs)}"` : '';
+        output += `${escapeXmlText(prefix)}<span${wordBegin}${wordEnd}>${escapeXmlText(spoken)}</span>`;
+        cursor = position + spoken.length;
+      }
+      return output + escapeXmlText(text.slice(cursor));
+    };
+    const content = timedContent(line.words ?? [], line.text);
+    const backgroundContent = (line.background ?? []).map((voice) => {
+      const voiceBegin = voice.timeMs !== null ? ` begin="${ttmlTimeFromMs(voice.timeMs)}"` : '';
+      const voiceEnd = typeof voice.endTimeMs === 'number' ? ` end="${ttmlTimeFromMs(voice.endTimeMs)}"` : '';
+      return `<span ttm:role="x-bg"${voiceBegin}${voiceEnd}>${timedContent(voice.words ?? [], voice.text)}</span>`;
+    }).join('');
+    return `<p${begin}${end}>${content}${backgroundContent}</p>`;
   }).join('');
-  return `<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><div>${body}</div></body></tt>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>${body}</div></body></tt>`;
 };
 
 const parseQrcLyrics = (qrc: string, track?: Pick<Track, 'title' | 'artist'>): LyricLine[] => {
@@ -490,7 +581,7 @@ const lyricsPayloadFromRecord = (record: Record<string, unknown>, provider: stri
       id: '', title: '', artist: '', album: '', duration: '', artwork: '',
       lyrics: lyricsFile.lyrics, syncedLyrics: lyricsFile.syncedLyrics, plainLyrics: lyricsFile.plainLyrics,
       lyricsFormat: lyricsFile.format,
-      lyricsTtml: lyricsFile.format === 'word' ? serializeLyricsAsTtml(lyricsFile.lyrics) : undefined,
+      lyricsTtml: lyricsFile.format === 'word' ? serializeTtmlLyrics(lyricsFile.lyrics) : undefined,
       lyricsAvailable: true,
       hasSyncedLyrics: lyricsFile.format === 'word' || lyricsFile.format === 'line',
       hasPlainLyrics: lyricsFile.format === 'plain', lyricsSource: provider,
@@ -505,7 +596,7 @@ const lyricsPayloadFromRecord = (record: Record<string, unknown>, provider: stri
     const syncedLyrics = lrcFromLyricLines(lyrics);
     if (lyrics.length && syncedLyrics) return {
       id: '', title: '', artist: '', album: '', duration: '', artwork: '',
-      lyrics, syncedLyrics, lyricsTtml: serializeLyricsAsTtml(lyrics), lyricsFormat: 'word',
+      lyrics, syncedLyrics, lyricsTtml: serializeTtmlLyrics(lyrics), lyricsFormat: 'word',
       lyricsAvailable: true, hasSyncedLyrics: true, lyricsSource: provider,
       lyricsAttribution: providerAttribution(provider),
     };
@@ -533,25 +624,28 @@ const lyricsPayloadFromRecord = (record: Record<string, unknown>, provider: stri
       const text = typeof row.text === 'string' && row.text.trim()
         ? row.text.trim()
         : words.map((word) => word.text).join('').trim();
-      if (!text) return [];
+      const background = providerBackgroundVoices(row.background ?? row.secondary);
+      if (!text && !background.length) return [];
       return [{
         timeMs: start,
         endTimeMs: end,
         text,
         ...(words.length ? { words } : {}),
+        ...(background.length ? { background } : {}),
       }];
     });
     if (parsedLines.length) {
       const hasWordTiming = parsedLines.some((line) => line.words?.some((word) => word.startTimeMs !== null || word.endTimeMs !== null));
+      const hasBackgroundVocals = parsedLines.some((line) => line.background?.length);
       const hasTiming = parsedLines.some((line) => line.timeMs !== null);
-      const format: LyricsFormat = hasWordTiming ? 'word' : hasTiming ? 'line' : 'plain';
+      const format: LyricsFormat = hasBackgroundVocals ? 'ttml' : hasWordTiming ? 'word' : hasTiming ? 'line' : 'plain';
       const syncedLyrics = hasTiming ? lrcFromLyricLines(parsedLines) : undefined;
       return {
         id: '', title: '', artist: '', album: '', duration: '', artwork: '',
         lyrics: parsedLines, syncedLyrics,
         plainLyrics: syncedLyrics ? undefined : parsedLines.map((line) => line.text).join('\n'),
         lyricsFormat: format, lyricsAvailable: true,
-        lyricsTtml: format === 'word' ? serializeLyricsAsTtml(parsedLines) : undefined,
+        lyricsTtml: format === 'word' || format === 'ttml' ? serializeTtmlLyrics(parsedLines) : undefined,
         hasSyncedLyrics: hasTiming, hasPlainLyrics: !hasTiming,
         lyricsSource: provider, lyricsAttribution: providerAttribution(provider),
       };
@@ -1327,7 +1421,7 @@ const compareLyricsCandidates = (
 };
 
 export const lyricsCandidateSignature = (track: Track) => {
-  const lyricText = track.lyrics?.map((line) => line.text).filter(Boolean).join('\n')
+  const lyricText = track.lyrics?.map((line) => [line.text, ...(line.background ?? []).map((voice) => voice.text)]).flat().filter(Boolean).join('\n')
     || track.syncedLyrics
     || track.plainLyrics
     || (track.lyricsTtml ? xmlText(track.lyricsTtml) : '');
@@ -1377,7 +1471,8 @@ const liriQoCandidateFromRecord = (track: Track, record: Record<string, unknown>
     const text = typeof row.text === 'string' && row.text.trim()
       ? row.text.trim()
       : words.map((word) => word.text).join('').trim();
-    if (!text) return [];
+    const background = providerBackgroundVoices(row.background ?? row.secondary);
+    if (!text && !background.length) return [];
     const wordStart = words.map((word) => word.startTimeMs).filter((time): time is number => time !== null);
     const wordEnd = words.map((word) => word.endTimeMs).filter((time): time is number => time !== null);
     return [{
@@ -1385,13 +1480,15 @@ const liriQoCandidateFromRecord = (track: Track, record: Record<string, unknown>
       endTimeMs: end ?? (wordEnd.length ? Math.max(...wordEnd) : null),
       text,
       ...(words.length ? { words } : {}),
+      ...(background.length ? { background } : {}),
     }];
   });
 
   if (lyrics.length) {
     const hasWordTiming = lyrics.some((line) => line.words?.some((word) => word.startTimeMs !== null || word.endTimeMs !== null));
+    const hasBackgroundVocals = lyrics.some((line) => line.background?.length);
     const hasLineTiming = lyrics.some((line) => line.timeMs !== null);
-    const lyricsFormat: LyricsFormat = hasWordTiming ? 'word' : hasLineTiming ? 'line' : 'plain';
+    const lyricsFormat: LyricsFormat = hasBackgroundVocals ? 'ttml' : hasWordTiming ? 'word' : hasLineTiming ? 'line' : 'plain';
     const syncedLyrics = hasLineTiming ? lrcFromLyricLines(lyrics) : undefined;
     const plainLyrics = syncedLyrics ? undefined : lyrics.map((line) => line.text).join('\n');
     return {
@@ -1400,7 +1497,7 @@ const liriQoCandidateFromRecord = (track: Track, record: Record<string, unknown>
       syncedLyrics,
       plainLyrics,
       lyricsFormat,
-      lyricsTtml: lyricsFormat === 'word' ? serializeLyricsAsTtml(lyrics) : undefined,
+      lyricsTtml: lyricsFormat === 'word' || lyricsFormat === 'ttml' ? serializeTtmlLyrics(lyrics) : undefined,
       lyricsAvailable: true,
       hasSyncedLyrics: Boolean(syncedLyrics),
       hasPlainLyrics: Boolean(plainLyrics),
@@ -1703,16 +1800,24 @@ const searchSpotifyForTrack = async (
         const duration = Number(syllable.durationMs);
         return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs: Number.isFinite(duration) ? start + duration : null }] : [];
       });
-      return [{ timeMs: startMs, endTimeMs: Number.isFinite(endValue) ? endValue : null, text, ...(words.length ? { words } : {}) }];
+      const background = providerBackgroundVoices(line.background ?? line.secondary);
+      return [{
+        timeMs: startMs,
+        endTimeMs: Number.isFinite(endValue) ? endValue : null,
+        text,
+        ...(words.length ? { words } : {}),
+        ...(background.length ? { background } : {}),
+      }];
     });
     if (!parsedLines.length) return null;
     const worded = parsedLines.some((line) => line.words?.length);
+    const hasBackgroundVocals = parsedLines.some((line) => line.background?.length);
     return {
       ...track,
       lyrics: parsedLines,
       syncedLyrics: lrcFromLyricLines(parsedLines) || undefined,
-      lyricsFormat: worded ? 'word' as const : 'line' as const,
-      lyricsTtml: worded ? serializeLyricsAsTtml(parsedLines) : undefined,
+      lyricsFormat: hasBackgroundVocals ? 'ttml' as const : worded ? 'word' as const : 'line' as const,
+      lyricsTtml: worded || hasBackgroundVocals ? serializeTtmlLyrics(parsedLines) : undefined,
       lyricsAvailable: true,
       hasSyncedLyrics: true,
       lyricsSource: 'Spotify',
@@ -1755,7 +1860,7 @@ const parseNetEaseYrc = (track: Track, value: string): Track | null => {
     lyrics,
     syncedLyrics: lrcFromLyricLines(lyrics) || undefined,
     lyricsFormat: 'word',
-    lyricsTtml: serializeLyricsAsTtml(lyrics),
+    lyricsTtml: serializeTtmlLyrics(lyrics),
     lyricsAvailable: true,
     hasSyncedLyrics: true,
     lyricsSource: 'NetEase',
@@ -1914,7 +2019,17 @@ const searchLrcRedForTrack = async (track: Track, onIssue: (message: string) => 
   return candidates;
 };
 
-const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures: string[] = []): Promise<Track> => {
+const trackHasBackgroundVocals = (track: Track) => Boolean(
+  track.lyrics?.some((line) => line.background?.some((voice) => voice.text.trim()))
+  || /\brole\s*=\s*["']x-bg["']/i.test(track.lyricsTtml ?? '')
+  || /\[bg:/i.test(track.syncedLyrics ?? ''),
+);
+
+const searchLyricsForChecker = async (
+  track: Track,
+  excludedCandidateSignatures: string[] = [],
+  preferBackgroundVocals = false,
+): Promise<Track> => {
   const candidates: Track[] = [];
   const searchedProviders: string[] = [];
   const issues: string[] = [];
@@ -1974,14 +2089,21 @@ const searchLyricsForChecker = async (track: Track, excludedCandidateSignatures:
     candidate,
     coverage: lyricsCoverageFor(candidate, referenceWordCount),
   }));
-  rankedCandidates.sort((left, right) => compareLyricsCandidates(
-    left.candidate,
-    right.candidate,
-    left.coverage,
-    right.coverage,
-    preferences.preferWordSynced,
-    preferences.order,
-  ));
+  rankedCandidates.sort((left, right) => {
+    if (preferBackgroundVocals) {
+      const backgroundDifference = Number(trackHasBackgroundVocals(right.candidate))
+        - Number(trackHasBackgroundVocals(left.candidate));
+      if (backgroundDifference !== 0) return backgroundDifference;
+    }
+    return compareLyricsCandidates(
+      left.candidate,
+      right.candidate,
+      left.coverage,
+      right.coverage,
+      preferences.preferWordSynced,
+      preferences.order,
+    );
+  });
   const bestCandidate = rankedCandidates[0];
   let result: Track;
   if (bestCandidate) {
@@ -2121,6 +2243,10 @@ export const MusicCatalogService = {
     const cleanTrack = withoutLegacyApiLyrics(track);
     const local = await resolveLocalLyrics(cleanTrack);
     if (forceOnline) return lookupLyricsOnline(cleanTrack, local, syncedOnly);
+    // Embedded MP3 lyrics are authoritative for automatic playback/download
+    // resolution, including plain-text embeds when a caller prefers synced text.
+    // Replacements remain an explicit LRC Checker action.
+    if (isEmbeddedLyricsSource(local.lyricsSource) && hasRenderableLyrics(local)) return local;
     if (
       hasRenderableLyrics(local)
       && (!syncedOnly || Boolean(local.hasSyncedLyrics || local.syncedLyrics?.trim()))
@@ -2132,8 +2258,8 @@ export const MusicCatalogService = {
     return resolveEmbeddedLyricsOnly(track);
   },
 
-  async searchLyricsForChecker(track: Track, excludedCandidateSignatures: string[] = []): Promise<Track> {
-    return searchLyricsForChecker(track, excludedCandidateSignatures);
+  async searchLyricsForChecker(track: Track, excludedCandidateSignatures: string[] = [], preferBackgroundVocals = false): Promise<Track> {
+    return searchLyricsForChecker(track, excludedCandidateSignatures, preferBackgroundVocals);
   },
 
   async saveSyncedLyrics(track: Track, syncedLyrics: string): Promise<void> {
