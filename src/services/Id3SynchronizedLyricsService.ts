@@ -318,6 +318,20 @@ const collectFrames = (metadata: Awaited<ReturnType<typeof parseBuffer>>, frameI
   Object.values(metadata.native).flatMap((frames) => frames.filter((frame) => frame.id === frameId))
 );
 
+type ParsedPicture = NonNullable<Awaited<ReturnType<typeof parseBuffer>>['common']['picture']>[number];
+
+const artworkPicturesMatch = (expected: ParsedPicture[], actual: ParsedPicture[]) => (
+  expected.length === actual.length
+  && expected.every((picture, index) => {
+    const rewritten = actual[index];
+    return picture.format === rewritten.format
+      && picture.type === rewritten.type
+      && picture.description === rewritten.description
+      && picture.data.length === rewritten.data.length
+      && picture.data.every((byte, byteIndex) => byte === rewritten.data[byteIndex]);
+  })
+);
+
 const collectLyricsUserTextFrames = (metadata: Awaited<ReturnType<typeof parseBuffer>>) => (
   Object.values(metadata.native).flatMap((frames) => frames.filter((frame) => (
     frame.id.startsWith('TXXX:') && isLyricsDescriptor(frame.id.slice('TXXX:'.length))
@@ -485,6 +499,10 @@ export const Id3SynchronizedLyricsService = {
     }
 
     const payload = { ...lyrics, version: 1 as const };
+    const source = new File(sourceUri);
+    if (!source.exists || (source.size ?? 0) === 0) throw new Error('The original MP3 is no longer available.');
+    const sourceMetadata = await parseBuffer(await readMetadataSample(source), 'audio/mpeg');
+    const sourceArtwork = sourceMetadata.common.picture ?? [];
     return rewriteMp3(
       sourceUri,
       sourceFileName,
@@ -505,6 +523,9 @@ export const Id3SynchronizedLyricsService = {
           || JSON.stringify(embedded.attribution) !== JSON.stringify(payload.attribution)
         ) {
           throw new Error('The embedded lyrics could not be verified. The original MP3 was not changed.');
+        }
+        if (!artworkPicturesMatch(sourceArtwork, metadata.common.picture ?? [])) {
+          throw new Error('The original MP3 artwork could not be preserved. The original MP3 was not changed.');
         }
       },
     );

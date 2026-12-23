@@ -1779,7 +1779,25 @@ function AppContent() {
       }
     }
     const sourceTrack = libraryTrack
-      ? { ...libraryTrack, ...track, id: libraryTrack.id, localUri: libraryTrack.localUri }
+      ? {
+        ...libraryTrack,
+        ...track,
+        id: libraryTrack.id,
+        localUri: libraryTrack.localUri,
+        fileExtension: libraryTrack.fileExtension,
+        // LRC Checker results can be based on an older track snapshot. Applying
+        // lyrics must not replace metadata edited in the local library.
+        title: libraryTrack.title,
+        artist: libraryTrack.artist,
+        album: libraryTrack.album,
+        albumArtist: libraryTrack.albumArtist,
+        trackNumber: libraryTrack.trackNumber,
+        year: libraryTrack.year,
+        genre: libraryTrack.genre,
+        composer: libraryTrack.composer,
+        artwork: libraryTrack.artwork,
+        artworkFileUri: libraryTrack.artworkFileUri,
+      }
       : track;
     const lyricsSource = track.lyricsSource ?? (track.lyricsFormat === 'plain' ? 'saved_text' : 'saved_lrc');
     if (sourceTrack.localUri) {

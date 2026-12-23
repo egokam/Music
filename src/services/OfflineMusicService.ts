@@ -1613,7 +1613,25 @@ export const OfflineMusicService = {
     };
     if (!savedTrack) return updatedTrack;
 
-    const persistedTrack = { ...savedTrack, ...updatedTrack, localUri: savedTrack.localUri };
+    const persistedTrack = {
+      ...savedTrack,
+      ...updatedTrack,
+      // Lyrics-only saves may receive a stale LRC Checker track snapshot.
+      // Keep the local library's editable metadata authoritative.
+      title: savedTrack.title,
+      artist: savedTrack.artist,
+      album: savedTrack.album,
+      albumArtist: savedTrack.albumArtist,
+      trackNumber: savedTrack.trackNumber,
+      year: savedTrack.year,
+      genre: savedTrack.genre,
+      composer: savedTrack.composer,
+      artwork: savedTrack.artwork,
+      artworkFileUri: savedTrack.artworkFileUri,
+      duration: savedTrack.duration,
+      durationSeconds: savedTrack.durationSeconds,
+      localUri: savedTrack.localUri,
+    };
     await saveIndexedTracks(current.map((item) => item.id === track.id ? persistedTrack : item));
     return persistedTrack;
   },
