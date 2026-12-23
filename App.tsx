@@ -2001,7 +2001,7 @@ function AppContent() {
     requireSyncedLyrics = false,
   ) => {
     void forceOnline;
-    return MusicCatalogService.searchLyricsForChecker(track, excludedCandidateSignatures, false, requireSyncedLyrics);
+    return MusicCatalogService.searchLyricsCandidatesForChecker(track, excludedCandidateSignatures, false, requireSyncedLyrics);
   }, []);
 
   const downloadTrack = useCallback(async (track: Track) => {

@@ -1,6 +1,6 @@
 import { File } from 'expo-file-system';
 import { parse as parseYaml } from 'yaml';
-import type { LyricsAttribution, LyricsFormat, LyricLine, LyricSyllable, LyricVoice, LyricWord, PlaylistSummary, Track } from '../types';
+import type { LyricsAttribution, LyricsFormat, LyricsLookupDiagnostic, LyricLine, LyricSyllable, LyricVoice, LyricWord, PlaylistSummary, Track } from '../types';
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
@@ -162,6 +162,7 @@ const withoutNonEmbeddedLyrics = (track: Track): Track => isEmbeddedLyricsSource
       lyricsAttribution: undefined,
       lyricsLookupProviders: undefined,
       lyricsLookupIssues: undefined,
+      lyricsLookupDiagnostics: undefined,
     };
 
 const hasTimedText = (text: string) => /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/.test(text);
@@ -1059,34 +1060,6 @@ const resolveEmbeddedLyricsOnly = (track: Track) => {
   return readEmbeddedLyrics(cleanTrack, withoutNonEmbeddedLyrics(cleanTrack));
 };
 
-const lookupLyricsOnline = async (track: Track, local: Track, syncedOnly: boolean): Promise<Track> => {
-  if (!track.title.trim() || !track.artist.trim()) return local;
-  const params = new URLSearchParams({ track_name: track.title.trim(), artist_name: track.artist.trim() });
-  if (track.album.trim()) params.set('album_name', track.album.trim());
-  if (track.durationSeconds && track.durationSeconds > 0) params.set('duration', String(Math.round(track.durationSeconds)));
-  try {
-    const response = await fetch(`https://lrclib.net/api/get?${params.toString()}`);
-    if (!response.ok) return local;
-    const result = await response.json() as { syncedLyrics?: string | null; plainLyrics?: string | null };
-    const syncedLyrics = result.syncedLyrics?.trim() || undefined;
-    const plainLyrics = result.plainLyrics?.trim() || undefined;
-    if (!syncedLyrics && (!plainLyrics || syncedOnly)) return local;
-    return {
-      ...local,
-      syncedLyrics,
-      plainLyrics,
-      lyrics: parseLyrics(syncedLyrics, plainLyrics),
-      lyricsAvailable: Boolean(syncedLyrics || plainLyrics),
-      hasSyncedLyrics: Boolean(syncedLyrics),
-      hasPlainLyrics: Boolean(plainLyrics),
-      lyricsSource: 'lrclib',
-    };
-  } catch {
-    // Lyrics are optional; offline playback and local sidecars continue to work.
-    return local;
-  }
-};
-
 const providerRequestTails = new Map<string, Promise<void>>();
 const providerNextRequestAt = new Map<string, number>();
 
@@ -1158,6 +1131,15 @@ const candidateFromPayload = (track: Track, payload: unknown, provider: string):
   if (!record) return null;
   const nested = asRecord(record.data) ?? asRecord(record.result);
   const sourceRecord = nested ?? record;
+  const metadataText = (...keys: string[]) => keys
+    .map((key) => sourceRecord[key])
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim();
+  const resultTitle = metadataText('trackName', 'track_name', 'songTitle', 'song_title', 'title');
+  const resultArtist = metadataText('artistName', 'artist_name', 'artist');
+  // Some sources return nearby search hits alongside lyrics. Reject explicit
+  // mismatches before rebinding metadata to the user's library track.
+  if (resultTitle && !trackTextMatches(resultTitle, track.title)) return null;
+  if (resultArtist && !trackTextMatches(resultArtist, track.artist)) return null;
   const lyrics = lyricsPayloadFromRecord(sourceRecord, provider, track);
   if (!lyrics) return null;
   return {
@@ -1219,8 +1201,14 @@ type LyricsCoverage = {
   score: number;
   isTimed: boolean;
   timedLineRatio: number;
+  untimedLineCount: number;
+  untimedLineRatio: number;
   timedWordRatio?: number;
   timelineSpanRatio?: number;
+  timelineCoverageRatio?: number;
+  firstLyricMs?: number;
+  lastLyricMs?: number;
+  openingGapRatio?: number;
   textRatio: number;
 };
 
@@ -1234,14 +1222,29 @@ const lyricWordCount = (track: Track) => {
     + (line.background?.reduce((backgroundTotal, voice) => backgroundTotal + (voice.text.trim().match(/\S+/g)?.length ?? 0), 0) ?? 0), 0);
 };
 
+const rawLrcLineCounts = (value: string) => {
+  let total = 0;
+  let untimed = 0;
+  const metadata = /^\s*(?:\[(?:ar|al|ti|au|by|re|ve|length|offset|kana|la|id):[^\]]*\]\s*)+$/i;
+  for (const rawLine of value.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || metadata.test(line) || /^\[bg:/i.test(line)) continue;
+    const timestamps = [...line.matchAll(/\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+    const text = line.replace(/\[[^\]]*\]/g, '').trim();
+    if (!text) continue;
+    total += Math.max(1, timestamps.length);
+    if (timestamps.length === 0) untimed += 1;
+  }
+  return { total, untimed };
+};
+
 const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCoverage => {
   const sourceLines = track.lyrics?.length
     ? track.lyrics
     : parseLyrics(track.syncedLyrics, track.plainLyrics);
-  const lyricUnits = sourceLines.flatMap((line) => [
-    { text: line.text, timeMs: line.timeMs, endTimeMs: line.endTimeMs, words: line.words ?? [] },
-    ...(line.background ?? []).map((voice) => ({ text: voice.text, timeMs: voice.timeMs, endTimeMs: null, words: voice.words ?? [] })),
-  ]).filter((line) => line.text.trim());
+  const lyricUnits = sourceLines
+    .filter((line) => line.text.trim())
+    .map((line) => ({ text: line.text, timeMs: line.timeMs, endTimeMs: line.endTimeMs, words: line.words ?? [] }));
   const durationSeconds = durationSecondsForTrack(track);
   const durationMs = durationSeconds ? durationSeconds * 1000 : undefined;
   const isValidTime = (time: number | null | undefined) => typeof time === 'number'
@@ -1249,7 +1252,9 @@ const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCove
     && time >= 0
     && (!durationMs || time <= durationMs + 15_000);
   const lyricTimingBounds: number[] = [];
+  const lyricStartTimes: number[] = [];
   let timedLineCount = 0;
+  let untimedLineCount = 0;
   let totalWordCount = 0;
   let timedWordCount = 0;
   const wordTimingWasProvided = lyricUnits.some((line) => line.words.some((word) => (
@@ -1280,16 +1285,24 @@ const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCove
     const effectiveLineTime = validLineTime ?? firstValidWordTime;
     if (effectiveLineTime !== null) {
       timedLineCount += 1;
+      lyricStartTimes.push(effectiveLineTime);
       lyricTimingBounds.push(effectiveLineTime);
-    }
+    } else untimedLineCount += 1;
     if (typeof line.endTimeMs === 'number' && isValidTime(line.endTimeMs)) {
       lyricTimingBounds.push(line.endTimeMs);
     }
     lyricTimingBounds.push(...validWordTimes);
   }
 
-  const isTimed = qualityForLyrics(track) >= 3;
-  const timedLineRatio = lyricUnits.length ? timedLineCount / lyricUnits.length : 0;
+  // A TTML/word format label alone does not prove that the returned lyrics
+  // actually contain usable timing. Require at least one timed foreground line
+  // (line or word timing) while still allowing untimed rows to be reviewed.
+  const isTimed = qualityForLyrics(track) >= 3 && timedLineCount > 0;
+  const rawCounts = track.syncedLyrics ? rawLrcLineCounts(track.syncedLyrics) : { total: 0, untimed: 0 };
+  const totalLineCount = Math.max(lyricUnits.length, rawCounts.total);
+  untimedLineCount = Math.max(untimedLineCount, rawCounts.untimed);
+  const timedLineRatio = totalLineCount ? timedLineCount / totalLineCount : 0;
+  const untimedLineRatio = totalLineCount ? clampRatio(untimedLineCount / totalLineCount) : 0;
   const timedWordRatio = totalWordCount ? timedWordCount / totalWordCount : undefined;
   const timingRatio = wordTimingWasProvided && timedWordRatio !== undefined
     ? (timedLineRatio * 0.45) + (timedWordRatio * 0.55)
@@ -1299,11 +1312,18 @@ const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCove
     : durationMs && lyricTimingBounds.length === 1
       ? 0
       : undefined;
-  // A track can have a real instrumental intro or outro. Allow 18% of its
-  // duration outside the lyric span before treating that span as incomplete.
+  const firstLyricMs = lyricStartTimes.length ? Math.min(...lyricStartTimes) : undefined;
+  const lastLyricMs = lyricTimingBounds.length ? Math.max(...lyricTimingBounds) : undefined;
+  const openingGapRatio = durationMs && firstLyricMs !== undefined
+    ? clampRatio(firstLyricMs / durationMs)
+    : undefined;
+  // Measure lyric coverage from the first lyric onward so a legitimate long
+  // instrumental intro does not make a complete lyric sheet look partial.
+  const lyricWindowRatio = openingGapRatio === undefined ? 1 : Math.max(0, 1 - openingGapRatio);
+  const expectedLyricWindowRatio = Math.max(0.3, lyricWindowRatio * 0.85);
   const normalizedTimelineCoverage = timelineSpanRatio === undefined
     ? undefined
-    : clampRatio(timelineSpanRatio / 0.82);
+    : clampRatio(timelineSpanRatio / expectedLyricWindowRatio);
   const textRatio = referenceWordCount > 0
     ? clampRatio(lyricWordCount(track) / referenceWordCount)
     : 1;
@@ -1311,14 +1331,22 @@ const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCove
     ? 0
     : normalizedTimelineCoverage === undefined
       ? (timingRatio * 0.7) + (textRatio * 0.3)
-      : (timingRatio * 0.45) + (normalizedTimelineCoverage * 0.35) + (textRatio * 0.2);
+      : (timingRatio * 0.45)
+        + (normalizedTimelineCoverage * 0.25)
+        + (textRatio * 0.3);
 
   return {
     score,
     isTimed,
     timedLineRatio,
+    untimedLineCount,
+    untimedLineRatio,
     ...(timedWordRatio !== undefined && wordTimingWasProvided ? { timedWordRatio } : {}),
     ...(timelineSpanRatio !== undefined ? { timelineSpanRatio } : {}),
+    ...(normalizedTimelineCoverage !== undefined ? { timelineCoverageRatio: normalizedTimelineCoverage } : {}),
+    ...(firstLyricMs !== undefined ? { firstLyricMs } : {}),
+    ...(lastLyricMs !== undefined ? { lastLyricMs } : {}),
+    ...(openingGapRatio !== undefined ? { openingGapRatio } : {}),
     textRatio,
   };
 };
@@ -1326,11 +1354,11 @@ const lyricsCoverageFor = (track: Track, referenceWordCount: number): LyricsCove
 const lyricsCoverageWarning = (coverage: LyricsCoverage) => {
   if (!coverage.isTimed) return undefined;
   const warnings: string[] = [];
-  if (coverage.timelineSpanRatio !== undefined && coverage.timelineSpanRatio < 0.58) {
-    warnings.push(`timed lyrics span about ${Math.round(coverage.timelineSpanRatio * 100)}% of the track`);
+  if (coverage.untimedLineCount > 2) {
+    warnings.push(`${coverage.untimedLineCount} lyric lines have no usable timing`);
   }
-  if (coverage.timedLineRatio < 0.86) {
-    warnings.push(`only ${Math.round(coverage.timedLineRatio * 100)}% of lyric lines have usable timing`);
+  if (coverage.timelineCoverageRatio !== undefined && coverage.timelineCoverageRatio < 0.35) {
+    warnings.push(`timed lyrics cover about ${Math.round(coverage.timelineCoverageRatio * 100)}% of the expected lyric window`);
   }
   if (coverage.timedWordRatio !== undefined && coverage.timedWordRatio < 0.78) {
     warnings.push(`word timings cover only ${Math.round(coverage.timedWordRatio * 100)}% of lyric words`);
@@ -1400,11 +1428,21 @@ const compareLyricsCandidates = (
   preferWordSynced: boolean,
   providerOrder: LyricsProviderOrderId[],
 ) => {
+  if (leftCoverage.isTimed !== rightCoverage.isTimed) return Number(rightCoverage.isTimed) - Number(leftCoverage.isTimed);
+  const untimedTier = (coverage: LyricsCoverage) => coverage.untimedLineCount === 0 ? 0 : coverage.untimedLineCount <= 2 ? 1 : 2;
+  const untimedTierDifference = untimedTier(leftCoverage) - untimedTier(rightCoverage);
+  if (untimedTierDifference) return untimedTierDifference;
+  if (leftCoverage.untimedLineCount !== rightCoverage.untimedLineCount) {
+    return leftCoverage.untimedLineCount - rightCoverage.untimedLineCount;
+  }
   if (preferWordSynced) {
     const wordPriority = Number(hasWordSyncedLyrics(right)) - Number(hasWordSyncedLyrics(left));
     if (wordPriority) return wordPriority;
   }
-  if (leftCoverage.isTimed !== rightCoverage.isTimed) return Number(rightCoverage.isTimed) - Number(leftCoverage.isTimed);
+  const coverageDifference = rightCoverage.score - leftCoverage.score;
+  // A clearly more complete timeline should win over a provider's configured
+  // preference. Small score differences still defer to the user's provider order.
+  if (Math.abs(coverageDifference) >= 0.12) return coverageDifference;
   const leftProviderRank = lyricsProviderOrderRank(left, providerOrder);
   const rightProviderRank = lyricsProviderOrderRank(right, providerOrder);
   const providerOrderPriority = leftProviderRank === rightProviderRank
@@ -1416,17 +1454,35 @@ const compareLyricsCandidates = (
   if (appleMusicTtmlPriority) return appleMusicTtmlPriority;
   const formatPriority = qualityForLyrics(right) - qualityForLyrics(left);
   return formatPriority
-    || rightCoverage.score - leftCoverage.score
+    || coverageDifference
     || providerPriorityForLyrics(right) - providerPriorityForLyrics(left);
 };
 
 export const lyricsCandidateSignature = (track: Track) => {
-  const lyricText = track.lyrics?.map((line) => [line.text, ...(line.background ?? []).map((voice) => voice.text)]).flat().filter(Boolean).join('\n')
-    || track.syncedLyrics
-    || track.plainLyrics
-    || (track.lyricsTtml ? xmlText(track.lyricsTtml) : '');
-  const normalized = normalizeTrackText(lyricText.replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, ' '));
-  if (!normalized) return '';
+  const lyricText = track.lyricsTtml
+    ? xmlText(track.lyricsTtml)
+    : track.syncedLyrics
+      ? track.syncedLyrics.split(/\r?\n/)
+        .filter((line) => !/^\s*(?:\[(?:ar|al|ti|au|by|re|ve|length|offset|kana|la|id):[^\]]*\]\s*)+$/i.test(line))
+        .join('\n')
+      : track.plainLyrics
+        || track.lyrics?.map((line) => [line.text, ...(line.background ?? []).map((voice) => voice.text)]).flat().filter(Boolean).join('\n')
+        || '';
+  const normalizedText = normalizeTrackText(lyricText
+    .replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, ' ')
+    .replace(/^\[bg:\s*/gim, ' '));
+  if (!normalizedText) return '';
+  const timeKey = (time: number | null | undefined) => typeof time === 'number' && Number.isFinite(time)
+    ? String(Math.round(time / 100))
+    : '-';
+  const timeline = (track.lyrics ?? []).map((line) => [
+    normalizeTrackText(line.text),
+    timeKey(line.timeMs),
+    timeKey(line.endTimeMs),
+    ...(line.words ?? []).map((word) => `${normalizeTrackText(word.text)}@${timeKey(word.startTimeMs)}-${timeKey(word.endTimeMs)}`),
+    ...(line.background ?? []).map((voice) => `${normalizeTrackText(voice.text)}@${timeKey(voice.timeMs)}-${timeKey(voice.endTimeMs)}:${(voice.words ?? []).map((word) => `${normalizeTrackText(word.text)}@${timeKey(word.startTimeMs)}-${timeKey(word.endTimeMs)}`).join(',')}`),
+  ].join('|')).join('\n');
+  const normalized = `${normalizedText}\u0000${timeline}`;
 
   let hash = 0x811c9dc5;
   for (let index = 0; index < normalized.length; index += 1) {
@@ -1704,26 +1760,43 @@ const searchJellyfinForTrack = async (
     onIssue('Connect a Jellyfin server in Providers to search this source.');
     return null;
   }
-  const params = new URLSearchParams({ SearchTerm: track.title, IncludeItemTypes: 'Audio', Recursive: 'true', Fields: 'Artists,RunTimeTicks', Limit: '8' });
+  const params = new URLSearchParams({ SearchTerm: track.title, IncludeItemTypes: 'Audio', Recursive: 'true', Fields: 'Artists,RunTimeTicks', Limit: '50' });
   const headers = { 'X-Emby-Token': connection.token };
   try {
     const payload = await fetchProviderJson('Jellyfin', `${base}/Items?${params.toString()}`, 700, headers);
     const items = Array.isArray(payload?.Items) ? payload.Items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const match = items.find((item) => {
+    const duration = durationSecondsForTrack(track);
+    const matches = items.filter((item) => {
       const title = typeof item.Name === 'string' ? item.Name : '';
       const artists = Array.isArray(item.Artists) ? item.Artists.filter((artist): artist is string => typeof artist === 'string').join(', ') : typeof item.AlbumArtist === 'string' ? item.AlbumArtist : '';
-      return trackTextMatches(title, track.title) && trackTextMatches(artists, track.artist);
+      const runtime = typeof item.RunTimeTicks === 'number' ? item.RunTimeTicks / 10_000_000 : undefined;
+      return trackTextMatches(title, track.title)
+        && trackTextMatches(artists, track.artist)
+        && (!duration || !runtime || Math.abs(duration - runtime) <= 5);
     });
-    if (!match || typeof match.Id !== 'string') return null;
-    const lyrics = await fetchProviderJson('Jellyfin', `${base}/Audio/${encodeURIComponent(match.Id)}/Lyrics`, 700, headers);
-    const entries = Array.isArray(lyrics?.Lyrics) ? lyrics.Lyrics.map(asRecord).filter(Boolean) : [];
-    const lines = entries.flatMap((entry) => {
-      if (!entry || typeof entry.Text !== 'string' || !entry.Text.trim()) return [];
-      const start = typeof entry.Start === 'number' ? entry.Start : typeof entry.StartTicks === 'number' ? entry.StartTicks / 10_000 : null;
-      const end = typeof entry.End === 'number' ? entry.End : null;
-      return [{ text: entry.Text, start, end }];
+    matches.sort((left, right) => {
+      const distance = (item: Record<string, unknown>) => typeof item.RunTimeTicks === 'number' && duration
+        ? Math.abs(item.RunTimeTicks / 10_000_000 - duration)
+        : Number.MAX_SAFE_INTEGER;
+      return distance(left) - distance(right);
     });
-    return lines.length ? candidateFromPayload(track, { lines }, 'Jellyfin') : null;
+    const candidates: Track[] = [];
+    const seenItemIds = new Set<string>();
+    for (const match of matches) {
+      if (typeof match.Id !== 'string' || seenItemIds.has(match.Id)) continue;
+      seenItemIds.add(match.Id);
+      const lyrics = await fetchProviderJson('Jellyfin', `${base}/Audio/${encodeURIComponent(match.Id)}/Lyrics`, 700, headers);
+      const entries = Array.isArray(lyrics?.Lyrics) ? lyrics.Lyrics.map(asRecord).filter(Boolean) : [];
+      const lines = entries.flatMap((entry) => {
+        if (!entry || typeof entry.Text !== 'string' || !entry.Text.trim()) return [];
+        const start = typeof entry.Start === 'number' ? entry.Start : typeof entry.StartTicks === 'number' ? entry.StartTicks / 10_000 : null;
+        const end = typeof entry.End === 'number' ? entry.End : null;
+        return [{ text: entry.Text, start, end }];
+      });
+      const candidate = lines.length ? candidateFromPayload(track, { lines }, 'Jellyfin') : null;
+      if (candidate) candidates.push(candidate);
+    }
+    return candidates;
   } catch (error) {
     onIssue(error instanceof Error ? error.message : 'Jellyfin lyrics could not be reached.');
     return null;
@@ -1746,11 +1819,32 @@ const searchPlexForTrack = async (
     const payload = await fetchProviderJson('Plex', `${base}/library/search?${params.toString()}`, 700, headers);
     const container = asRecord(payload?.MediaContainer);
     const metadata = Array.isArray(container?.Metadata) ? container.Metadata.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const match = metadata.find((item) => trackTextMatches(String(item.title ?? ''), track.title) && trackTextMatches(String(item.grandparentTitle ?? item.parentTitle ?? ''), track.artist));
-    if (!match || typeof match.ratingKey !== 'string' && typeof match.ratingKey !== 'number') return null;
-    const lyrics = await fetchProviderText('Plex', `${base}/library/metadata/${encodeURIComponent(String(match.ratingKey))}/lyrics`, 700, headers);
-    if (!lyrics) return null;
-    return candidateFromLrc(track, lyrics, 'Plex') ?? candidateFromPayload(track, { lyrics }, 'Plex');
+    const duration = durationSecondsForTrack(track);
+    const matches = metadata.filter((item) => {
+      const itemDuration = typeof item.duration === 'number' ? item.duration / 1000 : undefined;
+      return trackTextMatches(String(item.title ?? ''), track.title)
+        && trackTextMatches(String(item.grandparentTitle ?? item.parentTitle ?? ''), track.artist)
+        && (!duration || !itemDuration || Math.abs(duration - itemDuration) <= 5);
+    });
+    matches.sort((left, right) => {
+      const distance = (item: Record<string, unknown>) => typeof item.duration === 'number' && duration
+        ? Math.abs(item.duration / 1000 - duration)
+        : Number.MAX_SAFE_INTEGER;
+      return distance(left) - distance(right);
+    });
+    const candidates: Track[] = [];
+    const seenRatingKeys = new Set<string>();
+    for (const match of matches) {
+      if (typeof match.ratingKey !== 'string' && typeof match.ratingKey !== 'number') continue;
+      const ratingKey = String(match.ratingKey);
+      if (seenRatingKeys.has(ratingKey)) continue;
+      seenRatingKeys.add(ratingKey);
+      const lyrics = await fetchProviderText('Plex', `${base}/library/metadata/${encodeURIComponent(ratingKey)}/lyrics`, 700, headers);
+      if (!lyrics) continue;
+      const candidate = candidateFromLrc(track, lyrics, 'Plex') ?? candidateFromPayload(track, { lyrics }, 'Plex');
+      if (candidate) candidates.push(candidate);
+    }
+    return candidates;
   } catch (error) {
     onIssue(error instanceof Error ? error.message : 'Plex lyrics could not be reached.');
     return null;
@@ -1767,62 +1861,80 @@ const searchSpotifyForTrack = async (
     return null;
   }
   try {
-    const query = new URLSearchParams({ q: `track:${track.title} artist:${track.artist}`, type: 'track', limit: '5' });
+    const query = new URLSearchParams({ q: `track:${track.title} artist:${track.artist}`, type: 'track', limit: '50' });
     const search = await fetchProviderJson('Spotify', `https://api.spotify.com/v1/search?${query.toString()}`, 700, { Authorization: `Bearer ${accessToken}` });
     const trackPage = asRecord(search?.tracks);
     const items = Array.isArray(trackPage?.items) ? trackPage.items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const match = items.find((item) => {
+    const duration = durationSecondsForTrack(track);
+    const matches = items.filter((item) => {
       const title = typeof item.name === 'string' ? item.name : '';
       const artists = Array.isArray(item.artists) ? item.artists.map(asRecord).filter(Boolean).map((artist) => String(artist?.name ?? '')).join(', ') : '';
-      return trackTextMatches(title, track.title) && trackTextMatches(artists, track.artist);
+      const itemDuration = typeof item.duration_ms === 'number' ? item.duration_ms / 1000 : undefined;
+      return trackTextMatches(title, track.title)
+        && trackTextMatches(artists, track.artist)
+        && (!duration || !itemDuration || Math.abs(duration - itemDuration) <= 5);
     });
-    if (typeof match?.id !== 'string') return null;
-    const payload = await fetchProviderJson('Spotify', `https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, 700, {
-      Authorization: `Bearer ${accessToken}`,
-      'App-Platform': 'WebPlayer',
+    matches.sort((left, right) => {
+      const distance = (item: Record<string, unknown>) => typeof item.duration_ms === 'number' && duration
+        ? Math.abs(item.duration_ms / 1000 - duration)
+        : Number.MAX_SAFE_INTEGER;
+      return distance(left) - distance(right);
     });
-    const lyrics = asRecord(payload?.lyrics);
-    const lines = Array.isArray(lyrics?.lines) ? lyrics.lines.map(asRecord).filter((line): line is Record<string, unknown> => Boolean(line)) : [];
-    const syncType = String(lyrics?.syncType ?? '').toUpperCase();
-    if (syncType === 'UNSYNCED') {
-      const text = lines.map((line) => typeof line.words === 'string' ? line.words.trim() : '').filter(Boolean).join('\n');
-      return text ? candidateFromPayload(track, { plain: text }, 'Spotify') : null;
-    }
-    const parsedLines: LyricLine[] = lines.flatMap((line) => {
-      const text = typeof line.words === 'string' ? line.words.trim() : '';
-      const startMs = Number(line.startTimeMs);
-      const endValue = Number(line.endTimeMs);
-      if (!text || !Number.isFinite(startMs)) return [];
-      const syllables = Array.isArray(line.syllables) ? line.syllables.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-      const words: LyricWord[] = syllables.flatMap((syllable) => {
-        const word = typeof syllable.text === 'string' ? syllable.text : '';
-        const start = Number(syllable.startTimeMs);
-        const duration = Number(syllable.durationMs);
-        return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs: Number.isFinite(duration) ? start + duration : null }] : [];
+    const candidates: Track[] = [];
+    const seenTrackIds = new Set<string>();
+    for (const match of matches) {
+      if (typeof match.id !== 'string' || seenTrackIds.has(match.id)) continue;
+      seenTrackIds.add(match.id);
+      const payload = await fetchProviderJson('Spotify', `https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, 700, {
+        Authorization: `Bearer ${accessToken}`,
+        'App-Platform': 'WebPlayer',
       });
-      const background = providerBackgroundVoices(line.background ?? line.secondary);
-      return [{
-        timeMs: startMs,
-        endTimeMs: Number.isFinite(endValue) ? endValue : null,
-        text,
-        ...(words.length ? { words } : {}),
-        ...(background.length ? { background } : {}),
-      }];
-    });
-    if (!parsedLines.length) return null;
-    const worded = parsedLines.some((line) => line.words?.length);
-    const hasBackgroundVocals = parsedLines.some((line) => line.background?.length);
-    return {
-      ...track,
-      lyrics: parsedLines,
-      syncedLyrics: lrcFromLyricLines(parsedLines) || undefined,
-      lyricsFormat: hasBackgroundVocals ? 'ttml' as const : worded ? 'word' as const : 'line' as const,
-      lyricsTtml: worded || hasBackgroundVocals ? serializeTtmlLyrics(parsedLines) : undefined,
-      lyricsAvailable: true,
-      hasSyncedLyrics: true,
-      lyricsSource: 'Spotify',
-      lyricsAttribution: providerAttribution('Spotify'),
-    };
+      const lyrics = asRecord(payload?.lyrics);
+      const lines = Array.isArray(lyrics?.lines) ? lyrics.lines.map(asRecord).filter((line): line is Record<string, unknown> => Boolean(line)) : [];
+      const syncType = String(lyrics?.syncType ?? '').toUpperCase();
+      if (syncType === 'UNSYNCED') {
+        const text = lines.map((line) => typeof line.words === 'string' ? line.words.trim() : '').filter(Boolean).join('\n');
+        const plain = text ? candidateFromPayload(track, { plain: text }, 'Spotify') : null;
+        if (plain) candidates.push(plain);
+        continue;
+      }
+      const parsedLines: LyricLine[] = lines.flatMap((line) => {
+        const text = typeof line.words === 'string' ? line.words.trim() : '';
+        const startMs = Number(line.startTimeMs);
+        const endValue = Number(line.endTimeMs);
+        if (!text || !Number.isFinite(startMs)) return [];
+        const syllables = Array.isArray(line.syllables) ? line.syllables.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+        const words: LyricWord[] = syllables.flatMap((syllable) => {
+          const word = typeof syllable.text === 'string' ? syllable.text : '';
+          const start = Number(syllable.startTimeMs);
+          const wordDuration = Number(syllable.durationMs);
+          return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs: Number.isFinite(wordDuration) ? start + wordDuration : null }] : [];
+        });
+        const background = providerBackgroundVoices(line.background ?? line.secondary);
+        return [{
+          timeMs: startMs,
+          endTimeMs: Number.isFinite(endValue) ? endValue : null,
+          text,
+          ...(words.length ? { words } : {}),
+          ...(background.length ? { background } : {}),
+        }];
+      });
+      if (!parsedLines.length) continue;
+      const worded = parsedLines.some((line) => line.words?.length);
+      const hasBackgroundVocals = parsedLines.some((line) => line.background?.length);
+      candidates.push({
+        ...track,
+        lyrics: parsedLines,
+        syncedLyrics: lrcFromLyricLines(parsedLines) || undefined,
+        lyricsFormat: hasBackgroundVocals ? 'ttml' as const : worded ? 'word' as const : 'line' as const,
+        lyricsTtml: worded || hasBackgroundVocals ? serializeTtmlLyrics(parsedLines) : undefined,
+        lyricsAvailable: true,
+        hasSyncedLyrics: true,
+        lyricsSource: 'Spotify',
+        lyricsAttribution: providerAttribution('Spotify'),
+      });
+    }
+    return candidates;
   } catch (error) {
     onIssue(error instanceof Error ? error.message : 'Spotify lyrics could not be reached.');
     return null;
@@ -1870,7 +1982,7 @@ const parseNetEaseYrc = (track: Track, value: string): Track | null => {
 
 const searchNetEaseForTrack = async (track: Track, onIssue: (message: string) => void) => {
   if (!track.title.trim() || !track.artist.trim()) return [] as Track[];
-  const searchParams = new URLSearchParams({ s: `${track.title.trim()} ${track.artist.trim()}`, type: '1', limit: '5' });
+  const searchParams = new URLSearchParams({ s: `${track.title.trim()} ${track.artist.trim()}`, type: '1', limit: '50' });
   const headers = { 'User-Agent': 'Musiqapp/2.0.1 (+https://github.com/egokam/MusicLocal)', Referer: 'https://music.163.com' };
   try {
     const search = await fetchProviderJson('NetEase', `https://music.163.com/api/search/get?${searchParams.toString()}`, 700, headers);
@@ -1884,18 +1996,22 @@ const searchNetEaseForTrack = async (track: Track, onIssue: (message: string) =>
       return trackTextMatches(title, track.title)
         && trackTextMatches(artists, track.artist)
         && (!duration || !songDuration || Math.abs(duration - songDuration) <= 5);
-    }).slice(0, 3);
+    });
     const candidates: Track[] = [];
+    const seenSongIds = new Set<string>();
     for (const song of matches) {
       if (typeof song.id !== 'number' && typeof song.id !== 'string') continue;
-      const params = new URLSearchParams({ id: String(song.id), cp: 'false', lv: '0', tv: '0', rv: '0', kv: '0', yv: '0', ytv: '0', yrv: '0' });
+      const songId = String(song.id);
+      if (seenSongIds.has(songId)) continue;
+      seenSongIds.add(songId);
+      const params = new URLSearchParams({ id: songId, cp: 'false', lv: '0', tv: '0', rv: '0', kv: '0', yv: '0', ytv: '0', yrv: '0' });
       const sheet = await fetchProviderJson('NetEase', `https://music.163.com/api/song/lyric/v1?${params.toString()}`, 700, headers);
       const lrc = asRecord(sheet?.lrc);
       const yrc = asRecord(sheet?.yrc);
       const yrcLyrics = typeof yrc?.lyric === 'string' ? parseNetEaseYrc(track, yrc.lyric) : null;
       const lrcLyrics = typeof lrc?.lyric === 'string' ? candidateFromLrc(track, lrc.lyric, 'NetEase') : null;
       if (yrcLyrics) candidates.push(yrcLyrics);
-      else if (lrcLyrics) candidates.push(lrcLyrics);
+      if (lrcLyrics) candidates.push(lrcLyrics);
     }
     return candidates;
   } catch (error) {
@@ -1951,9 +2067,11 @@ const searchLrcRedForTrack = async (track: Track, onIssue: (message: string) => 
     });
 
   const candidates: Track[] = [];
+  const seenIsrcs = new Set<string>();
   for (const hit of matches) {
     const isrc = typeof hit.isrc === 'string' ? hit.isrc.trim() : '';
-    if (!isrc) continue;
+    if (!isrc || seenIsrcs.has(isrc)) continue;
+    seenIsrcs.add(isrc);
     let record: Record<string, unknown> | null;
     try {
       record = await fetchProviderJson('lrc.red', `https://lrc.red/s/${encodeURIComponent(isrc)}.json`, 1_000, headers);
@@ -1986,7 +2104,6 @@ const searchLrcRedForTrack = async (track: Track, onIssue: (message: string) => 
           lyricsSource: 'lrc.red',
           lyricsAttribution: providerAttribution('lrc.red'),
         });
-        continue;
       }
     }
     const lrcUrl = isrcJsonUrl(files.lrc);
@@ -2025,15 +2142,34 @@ const trackHasBackgroundVocals = (track: Track) => Boolean(
   || /\[bg:/i.test(track.syncedLyrics ?? ''),
 );
 
-const searchLyricsForChecker = async (
+function searchLyricsForChecker(
+  track: Track,
+  excludedCandidateSignatures?: string[],
+  preferBackgroundVocals?: boolean,
+  requireSyncedLyrics?: boolean,
+  includeLocalFiles?: boolean,
+  includeAllCandidates?: false,
+): Promise<Track>;
+function searchLyricsForChecker(
+  track: Track,
+  excludedCandidateSignatures: string[] | undefined,
+  preferBackgroundVocals: boolean | undefined,
+  requireSyncedLyrics: boolean | undefined,
+  includeLocalFiles: boolean | undefined,
+  includeAllCandidates: true,
+): Promise<Track[]>;
+async function searchLyricsForChecker(
   track: Track,
   excludedCandidateSignatures: string[] = [],
   preferBackgroundVocals = false,
   requireSyncedLyrics = false,
-): Promise<Track> => {
+  includeLocalFiles = true,
+  includeAllCandidates = false,
+): Promise<Track | Track[]> {
   const candidates: Track[] = [];
   const searchedProviders: string[] = [];
   const issues: string[] = [];
+  const providersWithoutCandidates: string[] = [];
   const preferences = await LyricsProviderSettingsService.get();
   const addIssue = (provider: string, message: string) => {
     issues.push(`${provider}: ${message}`);
@@ -2043,8 +2179,9 @@ const searchLyricsForChecker = async (
     searchedProviders.push(provider);
     try {
       const result = await search();
-      if (Array.isArray(result)) candidates.push(...result);
-      else if (result) candidates.push(result);
+      const found = Array.isArray(result) ? result : result ? [result] : [];
+      candidates.push(...found);
+      if (found.length === 0) providersWithoutCandidates.push(provider);
     } catch (error) {
       addIssue(provider, error instanceof Error ? error.message : 'The request failed.');
     }
@@ -2054,7 +2191,7 @@ const searchLyricsForChecker = async (
   // This keeps TTML-first selection without making the user wait for the sum of
   // each provider's response time.
   const searches: Promise<void>[] = [];
-  if (preferences.enabled['local-files']) searches.push(attempt('Local files', async () => {
+  if (includeLocalFiles && preferences.enabled['local-files']) searches.push(attempt('Local files', async () => {
     const local = await resolveLocalLyrics(withoutLegacyApiLyrics(track));
     return hasRenderableLyrics(local) ? local : null;
   }));
@@ -2081,14 +2218,26 @@ const searchLyricsForChecker = async (
   await Promise.all(searches);
 
   const excluded = new Set(excludedCandidateSignatures);
-  const availableCandidates = candidates.filter((candidate) => {
+  const candidateRows = candidates.map((candidate) => {
     const signature = lyricsCandidateSignature(candidate);
-    return signature
-      && !excluded.has(signature)
-      && (!requireSyncedLyrics || qualityForLyrics(candidate) >= 3);
+    return {
+      candidate,
+      signature,
+      missingText: !signature,
+      excluded: Boolean(signature && excluded.has(signature)),
+      missingSync: requireSyncedLyrics && !lyricsCoverageFor(candidate, 0).isTimed,
+    };
   });
-  const referenceWordCount = Math.max(0, ...availableCandidates.map(lyricWordCount));
-  const rankedCandidates = availableCandidates.map((candidate) => ({
+  const availableCandidates = candidateRows
+    .filter((row) => !row.missingText && !row.excluded && !row.missingSync)
+    .reduce((unique, row) => {
+      if (!unique.has(row.signature)) unique.set(row.signature, row.candidate);
+      return unique;
+    }, new Map<string, Track>());
+  // Keep the completeness baseline across the full provider response, even on
+  // retries where earlier results are excluded from selection.
+  const referenceWordCount = Math.max(0, ...candidateRows.map((row) => lyricWordCount(row.candidate)));
+  const rankedCandidates = [...availableCandidates.values()].map((candidate) => ({
     candidate,
     coverage: lyricsCoverageFor(candidate, referenceWordCount),
   }));
@@ -2098,7 +2247,7 @@ const searchLyricsForChecker = async (
         - Number(trackHasBackgroundVocals(left.candidate));
       if (backgroundDifference !== 0) return backgroundDifference;
     }
-    return compareLyricsCandidates(
+    const comparison = compareLyricsCandidates(
       left.candidate,
       right.candidate,
       left.coverage,
@@ -2106,14 +2255,75 @@ const searchLyricsForChecker = async (
       preferences.preferWordSynced,
       preferences.order,
     );
+    if (comparison) return comparison;
+    const sourceComparison = (left.candidate.lyricsAttribution?.provider ?? left.candidate.lyricsSource ?? '')
+      .localeCompare(right.candidate.lyricsAttribution?.provider ?? right.candidate.lyricsSource ?? '');
+    return sourceComparison || lyricsCandidateSignature(left.candidate).localeCompare(lyricsCandidateSignature(right.candidate));
   });
   const bestCandidate = rankedCandidates[0];
+  const candidateDiagnostics: LyricsLookupDiagnostic[] = [
+    ...candidateRows.map((row) => {
+      const rankedIndex = rankedCandidates.findIndex((entry) => lyricsCandidateSignature(entry.candidate) === row.signature);
+      const selected = bestCandidate !== undefined && lyricsCandidateSignature(bestCandidate.candidate) === row.signature;
+      const provider = row.candidate.lyricsAttribution?.provider || row.candidate.lyricsSource || 'Unknown source';
+      const coverage = lyricsCoverageFor(row.candidate, referenceWordCount);
+      const reason = row.excluded
+        ? 'This lyric version was already shown in this review.'
+        : row.missingText
+          ? 'The provider result did not contain usable lyric text.'
+          : row.missingSync
+          ? 'This result has no usable line or word timing.'
+          : selected
+            ? coverage.untimedLineCount > 2
+              ? `Selected as the best available timed result, with ${coverage.untimedLineCount} untimed lines.`
+              : 'Selected after comparing lyric timing, completeness, format, and provider priority.'
+            : coverage.untimedLineCount > 2
+              ? `Suggested after complete versions: ${coverage.untimedLineCount} lines have no usable timing.`
+              : `Ranked ${rankedIndex + 1} of ${rankedCandidates.length}; a stronger candidate scored higher.`;
+      return {
+        provider,
+        status: 'candidate' as const,
+        detail: reason,
+        ...(row.candidate.lyricsFormat ? { format: row.candidate.lyricsFormat } : {}),
+        ...(coverage.firstLyricMs !== undefined ? { firstLyricMs: coverage.firstLyricMs } : {}),
+        ...(coverage.lastLyricMs !== undefined ? { lastLyricMs: coverage.lastLyricMs } : {}),
+        timedLineRatio: coverage.timedLineRatio,
+        untimedLineCount: coverage.untimedLineCount,
+        untimedLineRatio: coverage.untimedLineRatio,
+        ...(coverage.timedWordRatio !== undefined ? { timedWordRatio: coverage.timedWordRatio } : {}),
+        ...(coverage.timelineSpanRatio !== undefined ? { timelineSpanRatio: coverage.timelineSpanRatio } : {}),
+        ...(coverage.timelineCoverageRatio !== undefined ? { timelineCoverageRatio: coverage.timelineCoverageRatio } : {}),
+        ...(coverage.openingGapRatio !== undefined ? { openingGapRatio: coverage.openingGapRatio } : {}),
+        textRatio: coverage.textRatio,
+        hasBackgroundVocals: trackHasBackgroundVocals(row.candidate),
+        selected,
+      };
+    }),
+    ...issues.map((issue) => {
+      const separator = issue.indexOf(':');
+      return {
+        provider: separator > 0 ? issue.slice(0, separator) : 'Lyrics provider',
+        status: 'error' as const,
+        detail: separator > 0 ? issue.slice(separator + 1).trim() : issue,
+      };
+    }),
+    ...providersWithoutCandidates
+      .filter((provider) => !issues.some((issue) => issue.startsWith(`${provider}:`)))
+      .map((provider) => ({
+        provider,
+        status: 'no-result' as const,
+        detail: 'No valid lyric candidate was returned for this track.',
+      })),
+  ];
+  const candidateTracks = rankedCandidates.map(({ candidate, coverage }) => withLookupProviders({
+    ...candidate,
+    lyricsQualityWarning: lyricsCoverageWarning(coverage),
+    lyricsLookupDiagnostics: candidateDiagnostics,
+  }, searchedProviders, [...new Set(issues)]));
   let result: Track;
   if (bestCandidate) {
-    result = {
-      ...bestCandidate.candidate,
-      lyricsQualityWarning: lyricsCoverageWarning(bestCandidate.coverage),
-    };
+    if (includeAllCandidates) return candidateTracks;
+    result = candidateTracks[0];
   } else if (excluded.size > 0) {
     result = {
       ...withoutLegacyApiLyrics(track),
@@ -2127,6 +2337,7 @@ const searchLyricsForChecker = async (
       hasPlainLyrics: false,
       lyricsSource: undefined,
       lyricsAttribution: undefined,
+      lyricsLookupDiagnostics: candidateDiagnostics,
     };
   } else {
     result = {
@@ -2141,10 +2352,12 @@ const searchLyricsForChecker = async (
       hasPlainLyrics: false,
       lyricsSource: undefined,
       lyricsAttribution: undefined,
+      lyricsLookupDiagnostics: candidateDiagnostics,
     };
   }
-  return withLookupProviders(result, searchedProviders, [...new Set(issues)]);
-};
+  const completedResult = withLookupProviders(result, searchedProviders, [...new Set(issues)]);
+  return includeAllCandidates ? [completedResult] : completedResult;
+}
 
 export { parseLyrics };
 
@@ -2244,16 +2457,25 @@ export const MusicCatalogService = {
   async getLyrics(track: Track, syncedOnly = false, forceOnline = false): Promise<Track> {
     const cleanTrack = withoutLegacyApiLyrics(track);
     const local = await resolveLocalLyrics(cleanTrack);
-    if (forceOnline) return lookupLyricsOnline(cleanTrack, local, syncedOnly);
     // Embedded MP3 lyrics are authoritative for automatic playback/download
     // resolution, including plain-text embeds when a caller prefers synced text.
     // Replacements remain an explicit LRC Checker action.
     if (isEmbeddedLyricsSource(local.lyricsSource) && hasRenderableLyrics(local)) return local;
     if (
-      hasRenderableLyrics(local)
+      !forceOnline
+      && hasRenderableLyrics(local)
       && (!syncedOnly || Boolean(local.hasSyncedLyrics || local.syncedLyrics?.trim()))
     ) return local;
-    return lookupLyricsOnline(cleanTrack, local, syncedOnly);
+
+    // Playback and LRC Checker share the same provider settings, matching,
+    // parsing, and candidate ranking. Keep a usable local result as fallback
+    // when online sources are disabled or unavailable.
+    const resolved = await searchLyricsForChecker(cleanTrack, [], false, syncedOnly, !forceOnline);
+    if (
+      hasRenderableLyrics(resolved)
+      && (!syncedOnly || Boolean(resolved.hasSyncedLyrics || resolved.syncedLyrics?.trim()))
+    ) return resolved;
+    return local;
   },
 
   async getEmbeddedLyrics(track: Track): Promise<Track> {
@@ -2267,6 +2489,23 @@ export const MusicCatalogService = {
     requireSyncedLyrics = false,
   ): Promise<Track> {
     return searchLyricsForChecker(track, excludedCandidateSignatures, preferBackgroundVocals, requireSyncedLyrics);
+  },
+
+  async searchLyricsCandidatesForChecker(
+    track: Track,
+    excludedCandidateSignatures: string[] = [],
+    preferBackgroundVocals = false,
+    requireSyncedLyrics = false,
+    includeLocalFiles = true,
+  ): Promise<Track[]> {
+    return searchLyricsForChecker(
+      track,
+      excludedCandidateSignatures,
+      preferBackgroundVocals,
+      requireSyncedLyrics,
+      includeLocalFiles,
+      true,
+    );
   },
 
   async saveSyncedLyrics(track: Track, syncedLyrics: string): Promise<void> {

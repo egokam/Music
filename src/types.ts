@@ -40,6 +40,25 @@ export type LyricsAttribution = {
 
 export type LyricsFormat = 'ttml' | 'word' | 'line' | 'plain';
 
+export type LyricsLookupDiagnostic = {
+  provider: string;
+  status: 'candidate' | 'error' | 'no-result';
+  detail: string;
+  format?: LyricsFormat;
+  firstLyricMs?: number;
+  lastLyricMs?: number;
+  timedLineRatio?: number;
+  untimedLineCount?: number;
+  untimedLineRatio?: number;
+  timedWordRatio?: number;
+  timelineSpanRatio?: number;
+  timelineCoverageRatio?: number;
+  openingGapRatio?: number;
+  textRatio?: number;
+  hasBackgroundVocals?: boolean;
+  selected?: boolean;
+};
+
 export type Track = {
   id: string;
   title: string;
@@ -72,6 +91,7 @@ export type Track = {
   lyricsTtml?: string;
   lyricsLookupProviders?: string[];
   lyricsLookupIssues?: string[];
+  lyricsLookupDiagnostics?: LyricsLookupDiagnostic[];
   lyricsQualityWarning?: string;
   isFavorite?: boolean;
   playCount?: number;

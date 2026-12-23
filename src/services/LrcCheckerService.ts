@@ -21,11 +21,14 @@ export type LrcCheckerRecord = {
   backgroundVocalsChecking?: boolean;
   pendingReview?: boolean;
   error?: string;
+  candidateResults?: Track[];
+  candidateIndex?: number;
   excludedCandidateSignatures?: string[];
   previousResults?: Track[];
+  nextResults?: Track[];
 };
 
-const MAX_PREVIOUS_RESULTS = 10;
+const MAX_PREVIOUS_RESULTS = 50;
 
 export type LrcCheckerSnapshot = {
   records: Record<string, LrcCheckerRecord>;
@@ -48,7 +51,7 @@ type PersistedLrcCheckerState = LrcCheckerSnapshot & {
 
 type ScanCallbacks = {
   loadAllTracks: () => Promise<Track[]>;
-  checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>;
+  checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track[]>;
 };
 
 const EMPTY_SNAPSHOT: LrcCheckerSnapshot = {
@@ -73,7 +76,7 @@ const trackHasBackgroundVocals = (track: Track | undefined) => Boolean(
 
 const knownCandidateSignatures = (record: LrcCheckerRecord | undefined, ...tracks: (Track | undefined)[]) => {
   const signatures = new Set(record?.excludedCandidateSignatures ?? []);
-  for (const candidate of [record?.result, record?.betterBackgroundResult, ...(record?.previousResults ?? []), ...tracks]) {
+  for (const candidate of [record?.result, record?.betterBackgroundResult, ...(record?.candidateResults ?? []), ...(record?.previousResults ?? []), ...(record?.nextResults ?? []), ...tracks]) {
     if (!candidate) continue;
     const signature = lyricsCandidateSignature(candidate);
     if (signature) signatures.add(signature);
@@ -111,6 +114,7 @@ const minimalTrack = (track: Track): Track => ({
   lyricsTtml: track.lyricsTtml,
   lyricsLookupProviders: track.lyricsLookupProviders,
   lyricsLookupIssues: track.lyricsLookupIssues,
+  lyricsLookupDiagnostics: track.lyricsLookupDiagnostics,
   lyricsQualityWarning: track.lyricsQualityWarning,
   syncedLyrics: track.syncedLyrics,
   plainLyrics: track.plainLyrics,
@@ -227,6 +231,18 @@ const hydrate = async () => {
                   .filter((track) => track.lyricsSource !== 'spicy_lyrics_api')
                   .map(minimalTrack)
               : undefined;
+            const nextResults = Array.isArray(record?.nextResults)
+              ? record.nextResults
+                  .filter((track): track is Track => Boolean(track && typeof track.id === 'string'))
+                  .filter((track) => track.lyricsSource !== 'spicy_lyrics_api')
+                  .map(minimalTrack)
+              : undefined;
+            const candidateResults = Array.isArray(record?.candidateResults)
+              ? record.candidateResults
+                  .filter((track): track is Track => Boolean(track && typeof track.id === 'string'))
+                  .filter((track) => track.lyricsSource !== 'spicy_lyrics_api')
+                  .map(minimalTrack)
+              : undefined;
             if (legacyProviderTrackIds.has(trackId)) {
               return [trackId, {
                 ...record,
@@ -237,6 +253,9 @@ const hydrate = async () => {
                 excludedCandidateSignatures: [],
                 backgroundVocalsChecking: false,
                 previousResults,
+                nextResults,
+                candidateResults,
+                candidateIndex: 0,
               }];
             }
             return [trackId, record?.state === 'checking'
@@ -247,6 +266,9 @@ const hydrate = async () => {
                   pendingReview: record?.pendingReview === true,
                   error: 'Lookup interrupted; it will be retried.',
                   previousResults,
+                  nextResults,
+                  candidateResults,
+                  candidateIndex: 0,
                 }
               : {
                   ...record,
@@ -256,6 +278,11 @@ const hydrate = async () => {
                     ? record.excludedCandidateSignatures.filter((signature): signature is string => typeof signature === 'string')
                     : undefined,
                   previousResults,
+                  nextResults,
+                  candidateResults,
+                  candidateIndex: Number.isInteger(record?.candidateIndex)
+                    ? Math.max(0, Math.min(Number(record?.candidateIndex), Math.max(0, (candidateResults?.length ?? 1) - 1)))
+                    : 0,
                 }];
           })) as Record<string, LrcCheckerRecord>;
           const scanTracks = Array.isArray(value.scanTracks)
@@ -338,7 +365,10 @@ const setRecord = async (trackId: string, record: LrcCheckerRecord) => {
           ? minimalTrack(record.betterBackgroundResult)
           : previous?.betterBackgroundResult,
       backgroundVocalsChecking: record.backgroundVocalsChecking ?? previous?.backgroundVocalsChecking,
+      candidateResults: (record.candidateResults ?? previous?.candidateResults)?.map(minimalTrack),
+      candidateIndex: record.candidateIndex ?? previous?.candidateIndex ?? 0,
       previousResults: (record.previousResults ?? previous?.previousResults)?.slice(-MAX_PREVIOUS_RESULTS).map(minimalTrack),
+      nextResults: (record.nextResults ?? previous?.nextResults)?.slice(-MAX_PREVIOUS_RESULTS).map(minimalTrack),
     };
     state.progress.completed = state.scanTracks.filter((track) => state.completedTrackIds.includes(track.id)).length;
     state.progress.total = state.scanTracks.length;
@@ -485,17 +515,28 @@ const maybeUnregisterBackgroundTask = async () => {
   }
 };
 
-const recordFromResult = (result: Track): LrcCheckerRecord => {
+const recordFromResult = (lookupResults: Track | Track[]): LrcCheckerRecord => {
+  const returnedResults = Array.isArray(lookupResults) ? lookupResults : [lookupResults];
+  const candidateResults = returnedResults.filter((result) => (
+    isTimedLrc(result.syncedLyrics)
+    || result.lyrics?.some((line) => line.timeMs !== null && line.text.trim())
+    || Boolean(result.plainLyrics?.trim() || result.lyrics?.some((line) => line.text.trim()))
+  ));
+  const result = candidateResults[0] ?? returnedResults[0];
+  if (!result) return { state: 'missing' };
   const hasTimedLyrics = isTimedLrc(result.syncedLyrics)
     || result.lyrics?.some((line) => line.timeMs !== null && line.text.trim());
   const hasPlainLyrics = Boolean(result.plainLyrics?.trim() || result.lyrics?.some((line) => line.text.trim()));
   const isLocal = ['local_ttml', 'local_lrc', 'local_text', 'embedded_lrc', 'embedded_text', 'embedded_musiqapp', 'saved_lrc']
     .includes(result.lyricsSource ?? '');
+  const hasRemoteCandidates = candidateResults.some((candidate) => ![
+    'local_ttml', 'local_lrc', 'local_text', 'embedded_lrc', 'embedded_text', 'embedded_musiqapp', 'saved_lrc',
+  ].includes(candidate.lyricsSource ?? ''));
   const isCandidate = hasTimedLyrics || hasPlainLyrics;
   const issues = result.lyricsLookupIssues ?? [];
 
   if (issues.length && isCandidate && !isLocal) {
-    return { state: 'candidate', result, error: issues.join(' ') };
+    return { state: 'candidate', result, candidateResults, candidateIndex: 0, error: issues.join(' ') };
   }
   if (issues.length && !isCandidate) {
     return {
@@ -504,8 +545,9 @@ const recordFromResult = (result: Track): LrcCheckerRecord => {
     };
   }
 
-  if (isLocal) return { state: hasTimedLyrics ? 'synced' : hasPlainLyrics ? 'plain' : 'missing' };
-  if (isCandidate) return { state: 'candidate', result, ...(issues.length ? { error: issues.join(' ') } : {}) };
+  if (isLocal && hasRemoteCandidates) return { state: 'candidate', result, candidateResults, candidateIndex: 0, ...(issues.length ? { error: issues.join(' ') } : {}) };
+  if (isLocal) return { state: hasTimedLyrics ? 'synced' : hasPlainLyrics ? 'plain' : 'missing', result, candidateResults, candidateIndex: 0 };
+  if (isCandidate) return { state: 'candidate', result, candidateResults, candidateIndex: 0, ...(issues.length ? { error: issues.join(' ') } : {}) };
   if (issues.length) return { state: 'error', error: issues.join(' ') };
   return { state: 'missing' };
 };
@@ -545,7 +587,15 @@ const scanForBetterBackgroundVocals = async (track: Track, forceSearch = false) 
   });
 
   try {
-    const candidate = await MusicCatalogService.searchLyricsForChecker(track, excludedCandidateSignatures, true, true);
+    const candidates = await MusicCatalogService.searchLyricsCandidatesForChecker(track, excludedCandidateSignatures, true, true);
+    const candidate = candidates.find(trackHasBackgroundVocals) ?? candidates[0];
+    if (!candidate) {
+      await setRecord(track.id, {
+        ...persistedState.records[track.id],
+        backgroundVocalsChecking: false,
+      });
+      return false;
+    }
     const candidateSignature = lyricsCandidateSignature(candidate);
     const isBetterCandidate = trackHasBackgroundVocals(candidate)
       && Boolean(candidateSignature)
@@ -645,12 +695,25 @@ const retainPendingReview = (previous: LrcCheckerRecord | undefined, next: LrcCh
   const previousSignature = lyricsCandidateSignature(previous.result);
   const nextSignature = lyricsCandidateSignature(next.result);
   if (!previousSignature || previousSignature === nextSignature) {
-    return { ...next, previousResults: next.previousResults ?? previous.previousResults };
+    const mergedCandidates = new Map<string, Track>();
+    for (const candidate of [...(next.candidateResults ?? []), ...(previous.candidateResults ?? []), previous.result]) {
+      const signature = lyricsCandidateSignature(candidate);
+      if (signature && !mergedCandidates.has(signature)) mergedCandidates.set(signature, candidate);
+    }
+    return {
+      ...next,
+      candidateResults: [...mergedCandidates.values()],
+      candidateIndex: 0,
+      previousResults: next.previousResults ?? previous.previousResults,
+    };
   }
 
+  const previousBatch = [...(previous.candidateResults ?? []), previous.result]
+    .filter((candidate) => lyricsCandidateSignature(candidate) !== nextSignature);
+  const uniquePreviousBatch = [...new Map(previousBatch.map((candidate) => [lyricsCandidateSignature(candidate), candidate])).values()];
   return {
     ...next,
-    previousResults: [...(previous.previousResults ?? []), previous.result].slice(-MAX_PREVIOUS_RESULTS),
+    previousResults: [...(previous.previousResults ?? []), ...uniquePreviousBatch].slice(-MAX_PREVIOUS_RESULTS),
   };
 };
 
@@ -695,6 +758,8 @@ const runForegroundScan = async (callbacks: ScanCallbacks, resumeExisting = fals
         await setRecord(track.id, {
           state: 'checking',
           result: previous?.result,
+          candidateResults: previous?.candidateResults,
+          candidateIndex: previous?.candidateIndex,
           pendingReview: previous?.pendingReview,
           excludedCandidateSignatures: previous?.excludedCandidateSignatures,
           previousResults: previous?.previousResults,
@@ -708,6 +773,8 @@ const runForegroundScan = async (callbacks: ScanCallbacks, resumeExisting = fals
           await setRecord(track.id, {
             state: 'error',
             result: previous?.result,
+            candidateResults: previous?.candidateResults,
+            candidateIndex: previous?.candidateIndex,
             pendingReview: previous?.pendingReview,
             excludedCandidateSignatures: previous?.excludedCandidateSignatures,
             previousResults: previous?.previousResults,
@@ -751,12 +818,14 @@ const runBackgroundBatch = async () => {
         await setRecord(track.id, {
           state: 'checking',
           result: previous?.result,
+          candidateResults: previous?.candidateResults,
+          candidateIndex: previous?.candidateIndex,
           pendingReview: previous?.pendingReview,
           excludedCandidateSignatures: previous?.excludedCandidateSignatures,
           previousResults: previous?.previousResults,
         });
         try {
-          const result = await MusicCatalogService.searchLyricsForChecker(track, previous?.excludedCandidateSignatures);
+          const result = await MusicCatalogService.searchLyricsCandidatesForChecker(track, previous?.excludedCandidateSignatures);
           const nextRecord = retainPendingReview(previous, recordFromResult(result));
           await setRecord(track.id, nextRecord);
           if (isCompleteRecord(nextRecord)) await markScanTrackCompleted(track.id);
@@ -764,6 +833,8 @@ const runBackgroundBatch = async () => {
           await setRecord(track.id, {
             state: 'error',
             result: previous?.result,
+            candidateResults: previous?.candidateResults,
+            candidateIndex: previous?.candidateIndex,
             excludedCandidateSignatures: previous?.excludedCandidateSignatures,
             previousResults: previous?.previousResults,
             error: error instanceof Error ? error.message : 'The lyrics service request failed. Try again later.',
@@ -842,6 +913,8 @@ export const LrcCheckerService = {
       ...previous,
       state: previous?.state ?? stateFromLibraryTrack(track),
       result: previous?.result,
+      candidateResults: previous?.candidateResults,
+      candidateIndex: previous?.candidateIndex,
       betterBackgroundResult: previous?.betterBackgroundResult,
       backgroundVocalsChecking: true,
     });
@@ -858,7 +931,7 @@ export const LrcCheckerService = {
     return persistedState.records[track.id];
   },
 
-  async startScan(loadAllTracks: () => Promise<Track[]>, checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>) {
+  async startScan(loadAllTracks: () => Promise<Track[]>, checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track[]>) {
     await hydrate();
     if (foregroundRun) return foregroundRun;
     return runForegroundScan({ loadAllTracks, checkTrack });
@@ -866,7 +939,7 @@ export const LrcCheckerService = {
 
   async resumeScan(
     loadAllTracks: () => Promise<Track[]>,
-    checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track>,
+    checkTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[]) => Promise<Track[]>,
   ) {
     await hydrate();
     if (foregroundRun) return foregroundRun;
@@ -881,26 +954,32 @@ export const LrcCheckerService = {
     return reconcileSavedScanTracks(tracks);
   },
 
-  async checkTrack(track: Track, check: (track: Track, forceOnline?: boolean) => Promise<Track>) {
+  async checkTrack(track: Track, check: (track: Track, forceOnline?: boolean) => Promise<Track[]>) {
     await hydrate();
     const previous = persistedState.records[track.id];
     await setRecord(track.id, {
       state: 'checking',
       result: previous?.result,
+      candidateResults: previous?.candidateResults,
+      candidateIndex: previous?.candidateIndex,
       excludedCandidateSignatures: previous?.excludedCandidateSignatures,
       previousResults: previous?.previousResults,
+      nextResults: previous?.nextResults,
     });
     try {
-      const result = await check(track, true);
-      const record = recordFromResult(result);
+      const results = await check(track, true);
+      const record = recordFromResult(results);
       await setRecord(track.id, record);
-      return { ...record, result: record.result ?? result };
+      return { ...record, result: record.result ?? results[0] ?? track };
     } catch (error) {
       const record: LrcCheckerRecord = {
         state: 'error',
         result: previous?.result,
+        candidateResults: previous?.candidateResults,
+        candidateIndex: previous?.candidateIndex,
         excludedCandidateSignatures: previous?.excludedCandidateSignatures,
         previousResults: previous?.previousResults,
+        nextResults: previous?.nextResults,
         error: error instanceof Error ? error.message : 'The lyrics service request failed. Try again later.',
       };
       await setRecord(track.id, record);
@@ -910,7 +989,7 @@ export const LrcCheckerService = {
 
   async retryTrack(
     track: Track,
-    check: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>,
+    check: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track[]>,
     currentResultOverride?: Track,
   ): Promise<LrcCheckerRecord> {
     await hydrate();
@@ -923,20 +1002,32 @@ export const LrcCheckerService = {
     await setRecord(track.id, {
       state: 'checking',
       result: currentResult,
+      candidateResults: previous?.candidateResults,
+      candidateIndex: previous?.candidateIndex,
       betterBackgroundResult: null,
       excludedCandidateSignatures,
       previousResults: previous?.previousResults,
+      nextResults: previous?.nextResults,
     });
     try {
-      const result = await check(track, true, excludedCandidateSignatures, true);
-      const record = recordFromResult(result);
-      const resultSignature = lyricsCandidateSignature(result);
+      const results = await check(track, true, excludedCandidateSignatures, true);
+      const record = recordFromResult(results);
+      const result = record.result;
+      const resultSignature = result ? lyricsCandidateSignature(result) : '';
       const isDistinctResult = Boolean(resultSignature && resultSignature !== previousSignature);
-      if (resultSignature) excluded.add(resultSignature);
+      for (const candidate of record.candidateResults ?? []) {
+        const signature = lyricsCandidateSignature(candidate);
+        if (signature) excluded.add(signature);
+      }
       const allSeenCandidateSignatures = [...excluded];
       const previousResults = isDistinctResult && currentResult
-        ? [...(previous?.previousResults ?? []), currentResult].slice(-MAX_PREVIOUS_RESULTS)
+        ? [
+            ...(previous?.previousResults ?? []),
+            ...(previous?.candidateResults ?? []).filter((candidate) => lyricsCandidateSignature(candidate) !== previousSignature),
+            currentResult,
+          ].slice(-MAX_PREVIOUS_RESULTS)
         : previous?.previousResults;
+      const nextResults = isDistinctResult ? [] : previous?.nextResults;
       const retryRecord: LrcCheckerRecord = isDistinctResult
         ? {
             ...record,
@@ -944,17 +1035,19 @@ export const LrcCheckerService = {
             betterBackgroundResult: null,
             excludedCandidateSignatures: allSeenCandidateSignatures,
             previousResults,
+            nextResults,
           }
-        : currentResult
+          : currentResult
           ? {
               ...recordFromResult(currentResult),
               result: currentResult,
               betterBackgroundResult: null,
               error: record.error || 'No more results were found from the enabled providers.',
               excludedCandidateSignatures: allSeenCandidateSignatures,
-              previousResults: previous.previousResults,
+              previousResults: previous?.previousResults,
+              nextResults: previous?.nextResults,
             }
-          : { ...record, excludedCandidateSignatures: allSeenCandidateSignatures, previousResults };
+          : { ...record, excludedCandidateSignatures: allSeenCandidateSignatures, previousResults, nextResults };
       await setRecord(track.id, retryRecord);
       return retryRecord;
     } catch (error) {
@@ -966,9 +1059,10 @@ export const LrcCheckerService = {
             betterBackgroundResult: null,
             error: message,
             excludedCandidateSignatures,
-            previousResults: previous.previousResults,
+            previousResults: previous?.previousResults,
+            nextResults: previous?.nextResults,
           }
-        : { state: 'error', error: message, excludedCandidateSignatures, previousResults: previous?.previousResults };
+        : { state: 'error', error: message, excludedCandidateSignatures, previousResults: previous?.previousResults, nextResults: previous?.nextResults };
       await setRecord(track.id, retryRecord);
       throw error;
     }
@@ -989,9 +1083,50 @@ export const LrcCheckerService = {
       // forward to a version that was already previewed.
       excludedCandidateSignatures: current.excludedCandidateSignatures,
       previousResults: history.slice(0, -1),
+      nextResults: [
+        ...(current.nextResults ?? []),
+        ...(current.candidateResults ?? []).filter((candidate) => lyricsCandidateSignature(candidate) !== lyricsCandidateSignature(current.result ?? previousResult)),
+        current.result ?? current.betterBackgroundResult ?? previousResult,
+      ].slice(-MAX_PREVIOUS_RESULTS),
     };
     await setRecord(trackId, restored);
     return restored;
+  },
+
+  async redoRetry(trackId: string): Promise<LrcCheckerRecord | null> {
+    await hydrate();
+    const current = persistedState.records[trackId];
+    const history = current?.nextResults ?? [];
+    const nextResult = history[history.length - 1];
+    if (!current || !nextResult) return null;
+
+    const restored: LrcCheckerRecord = {
+      ...recordFromResult(nextResult),
+      result: nextResult,
+      betterBackgroundResult: null,
+      excludedCandidateSignatures: current.excludedCandidateSignatures,
+      previousResults: [...(current.previousResults ?? []), current.result ?? nextResult].slice(-MAX_PREVIOUS_RESULTS),
+      nextResults: history.slice(0, -1),
+    };
+    await setRecord(trackId, restored);
+    return restored;
+  },
+
+  async selectCandidateResult(trackId: string, index: number): Promise<LrcCheckerRecord | null> {
+    await hydrate();
+    const current = persistedState.records[trackId];
+    const candidate = current?.candidateResults?.[index];
+    if (!current || !candidate) return null;
+    const candidateRecord = recordFromResult(candidate);
+    const selected: LrcCheckerRecord = {
+      ...current,
+      state: candidateRecord.state,
+      result: candidate,
+      candidateIndex: index,
+      error: candidate.lyricsLookupIssues?.length ? candidate.lyricsLookupIssues.join(' ') : undefined,
+    };
+    await setRecord(trackId, selected);
+    return selected;
   },
 
   async updateRecord(trackId: string, record: LrcCheckerRecord) {
@@ -1001,6 +1136,7 @@ export const LrcCheckerService = {
       ...record,
       excludedCandidateSignatures: record.excludedCandidateSignatures ?? previous?.excludedCandidateSignatures,
       previousResults: record.previousResults ?? previous?.previousResults,
+      nextResults: record.nextResults ?? previous?.nextResults,
     });
   },
 

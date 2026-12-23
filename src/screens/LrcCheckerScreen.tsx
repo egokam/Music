@@ -20,7 +20,7 @@ import { LrcCheckerRow, type LrcCheckState } from '../components/library/LrcChec
 import { NativeBackButton } from '../components/songs/SongsHeader';
 import { LrcCheckerService } from '../services/LrcCheckerService';
 import { lyricsCandidateSignature, parseLyrics } from '../services/MusicCatalogService';
-import type { Track } from '../types';
+import type { LyricLine, Track } from '../types';
 
 const isTimedLrc = (value: string | undefined) => Boolean(
   value?.match(/^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*\S/m),
@@ -55,6 +55,12 @@ const hasBackgroundVocals = (track: Track | null | undefined) => Boolean(
 );
 
 const NO_MORE_LYRICS_RESULTS = 'No more results were found from the enabled providers.';
+
+const formatLookupTimestamp = (milliseconds?: number) => {
+  if (milliseconds === undefined || !Number.isFinite(milliseconds)) return 'unknown start';
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
 
 const LRC_TIMESTAMP = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_PREFIX = /^\s*((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$/;
@@ -118,7 +124,7 @@ export const LrcCheckerScreen = ({
   tracks: Track[];
   isLoadingTracks: boolean;
   onLoadAllTracks: () => Promise<Track[]>;
-  onCheckTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track>;
+  onCheckTrack: (track: Track, forceOnline?: boolean, excludedCandidateSignatures?: string[], requireSyncedLyrics?: boolean) => Promise<Track[]>;
   onSaveTrackLyrics: (track: Track, syncedLyrics: string) => Promise<Track>;
 }) => {
   const { colors, isDark } = useAppearanceTheme();
@@ -142,6 +148,7 @@ export const LrcCheckerScreen = ({
   const [reviewTrack, setReviewTrack] = useState<Track | null>(null);
   const [isSavingReview, setIsSavingReview] = useState(false);
   const [isUndoingReview, setIsUndoingReview] = useState(false);
+  const [reviewNavigationDirection, setReviewNavigationDirection] = useState<'previous' | 'next' | null>(null);
   const [retryingTrackId, setRetryingTrackId] = useState<string | null>(null);
   const [customLrcTrack, setCustomLrcTrack] = useState<Track | null>(null);
   const [customLrcText, setCustomLrcText] = useState('');
@@ -332,7 +339,15 @@ export const LrcCheckerScreen = ({
   const undoPreviousReview = async () => {
     if (!reviewTrack || isUndoingReview || retryingTrackId) return;
     setIsUndoingReview(true);
+    setReviewNavigationDirection('previous');
     try {
+      const current = scanSnapshot.records[reviewTrack.id];
+      const currentIndex = current?.candidateIndex ?? 0;
+      if (current && currentIndex > 0) {
+        const record = await LrcCheckerService.selectCandidateResult(reviewTrack.id, currentIndex - 1);
+        if (record?.result) setReviewTrack(record.result);
+        return;
+      }
       const record = await LrcCheckerService.undoRetry(reviewTrack.id);
       if (record?.result) setReviewTrack(record.result);
       else Alert.alert('No previous version', 'There are no earlier lyric results to return to.');
@@ -340,7 +355,51 @@ export const LrcCheckerScreen = ({
       Alert.alert('Could not restore lyrics', error instanceof Error ? error.message : 'Try again.');
     } finally {
       setIsUndoingReview(false);
+      setReviewNavigationDirection(null);
     }
+  };
+
+  const redoNextReview = async () => {
+    if (!reviewTrack || isUndoingReview || retryingTrackId) return;
+    setIsUndoingReview(true);
+    setReviewNavigationDirection('next');
+    try {
+      const current = scanSnapshot.records[reviewTrack.id];
+      const currentIndex = current?.candidateIndex ?? 0;
+      if (current && currentIndex + 1 < (current.candidateResults?.length ?? 0)) {
+        const record = await LrcCheckerService.selectCandidateResult(reviewTrack.id, currentIndex + 1);
+        if (record?.result) setReviewTrack(record.result);
+        return;
+      }
+      const record = await LrcCheckerService.redoRetry(reviewTrack.id);
+      if (record?.result) setReviewTrack(record.result);
+      else Alert.alert('No later version', 'There are no later lyric results to show.');
+    } catch (error) {
+      Alert.alert('Could not restore lyrics', error instanceof Error ? error.message : 'Try again.');
+    } finally {
+      setIsUndoingReview(false);
+      setReviewNavigationDirection(null);
+    }
+  };
+
+  const showLookupDetails = () => {
+    const diagnostics = reviewTrack?.lyricsLookupDiagnostics ?? [];
+    if (diagnostics.length === 0) {
+      Alert.alert('Lookup details', 'No provider comparison details were saved for this result.');
+      return;
+    }
+    const lines = diagnostics.slice(0, 12).map((diagnostic) => {
+      if (diagnostic.status === 'error') {
+        return `${diagnostic.provider}: ${diagnostic.detail.slice(0, 110)}`;
+      }
+      if (diagnostic.status === 'no-result') return `${diagnostic.provider}: no valid lyric candidate`;
+      const timedPercent = Math.round((diagnostic.timedLineRatio ?? 0) * 100);
+      const label = diagnostic.selected ? `selected · ${diagnostic.detail}` : diagnostic.detail;
+      const vocals = diagnostic.hasBackgroundVocals ? ' · background vocals' : '';
+      const untimed = diagnostic.untimedLineCount ? ` · ${diagnostic.untimedLineCount} untimed` : ' · no untimed lines';
+      return `${diagnostic.provider} · ${label} · ${diagnostic.format ?? 'unknown format'} · ${timedPercent}% timed${untimed} · ${formatLookupTimestamp(diagnostic.firstLyricMs)}–${formatLookupTimestamp(diagnostic.lastLyricMs)}${vocals}`;
+    });
+    Alert.alert('Lyrics lookup details', lines.join('\n'));
   };
 
   const scanAll = async () => {
@@ -449,6 +508,8 @@ export const LrcCheckerScreen = ({
       await LrcCheckerService.updateRecord(reviewTrack.id, {
         state: reviewTrack.lyricsFormat === 'plain' ? 'plain' : 'synced',
         result: { ...saved, lyricsQualityWarning: undefined },
+        candidateResults: [{ ...saved, lyricsQualityWarning: undefined }],
+        candidateIndex: 0,
         betterBackgroundResult: null,
       });
       setReviewTrack(null);
@@ -474,6 +535,8 @@ export const LrcCheckerScreen = ({
     void LrcCheckerService.updateRecord(trackId, {
       state: savedState,
       result: savedLyrics && savedTrack ? savedTrack : undefined,
+      candidateResults: savedLyrics && savedTrack ? [savedTrack] : [],
+      candidateIndex: 0,
       pendingReview: false,
       error: undefined,
     });
@@ -535,12 +598,26 @@ export const LrcCheckerScreen = ({
     setCustomLrcError(null);
   };
 
-  const reviewLines = reviewTrack
-    ? (reviewTrack.lyrics?.length ? reviewTrack.lyrics : parseLyrics(reviewTrack.syncedLyrics, reviewTrack.plainLyrics))
-      .filter((line) => line.text.trim() || line.background?.some((voice) => voice.text.trim()))
-      .slice(0, 8)
+  const reviewLines: LyricLine[] = reviewTrack
+    ? (() => {
+        const parsed = reviewTrack.lyrics?.length ? reviewTrack.lyrics : parseLyrics(reviewTrack.syncedLyrics, reviewTrack.plainLyrics);
+        const knownUntimed = parsed.filter((line) => line.timeMs === null && line.text.trim());
+        const rawUntimed: LyricLine[] = (reviewTrack.syncedLyrics ?? '').split(/\r?\n/).flatMap((line): LyricLine[] => {
+          const trimmed = line.trim();
+          if (!trimmed || /^\s*\[(?:ar|al|ti|au|by|re|ve|length|offset|kana|la|id):[^\]]*\]\s*$/i.test(trimmed)) return [];
+          if (/^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/.test(trimmed) || /^\[bg:/i.test(trimmed)) return [];
+          const text = trimmed.replace(/\[[^\]]*\]/g, '').trim();
+          return text ? [{ timeMs: null, text }] : [];
+        });
+        return [...parsed, ...rawUntimed.filter((line) => !knownUntimed.some((known) => known.text === line.text))]
+          .filter((line) => line.text.trim() || line.background?.some((voice) => voice.text.trim()))
+          .slice(0, 8);
+      })()
     : [];
-  const hasPreviousReview = Boolean(reviewTrack && scanSnapshot.records[reviewTrack.id]?.previousResults?.length);
+  const reviewRecord = reviewTrack ? scanSnapshot.records[reviewTrack.id] : undefined;
+  const reviewCandidateIndex = reviewRecord?.candidateIndex ?? 0;
+  const hasPreviousReview = Boolean(reviewRecord && (reviewCandidateIndex > 0 || reviewRecord.previousResults?.length));
+  const hasNextReview = Boolean(reviewRecord && (reviewCandidateIndex + 1 < (reviewRecord.candidateResults?.length ?? 0) || reviewRecord.nextResults?.length));
   const isScanning = scanSnapshot.isScanning;
   const isStopping = scanSnapshot.isStopping;
   const isLoadingCatalog = scanSnapshot.isLoadingCatalog;
@@ -563,7 +640,7 @@ export const LrcCheckerScreen = ({
             <View style={{ paddingHorizontal: 20, paddingTop: 12 }}>
               <Text style={{ color: 'white', fontSize: 36, lineHeight: 42, fontWeight: '800' }}>LRC Checker</Text>
               <Text style={{ color: '#A1A1A6', fontSize: 15, lineHeight: 21, marginTop: 7 }}>
-                Enabled lyric sources are searched together. Results are ranked by timing coverage and precision, with word-synced matches prioritized when enabled in Providers.
+                Playback and LRC Checker compare every returned version from enabled sources. Complete timing ranks first; untimed versions remain available after stronger matches, and long instrumental intros are allowed.
               </Text>
 
               <View style={{ marginTop: 18, padding: 15, borderRadius: 18, backgroundColor: '#1C1C1E' }}>
@@ -753,9 +830,20 @@ export const LrcCheckerScreen = ({
                 accessibilityLabel="Return to the previous lyric result"
                 style={{ width: 38, height: 38, marginRight: 10, borderRadius: 19, backgroundColor: '#303033', alignItems: 'center', justifyContent: 'center', opacity: hasPreviousReview ? 1 : 0.35 }}
               >
-                {isUndoingReview
+                {isUndoingReview && reviewNavigationDirection === 'previous'
                   ? <ActivityIndicator size="small" color="#FA5265" />
                   : <ThemedIonicons name="arrow-undo" size={20} color={hasPreviousReview ? '#FA5265' : '#8E8E93'} />}
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void redoNextReview()}
+                disabled={!hasNextReview || isUndoingReview || isSavingReview || retryingTrackId === reviewTrack?.id}
+                accessibilityRole="button"
+                accessibilityLabel="Go to the next lyric result"
+                style={{ width: 38, height: 38, marginRight: 10, borderRadius: 19, backgroundColor: '#303033', alignItems: 'center', justifyContent: 'center', opacity: hasNextReview ? 1 : 0.35 }}
+              >
+                {isUndoingReview && reviewNavigationDirection === 'next'
+                  ? <ActivityIndicator size="small" color="#FA5265" />
+                  : <ThemedIonicons name="arrow-redo" size={20} color={hasNextReview ? '#FA5265' : '#8E8E93'} />}
               </TouchableOpacity>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: 'white', fontSize: 21, lineHeight: 26, fontWeight: '800' }} numberOfLines={2}>{reviewTrack?.title}</Text>
@@ -767,6 +855,11 @@ export const LrcCheckerScreen = ({
                 Source: {reviewTrack.lyricsAttribution.provider}
               </Text>
             ) : null}
+            {(reviewRecord?.candidateResults?.length ?? 0) > 1 ? (
+              <Text style={{ color: '#8E8E93', fontSize: 11, marginTop: 4 }}>
+                Version {reviewCandidateIndex + 1} of {reviewRecord?.candidateResults?.length} · all provider matches are ranked here
+              </Text>
+            ) : null}
             {reviewTrack?.lyricsQualityWarning ? (
               <Text style={{ color: '#E6B94C', fontSize: 12, lineHeight: 17, marginTop: 8 }}>
                 {reviewTrack.lyricsQualityWarning} A more complete line-synced match may be better.
@@ -776,6 +869,18 @@ export const LrcCheckerScreen = ({
               <Text style={{ color: '#E6B94C', fontSize: 12, lineHeight: 17, marginTop: 8 }}>
                 Search incomplete. Some sources could not be checked, so a higher quality match may still exist.
               </Text>
+            ) : null}
+            {reviewTrack?.lyricsLookupDiagnostics?.length ? (
+              <TouchableOpacity
+                onPress={showLookupDetails}
+                accessibilityRole="button"
+                accessibilityLabel="Show lyrics lookup comparison details"
+                style={{ alignSelf: 'flex-start', paddingVertical: 6 }}
+              >
+                <Text style={{ color: '#A1A1A6', fontSize: 11, fontWeight: '600' }}>
+                  Lookup details · {reviewTrack.lyricsLookupDiagnostics.length} checks
+                </Text>
+              </TouchableOpacity>
             ) : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, marginBottom: 9 }}>
               <Text style={{ color: '#FA5265', fontSize: 12, fontWeight: '700', letterSpacing: 0.6 }}>
@@ -791,7 +896,14 @@ export const LrcCheckerScreen = ({
             <View style={{ maxHeight: 290 }}>
               {reviewLines.map((line, index) => (
                 <View key={`${reviewTrack?.id}-preview-${index}`} style={{ paddingBottom: 3 }}>
-                  {line.text.trim() ? <Text numberOfLines={1} style={{ color: 'white', fontSize: 14, lineHeight: 23, fontWeight: '600' }}>{line.text}</Text> : null}
+                  {line.text.trim() ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text numberOfLines={1} style={{ flex: 1, color: 'white', fontSize: 14, lineHeight: 23, fontWeight: '600' }}>{line.text}</Text>
+                      {reviewTrack?.hasSyncedLyrics && line.timeMs === null ? (
+                        <Text style={{ color: '#E6B94C', fontSize: 8, lineHeight: 14, fontWeight: '800' }}>UNTIMED</Text>
+                      ) : null}
+                    </View>
+                  ) : null}
                   {line.background?.map((voice, voiceIndex) => (
                     <Text key={`${reviewTrack?.id}-preview-${index}-background-${voiceIndex}`} numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 12, lineHeight: 18, fontWeight: '500' }}>{voice.text}</Text>
                   ))}
