@@ -28,6 +28,7 @@ import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
 import { OfflineMusicService } from '../services/OfflineMusicService';
 import { isLyricsProviderConfigured, LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
+import { SpotifyAuthService } from '../services/SpotifyAuthService';
 import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
@@ -1143,8 +1144,8 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
   const cardSurface = isDark ? '#0D0D0D' : colors.surface;
   const [settings, setSettings] = useState<LyricsProviderSettings | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [configProvider, setConfigProvider] = useState<'subsonic' | 'jellyfin' | 'plex' | 'spotify' | null>(null);
-  const [configDraft, setConfigDraft] = useState({ serverUrl: '', username: '', password: '', token: '' });
+  const [configProvider, setConfigProvider] = useState<'spotify' | null>(null);
+  const [configDraft, setConfigDraft] = useState({ clientId: '' });
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -1168,9 +1169,9 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
     }
   };
 
-  const openProviderConfig = (id: 'subsonic' | 'jellyfin' | 'plex' | 'spotify') => {
+  const openProviderConfig = (id: 'spotify') => {
     const current = resolvedSettings.connections[id];
-    setConfigDraft({ serverUrl: current?.serverUrl ?? '', username: current?.username ?? '', password: current?.password ?? '', token: current?.token ?? '' });
+    setConfigDraft({ clientId: current?.clientId ?? '' });
     setConfigProvider(id);
   };
 
@@ -1205,18 +1206,52 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
     }));
   });
   const configReady = configProvider
-    ? isLyricsProviderConfigured(configProvider, {
-      ...resolvedSettings.connections,
-      [configProvider]: configDraft,
-    })
+    ? Boolean(configDraft.clientId.trim())
     : false;
+  const spotifyConnected = isLyricsProviderConfigured('spotify', resolvedSettings.connections);
+
+  const connectSpotify = async () => {
+    if (!configReady || savingKey !== null) return;
+    setSavingKey('spotify-connect');
+    try {
+      const connection = await SpotifyAuthService.connect(configDraft.clientId);
+      const current = await LyricsProviderSettingsService.get();
+      const next: LyricsProviderSettings = {
+        ...current,
+        enabled: { ...current.enabled, spotify: true },
+        connections: { spotify: connection },
+      };
+      await LyricsProviderSettingsService.update(next);
+      setSettings(next);
+      setConfigProvider(null);
+      Alert.alert('Spotify connected', 'Spotify lyrics are enabled. Music will refresh the access token automatically.');
+    } catch (error) {
+      Alert.alert('Could not connect Spotify', error instanceof Error ? error.message : 'Check the Client ID and try again.');
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const disconnectSpotify = async () => {
+    if (savingKey !== null) return;
+    setSavingKey('spotify-disconnect');
+    try {
+      await SpotifyAuthService.disconnect();
+      setSettings(await LyricsProviderSettingsService.get());
+      setConfigProvider(null);
+    } catch {
+      Alert.alert('Could not disconnect Spotify', 'Try again.');
+    } finally {
+      setSavingKey(null);
+    }
+  };
 
   return (
     <AccountSubpageFrame onBack={navigation.goBack} title="Providers">
       <View style={{ marginTop: 30, borderRadius: 16, backgroundColor: cardSurface, paddingHorizontal: 14, overflow: 'hidden' }}>
         {orderedProviders.map((provider, index) => {
-          const configure = ['subsonic', 'jellyfin', 'plex', 'spotify'].includes(provider.id)
-            ? () => openProviderConfig(provider.id as 'subsonic' | 'jellyfin' | 'plex' | 'spotify')
+          const configure = provider.id === 'spotify'
+            ? () => openProviderConfig('spotify')
             : undefined;
           const isConfigured = isLyricsProviderConfigured(provider.id, resolvedSettings.connections);
           const isEnabled = resolvedSettings.enabled[provider.id] && isConfigured;
@@ -1277,7 +1312,7 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
         })}
       </View>
       <Text style={{ color: colors.secondaryText, fontSize: 12, lineHeight: 17, marginTop: 12, marginHorizontal: 2 }}>
-        Disabled providers are skipped by LRC Checker. Configure Subsonic, Jellyfin, Plex, or Spotify before enabling them.
+        Disabled providers are skipped by LRC Checker. Connect Spotify before enabling it.
       </Text>
       <Modal visible={configProvider !== null} transparent animationType="fade" onRequestClose={() => setConfigProvider(null)}>
         <KeyboardAvoidingView
@@ -1288,49 +1323,40 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
           <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.66)' }}>
             <View style={{ borderRadius: 22, padding: 20, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.separator }}>
               <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800', marginBottom: 6 }}>
-                {configProvider ? `${configProvider[0].toUpperCase()}${configProvider.slice(1)} connection` : 'Provider connection'}
+                Spotify connection
               </Text>
               <Text style={{ color: colors.secondaryText, fontSize: 13, lineHeight: 19, marginBottom: 15 }}>
-                {configProvider === 'spotify'
-                  ? 'Paste a Spotify access token. Spotify tokens expire; reconnect when this source stops returning results.'
-                  : 'Connection details are stored securely on this device. Use HTTPS, or HTTP only for a trusted local server.'}
+                Sign in once. Music renews short-lived access tokens automatically; Spotify may ask you to sign in again after six months.
               </Text>
-              {configProvider !== 'spotify' ? (
-                <TextInput
-                  value={configDraft.serverUrl}
-                  onChangeText={(serverUrl) => setConfigDraft((current) => ({ ...current, serverUrl }))}
-                  placeholder="HTTPS server URL, or local HTTP URL"
-                  placeholderTextColor={colors.secondaryText}
-                  autoCapitalize="none"
-                  keyboardType="url"
-                  style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }}
-                />
-              ) : null}
-              {configProvider === 'subsonic' ? (
-                <>
-                  <TextInput value={configDraft.username} onChangeText={(username) => setConfigDraft((current) => ({ ...current, username }))} placeholder="Username" placeholderTextColor={colors.secondaryText} autoCapitalize="none" style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
-                  <TextInput value={configDraft.password} onChangeText={(password) => setConfigDraft((current) => ({ ...current, password }))} placeholder="Password" placeholderTextColor={colors.secondaryText} secureTextEntry style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
-                </>
-              ) : configProvider ? (
-                <TextInput value={configDraft.token} onChangeText={(token) => setConfigDraft((current) => ({ ...current, token }))} placeholder={configProvider === 'spotify' ? 'Spotify access token' : 'Server API token'} placeholderTextColor={colors.secondaryText} secureTextEntry autoCapitalize="none" style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }} />
-              ) : null}
+              <TextInput
+                value={configDraft.clientId}
+                onChangeText={(clientId) => setConfigDraft((current) => ({ ...current, clientId }))}
+                placeholder="Spotify Client ID"
+                placeholderTextColor={colors.secondaryText}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }}
+              />
+              <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 16, marginBottom: 8 }}>
+                Add this redirect URI in your Spotify Developer app: {SpotifyAuthService.redirectUri}
+              </Text>
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
                 <TouchableOpacity onPress={() => setConfigProvider(null)} style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: cardSurface }}>
                   <Text style={{ color: colors.text, fontWeight: '700' }}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   disabled={!configReady || savingKey !== null}
-                  onPress={() => {
-                    if (!configProvider) return;
-                    const current = resolvedSettings;
-                    const next = { ...current, connections: { ...current.connections, [configProvider]: { ...configDraft } } };
-                    void updateSettings(`connection-${configProvider}`, () => next).then(() => setConfigProvider(null));
-                  }}
+                  onPress={() => void connectSpotify()}
                   style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FA243C', opacity: !configReady || savingKey !== null ? 0.6 : 1 }}
                 >
-                  <Text style={{ color: 'white', fontWeight: '700' }}>Save</Text>
+                  <Text style={{ color: 'white', fontWeight: '700' }}>{savingKey === 'spotify-connect' ? 'Connecting…' : spotifyConnected ? 'Reconnect' : 'Connect Spotify'}</Text>
                 </TouchableOpacity>
               </View>
+              {spotifyConnected ? (
+                <TouchableOpacity onPress={() => void disconnectSpotify()} disabled={savingKey !== null} style={{ alignSelf: 'center', paddingTop: 15, paddingBottom: 2 }}>
+                  <Text style={{ color: colors.secondaryText, fontWeight: '600' }}>{savingKey === 'spotify-disconnect' ? 'Disconnecting…' : 'Disconnect Spotify'}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
         </KeyboardAvoidingView>

@@ -4,9 +4,9 @@ import type { LyricsAttribution, LyricsFormat, LyricsLookupDiagnostic, LyricLine
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
+import { SpotifyAuthService } from './SpotifyAuthService';
 import {
   isLyricsProviderConfigured,
-  lyricsProviderServerUrl,
   LyricsProviderSettingsService,
   type LyricsProviderOrderId,
 } from './LyricsProviderSettingsService';
@@ -684,9 +684,6 @@ const providerAttribution = (provider: string): LyricsAttribution => {
     'NetEase': { name: 'NetEase', url: 'https://music.163.com/' },
     'Spotify': { name: 'Spotify', url: 'https://open.spotify.com/' },
     'YouTube Music': { name: 'YouTube Music', url: 'https://music.youtube.com/' },
-    'Subsonic': { name: 'Subsonic', url: 'https://www.subsonic.org/' },
-    'Jellyfin': { name: 'Jellyfin', url: 'https://jellyfin.org/' },
-    'Plex': { name: 'Plex', url: 'https://www.plex.tv/' },
       };
   const info = details[provider];
   return { provider: info?.name ?? provider, ...(info ? { providerUrl: info.url } : {}) };
@@ -1407,16 +1404,13 @@ const lyricsProviderOrderRank = (track: Track, order: LyricsProviderOrderId[]) =
 
   const providerId: LyricsProviderOrderId | undefined =
     /\bnetease\b/.test(source) ? 'netease'
-      : /\bsubsonic\b/.test(source) ? 'subsonic'
-        : /\bjellyfin\b/.test(source) ? 'jellyfin'
-          : /\bplex\b/.test(source) ? 'plex'
-            : /\bunison\b/.test(source) ? 'unison'
-              : /\b(lrc\s*red|apple\s*music)\b/.test(source) ? 'lrc-red'
-                : /\bspotify\b/.test(source) ? 'spotify'
-                  : /\byoutube\s*music\b/.test(source) ? 'youtube-music'
-                    : /\blrclib\b/.test(source) ? 'lrclib'
-                      : /\bkugou\b/.test(source) ? 'kugou'
-                        : undefined;
+      : /\bunison\b/.test(source) ? 'unison'
+        : /\b(lrc\s*red|apple\s*music)\b/.test(source) ? 'lrc-red'
+          : /\bspotify\b/.test(source) ? 'spotify'
+            : /\byoutube\s*music\b/.test(source) ? 'youtube-music'
+              : /\blrclib\b/.test(source) ? 'lrclib'
+                : /\bkugou\b/.test(source) ? 'kugou'
+                  : undefined;
   return providerId ? order.indexOf(providerId) : Number.MAX_SAFE_INTEGER;
 };
 
@@ -1727,142 +1721,36 @@ const searchUnisonForTrack = async (track: Track, onIssue: (message: string) => 
   }
 };
 
-const searchSubsonicForTrack = async (
-  track: Track,
-  connection: { serverUrl?: string; username?: string; password?: string } | undefined,
-  onIssue: (message: string) => void,
-) => {
-  const base = lyricsProviderServerUrl(connection?.serverUrl);
-  if (!base || !connection?.username || !connection.password) {
-    onIssue('Connect a secure Subsonic server in Providers to search this source.');
-    return null;
-  }
-  const params = new URLSearchParams({ u: connection.username, p: connection.password, v: '1.16.1', c: 'Musiqapp', f: 'json', artist: track.artist, title: track.title });
-  try {
-    const response = await fetchProviderJson('Subsonic', `${base}/rest/getLyrics.view?${params.toString()}`, 700);
-    const envelope = asRecord(response?.['subsonic-response']);
-    const sheet = asRecord(envelope?.lyrics);
-    const text = typeof sheet?.value === 'string' ? sheet.value : '';
-    return text ? candidateFromPayload(track, { lyrics: text }, 'Subsonic') : null;
-  } catch (error) {
-    onIssue(error instanceof Error ? error.message : 'Subsonic lyrics could not be reached.');
-    return null;
-  }
-};
-
-const searchJellyfinForTrack = async (
-  track: Track,
-  connection: { serverUrl?: string; token?: string } | undefined,
-  onIssue: (message: string) => void,
-) => {
-  const base = lyricsProviderServerUrl(connection?.serverUrl);
-  if (!base || !connection?.token) {
-    onIssue('Connect a Jellyfin server in Providers to search this source.');
-    return null;
-  }
-  const params = new URLSearchParams({ SearchTerm: track.title, IncludeItemTypes: 'Audio', Recursive: 'true', Fields: 'Artists,RunTimeTicks', Limit: '50' });
-  const headers = { 'X-Emby-Token': connection.token };
-  try {
-    const payload = await fetchProviderJson('Jellyfin', `${base}/Items?${params.toString()}`, 700, headers);
-    const items = Array.isArray(payload?.Items) ? payload.Items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const duration = durationSecondsForTrack(track);
-    const matches = items.filter((item) => {
-      const title = typeof item.Name === 'string' ? item.Name : '';
-      const artists = Array.isArray(item.Artists) ? item.Artists.filter((artist): artist is string => typeof artist === 'string').join(', ') : typeof item.AlbumArtist === 'string' ? item.AlbumArtist : '';
-      const runtime = typeof item.RunTimeTicks === 'number' ? item.RunTimeTicks / 10_000_000 : undefined;
-      return trackTextMatches(title, track.title)
-        && trackTextMatches(artists, track.artist)
-        && (!duration || !runtime || Math.abs(duration - runtime) <= 5);
-    });
-    matches.sort((left, right) => {
-      const distance = (item: Record<string, unknown>) => typeof item.RunTimeTicks === 'number' && duration
-        ? Math.abs(item.RunTimeTicks / 10_000_000 - duration)
-        : Number.MAX_SAFE_INTEGER;
-      return distance(left) - distance(right);
-    });
-    const candidates: Track[] = [];
-    const seenItemIds = new Set<string>();
-    for (const match of matches) {
-      if (typeof match.Id !== 'string' || seenItemIds.has(match.Id)) continue;
-      seenItemIds.add(match.Id);
-      const lyrics = await fetchProviderJson('Jellyfin', `${base}/Audio/${encodeURIComponent(match.Id)}/Lyrics`, 700, headers);
-      const entries = Array.isArray(lyrics?.Lyrics) ? lyrics.Lyrics.map(asRecord).filter(Boolean) : [];
-      const lines = entries.flatMap((entry) => {
-        if (!entry || typeof entry.Text !== 'string' || !entry.Text.trim()) return [];
-        const start = typeof entry.Start === 'number' ? entry.Start : typeof entry.StartTicks === 'number' ? entry.StartTicks / 10_000 : null;
-        const end = typeof entry.End === 'number' ? entry.End : null;
-        return [{ text: entry.Text, start, end }];
-      });
-      const candidate = lines.length ? candidateFromPayload(track, { lines }, 'Jellyfin') : null;
-      if (candidate) candidates.push(candidate);
-    }
-    return candidates;
-  } catch (error) {
-    onIssue(error instanceof Error ? error.message : 'Jellyfin lyrics could not be reached.');
-    return null;
-  }
-};
-
-const searchPlexForTrack = async (
-  track: Track,
-  connection: { serverUrl?: string; token?: string } | undefined,
-  onIssue: (message: string) => void,
-) => {
-  const base = lyricsProviderServerUrl(connection?.serverUrl);
-  if (!base || !connection?.token) {
-    onIssue('Connect a secure Plex server in Providers to search this source.');
-    return null;
-  }
-  const params = new URLSearchParams({ query: track.title, type: '10' });
-  const headers = { 'X-Plex-Token': connection.token, Accept: 'application/json' };
-  try {
-    const payload = await fetchProviderJson('Plex', `${base}/library/search?${params.toString()}`, 700, headers);
-    const container = asRecord(payload?.MediaContainer);
-    const metadata = Array.isArray(container?.Metadata) ? container.Metadata.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-    const duration = durationSecondsForTrack(track);
-    const matches = metadata.filter((item) => {
-      const itemDuration = typeof item.duration === 'number' ? item.duration / 1000 : undefined;
-      return trackTextMatches(String(item.title ?? ''), track.title)
-        && trackTextMatches(String(item.grandparentTitle ?? item.parentTitle ?? ''), track.artist)
-        && (!duration || !itemDuration || Math.abs(duration - itemDuration) <= 5);
-    });
-    matches.sort((left, right) => {
-      const distance = (item: Record<string, unknown>) => typeof item.duration === 'number' && duration
-        ? Math.abs(item.duration / 1000 - duration)
-        : Number.MAX_SAFE_INTEGER;
-      return distance(left) - distance(right);
-    });
-    const candidates: Track[] = [];
-    const seenRatingKeys = new Set<string>();
-    for (const match of matches) {
-      if (typeof match.ratingKey !== 'string' && typeof match.ratingKey !== 'number') continue;
-      const ratingKey = String(match.ratingKey);
-      if (seenRatingKeys.has(ratingKey)) continue;
-      seenRatingKeys.add(ratingKey);
-      const lyrics = await fetchProviderText('Plex', `${base}/library/metadata/${encodeURIComponent(ratingKey)}/lyrics`, 700, headers);
-      if (!lyrics) continue;
-      const candidate = candidateFromLrc(track, lyrics, 'Plex') ?? candidateFromPayload(track, { lyrics }, 'Plex');
-      if (candidate) candidates.push(candidate);
-    }
-    return candidates;
-  } catch (error) {
-    onIssue(error instanceof Error ? error.message : 'Plex lyrics could not be reached.');
-    return null;
-  }
-};
-
 const searchSpotifyForTrack = async (
   track: Track,
   accessToken: string | undefined,
   onIssue: (message: string) => void,
 ) => {
   if (!accessToken) {
-    onIssue('Add a Spotify access token in Providers to search this source.');
+    onIssue('Connect Spotify in Providers to search this source.');
     return null;
   }
+  let currentAccessToken = accessToken;
+  let refreshedAfterUnauthorized = false;
+  const fetchSpotifyJson = async (url: string, extraHeaders: Record<string, string> = {}) => {
+    const request = (token: string) => fetchProviderJson('Spotify', url, 700, {
+      ...extraHeaders,
+      Authorization: `Bearer ${token}`,
+    });
+    try {
+      return await request(currentAccessToken);
+    } catch (error) {
+      if (!(error instanceof Error) || !/HTTP 401\b/.test(error.message) || refreshedAfterUnauthorized) throw error;
+      refreshedAfterUnauthorized = true;
+      const renewedToken = await SpotifyAuthService.getAccessToken(true);
+      if (!renewedToken) throw error;
+      currentAccessToken = renewedToken;
+      return request(currentAccessToken);
+    }
+  };
   try {
     const query = new URLSearchParams({ q: `track:${track.title} artist:${track.artist}`, type: 'track', limit: '50' });
-    const search = await fetchProviderJson('Spotify', `https://api.spotify.com/v1/search?${query.toString()}`, 700, { Authorization: `Bearer ${accessToken}` });
+    const search = await fetchSpotifyJson(`https://api.spotify.com/v1/search?${query.toString()}`);
     const trackPage = asRecord(search?.tracks);
     const items = Array.isArray(trackPage?.items) ? trackPage.items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
     const duration = durationSecondsForTrack(track);
@@ -1885,8 +1773,7 @@ const searchSpotifyForTrack = async (
     for (const match of matches) {
       if (typeof match.id !== 'string' || seenTrackIds.has(match.id)) continue;
       seenTrackIds.add(match.id);
-      const payload = await fetchProviderJson('Spotify', `https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, 700, {
-        Authorization: `Bearer ${accessToken}`,
+      const payload = await fetchSpotifyJson(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, {
         'App-Platform': 'WebPlayer',
       });
       const lyrics = asRecord(payload?.lyrics);
@@ -2211,10 +2098,14 @@ async function searchLyricsForChecker(
   if (preferences.enabled.unison) searches.push(attempt('Unison', () => searchUnisonForTrack(track, (message) => addIssue('Unison', message))));
   if (preferences.enabled.kugou) searches.push(attempt('Kugou', () => searchKugouForTrack(track, (message) => addIssue('Kugou', message))));
   if (preferences.enabled.netease) searches.push(attempt('NetEase', () => searchNetEaseForTrack(track, (message) => addIssue('NetEase', message))));
-  if (preferences.enabled.subsonic && isLyricsProviderConfigured('subsonic', preferences.connections)) searches.push(attempt('Subsonic', () => searchSubsonicForTrack(track, preferences.connections.subsonic, (message) => addIssue('Subsonic', message))));
-  if (preferences.enabled.jellyfin && isLyricsProviderConfigured('jellyfin', preferences.connections)) searches.push(attempt('Jellyfin', () => searchJellyfinForTrack(track, preferences.connections.jellyfin, (message) => addIssue('Jellyfin', message))));
-  if (preferences.enabled.plex && isLyricsProviderConfigured('plex', preferences.connections)) searches.push(attempt('Plex', () => searchPlexForTrack(track, preferences.connections.plex, (message) => addIssue('Plex', message))));
-  if (preferences.enabled.spotify && isLyricsProviderConfigured('spotify', preferences.connections)) searches.push(attempt('Spotify', () => searchSpotifyForTrack(track, preferences.connections.spotify?.token, (message) => addIssue('Spotify', message))));
+  if (preferences.enabled.spotify && isLyricsProviderConfigured('spotify', preferences.connections)) searches.push(attempt('Spotify', async () => {
+    const accessToken = await SpotifyAuthService.getAccessToken();
+    if (!accessToken) {
+      addIssue('Spotify', 'Spotify sign-in expired. Reconnect it in Providers.');
+      return null;
+    }
+    return searchSpotifyForTrack(track, accessToken, (message) => addIssue('Spotify', message));
+  }));
   await Promise.all(searches);
 
   const excluded = new Set(excludedCandidateSignatures);

@@ -2,9 +2,6 @@ import * as SecureStore from 'expo-secure-store';
 
 export const LYRICS_PROVIDER_DEFINITIONS = [
   { id: 'local-files', name: 'Local files', defaultEnabled: true },
-  { id: 'subsonic', name: 'Subsonic', defaultEnabled: false },
-  { id: 'jellyfin', name: 'Jellyfin', defaultEnabled: false },
-  { id: 'plex', name: 'Plex', defaultEnabled: false },
   { id: 'unison', name: 'Unison', defaultEnabled: true },
   { id: 'lrc-red', name: 'lrc.red', defaultEnabled: true },
   { id: 'spotify', name: 'Spotify', defaultEnabled: false },
@@ -17,9 +14,6 @@ export const LYRICS_PROVIDER_DEFINITIONS = [
 export type LyricsProviderId = (typeof LYRICS_PROVIDER_DEFINITIONS)[number]['id'];
 export const LYRICS_PROVIDER_DEFAULT_ORDER = [
   'netease',
-  'subsonic',
-  'jellyfin',
-  'plex',
   'unison',
   'lrc-red',
   'spotify',
@@ -28,12 +22,14 @@ export const LYRICS_PROVIDER_DEFAULT_ORDER = [
   'kugou',
 ] as const;
 export type LyricsProviderOrderId = (typeof LYRICS_PROVIDER_DEFAULT_ORDER)[number];
-export type LyricsProviderConnectionSettings = Partial<Record<'subsonic' | 'jellyfin' | 'plex' | 'spotify', {
-  serverUrl?: string;
-  username?: string;
-  password?: string;
-  token?: string;
-}>>;
+export type SpotifyConnectionSettings = {
+  clientId: string;
+  accessToken?: string;
+  refreshToken?: string;
+  accessTokenExpiresAt?: number;
+  authorizedAt?: number;
+};
+export type LyricsProviderConnectionSettings = { spotify?: SpotifyConnectionSettings };
 
 export type LyricsProviderSettings = {
   enabled: Record<LyricsProviderId, boolean>;
@@ -42,39 +38,15 @@ export type LyricsProviderSettings = {
   connections: LyricsProviderConnectionSettings;
 };
 
-export const lyricsProviderServerUrl = (value?: string) => {
-  if (!value) return null;
-  try {
-    const url = new URL(value.trim());
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const isPrivateNetwork = host === 'localhost'
-      || host.endsWith('.local')
-      || host === '::1'
-      || host.startsWith('127.')
-      || host.startsWith('10.')
-      || host.startsWith('192.168.')
-      || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-    return url.protocol === 'https:' || (url.protocol === 'http:' && isPrivateNetwork)
-      ? url.toString().replace(/\/$/, '')
-      : null;
-  } catch {
-    return null;
-  }
-};
-
 export const isLyricsProviderConfigured = (
   provider: LyricsProviderId,
   connections: LyricsProviderConnectionSettings,
 ) => {
-  if (provider === 'spotify') return Boolean(connections.spotify?.token?.trim());
-  if (provider === 'subsonic') {
-    const connection = connections.subsonic;
-    return Boolean(lyricsProviderServerUrl(connection?.serverUrl) && connection?.username?.trim() && connection.password);
-  }
-  if (provider === 'jellyfin' || provider === 'plex') {
-    const connection = connections[provider];
-    return Boolean(lyricsProviderServerUrl(connection?.serverUrl) && connection?.token?.trim());
-  }
+  if (provider === 'spotify') return Boolean(
+    connections.spotify?.clientId.trim()
+      && connections.spotify.refreshToken?.trim()
+      && connections.spotify.accessToken?.trim(),
+  );
   return true;
 };
 
@@ -103,11 +75,27 @@ const normalize = (value: unknown): LyricsProviderSettings => {
   }
   if (typeof settings.preferWordSynced === 'boolean') result.preferWordSynced = settings.preferWordSynced;
   if (settings.connections && typeof settings.connections === 'object') {
-    result.connections = settings.connections as LyricsProviderSettings['connections'];
+    const rawConnections = settings.connections as Record<string, unknown>;
+    const rawSpotify = rawConnections.spotify;
+    if (rawSpotify && typeof rawSpotify === 'object') {
+      const spotify = rawSpotify as Record<string, unknown>;
+      const clientId = typeof spotify.clientId === 'string' ? spotify.clientId.trim() : '';
+      const accessToken = typeof spotify.accessToken === 'string' ? spotify.accessToken : '';
+      const refreshToken = typeof spotify.refreshToken === 'string' ? spotify.refreshToken : '';
+      const accessTokenExpiresAt = typeof spotify.accessTokenExpiresAt === 'number' ? spotify.accessTokenExpiresAt : undefined;
+      const authorizedAt = typeof spotify.authorizedAt === 'number' ? spotify.authorizedAt : undefined;
+      if (clientId) {
+        result.connections.spotify = {
+          clientId,
+          ...(accessToken ? { accessToken } : {}),
+          ...(refreshToken ? { refreshToken } : {}),
+          ...(accessTokenExpiresAt !== undefined ? { accessTokenExpiresAt } : {}),
+          ...(authorizedAt !== undefined ? { authorizedAt } : {}),
+        };
+      }
+    }
   }
-  for (const provider of ['subsonic', 'jellyfin', 'plex', 'spotify'] as const) {
-    if (!isLyricsProviderConfigured(provider, result.connections)) result.enabled[provider] = false;
-  }
+  if (!isLyricsProviderConfigured('spotify', result.connections)) result.enabled.spotify = false;
   return result;
 };
 
@@ -116,7 +104,10 @@ export const LyricsProviderSettingsService = {
     const stored = await SecureStore.getItemAsync(STORAGE_KEY).catch(() => null);
     if (!stored) return defaults();
     try {
-      return normalize(JSON.parse(stored));
+      const normalized = normalize(JSON.parse(stored));
+      const serialized = JSON.stringify(normalized);
+      if (serialized !== stored) await SecureStore.setItemAsync(STORAGE_KEY, serialized).catch(() => undefined);
+      return normalized;
     } catch {
       return defaults();
     }
