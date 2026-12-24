@@ -3,24 +3,26 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { getMusicApiHeaders } from './MusicCatalogService';
 import type { Track } from '../types';
-import type { NowPlayingWidgetProps } from '../widgets/NowPlayingWidget.ios';
+import type { MusiqWidgetSnapshot } from '../../modules/musiq-widget-bridge/src';
 
-type WidgetHandle = {
-  updateSnapshot: (props: NowPlayingWidgetProps) => void;
+type WidgetBridge = {
+  readonly widgetDirectory: string | null;
+  publishSnapshot: (snapshot: MusiqWidgetSnapshot) => boolean;
 };
 
 const savedTrackFile = new File(Paths.document, 'musiqapp-last-played-track.json');
-let widgetHandle: WidgetHandle | null = null;
+let widgetBridge: WidgetBridge | null = null;
 let widgetDirectory = '';
+let widgetContainerWarningLogged = false;
 let updateGeneration = 0;
+let initializationPromise: Promise<void> | null = null;
 let sessionTrackId: string | null = null;
 let widgetIsDark = true;
 let lastPublishedTrack: Track | null = null;
 let lastPublishedState = { isPlaying: false, currentTime: 0, durationSeconds: 0 };
+const artworkRequests = new Map<string, Promise<string>>();
 
 const safeFileName = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_');
-
-const getPlayableTracks = (tracks: Track[]) => tracks.filter((track) => Boolean(track.localUri || track.streamUrl));
 
 const getDurationSeconds = (track: Track) => {
   if (typeof track.durationSeconds === 'number' && Number.isFinite(track.durationSeconds)) {
@@ -64,49 +66,97 @@ const saveTrack = (track: Track) => {
   savedTrackFile.write(JSON.stringify(persistedTrack));
 };
 
-const getWidget = (): WidgetHandle | null => {
+const readSavedTrack = async (): Promise<Track | null> => {
+  if (!savedTrackFile.exists) return null;
+  try {
+    const track = JSON.parse(await savedTrackFile.text()) as Track;
+    if (
+      typeof track.id !== 'string' ||
+      typeof track.title !== 'string' ||
+      typeof track.artist !== 'string' ||
+      typeof track.artwork !== 'string'
+    ) {
+      return null;
+    }
+    return track;
+  } catch {
+    return null;
+  }
+};
+
+const getWidgetBridge = (): WidgetBridge | null => {
   if (Platform.OS !== 'ios') return null;
-  // expo-widgets is a native module and is not included in Expo Go.
+  // The native widget bridge is available in development and production builds,
+  // but Expo Go does not include this local native module.
   if (Constants.expoGoConfig) return null;
-  if (widgetHandle) return widgetHandle;
+  if (widgetBridge) return widgetBridge;
 
   try {
-    // Keep Expo Go working: it does not contain ExpoWidgets or the generated widget target.
+    // Keep Expo Go working: it does not contain the local Swift bridge module.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const widgetApi = require('expo-widgets') as typeof import('expo-widgets');
-    // The generic .ts fallback sorts before .ios.tsx in Metro's source extensions,
-    // so target the iOS layout directly to register its real widget tree.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const widgetModule = require('../widgets/NowPlayingWidget.ios') as { default: WidgetHandle };
-    widgetDirectory = widgetApi.widgetsDirectory;
-    widgetHandle = widgetModule.default;
-    return widgetHandle;
+    const widgetModule = require('../../modules/musiq-widget-bridge/src') as {
+      default: WidgetBridge;
+    };
+    const resolvedWidgetDirectory = widgetModule.default.widgetDirectory;
+    if (typeof resolvedWidgetDirectory !== 'string' || !resolvedWidgetDirectory.startsWith('file://')) {
+      if (!widgetContainerWarningLogged) {
+        widgetContainerWarningLogged = true;
+        console.warn(
+          '[NowPlayingWidget] iOS did not grant a shared App Group container. The signed app and widget extension need the same accessible application-groups entitlement.',
+        );
+      }
+      return null;
+    }
+
+    widgetDirectory = resolvedWidgetDirectory;
+    widgetBridge = widgetModule.default;
+    return widgetBridge;
   } catch (error) {
     console.warn('[NowPlayingWidget] Could not load the native widget module:', error);
     return null;
   }
 };
 
-const getArtworkUri = async (track: Track): Promise<string> => {
-  if (!track.artwork || !widgetDirectory) return '';
+const getArtworkFile = (track: Track): File | null => {
+  if (!track.artwork || !widgetDirectory) return null;
 
   const artworkName = `${safeFileName(track.id)}-${artworkHash(track.artwork)}.artwork`;
-  const targetFile = new File(widgetDirectory, artworkName);
+  return new File(widgetDirectory, artworkName);
+};
+
+const getCachedArtworkUri = (track: Track) => {
+  const targetFile = getArtworkFile(track);
+  return targetFile?.exists ? targetFile.uri : '';
+};
+
+const getArtworkUri = async (track: Track): Promise<string> => {
+  const targetFile = getArtworkFile(track);
+  if (!targetFile) return '';
   if (targetFile.exists) return targetFile.uri;
 
-  try {
-    if (track.artwork.startsWith('file://')) {
-      await new File(track.artwork).copy(targetFile);
-    } else {
-      await File.downloadFileAsync(track.artwork, targetFile, {
-        headers: track.provider === 'local' ? getMusicApiHeaders() : undefined,
-        idempotent: true,
-      });
+  const existingRequest = artworkRequests.get(targetFile.uri);
+  if (existingRequest) return existingRequest;
+
+  const request = (async () => {
+    try {
+      if (track.artwork.startsWith('file://')) {
+        await new File(track.artwork).copy(targetFile);
+      } else {
+        await File.downloadFileAsync(track.artwork, targetFile, {
+          headers: track.provider === 'local' ? getMusicApiHeaders() : undefined,
+          idempotent: true,
+        });
+      }
+      return targetFile.exists ? targetFile.uri : '';
+    } catch {
+      return '';
     }
-    return targetFile.exists ? targetFile.uri : '';
-  } catch {
-    return '';
-  }
+  })();
+  artworkRequests.set(targetFile.uri, request);
+  void request.finally(() => {
+    if (artworkRequests.get(targetFile.uri) === request) artworkRequests.delete(targetFile.uri);
+  });
+  return request;
 };
 
 const pruneArtworkCache = (currentArtworkUri: string) => {
@@ -135,55 +185,72 @@ const publishTrack = async (
   currentTime = 0,
   durationSeconds = getDurationSeconds(track),
 ) => {
-  const widget = getWidget();
+  const widget = getWidgetBridge();
   if (!widget) return;
 
-  const artworkUri = await getArtworkUri(track);
-  if (generation !== updateGeneration) return;
-
-  widget.updateSnapshot({
+  const snapshot: MusiqWidgetSnapshot = {
     trackId: track.id,
     title: track.title,
     artist: track.artist,
-    artworkUri,
+    artworkUri: getCachedArtworkUri(track),
     isPlaying,
     isDark: widgetIsDark,
     currentTime: Number.isFinite(currentTime) ? Math.max(currentTime, 0) : 0,
     durationSeconds: Number.isFinite(durationSeconds) ? Math.max(durationSeconds, 0) : 0,
+  };
+
+  // The widget must receive track metadata immediately. Artwork can be remote,
+  // large, or temporarily unavailable, so it must never hold the whole snapshot
+  // behind a download.
+  widget.publishSnapshot(snapshot);
+  if (snapshot.artworkUri) {
+    pruneArtworkCache(snapshot.artworkUri);
+    return;
+  }
+  if (!track.artwork) return;
+
+  void getArtworkUri(track).then((artworkUri) => {
+    if (!artworkUri || generation !== updateGeneration) return;
+    widget.publishSnapshot({ ...snapshot, artworkUri });
+    pruneArtworkCache(artworkUri);
+  }).catch((error) => {
+    console.warn('[NowPlayingWidget] Artwork update failed:', error);
   });
-  pruneArtworkCache(artworkUri);
 };
 
 export const NowPlayingWidgetService = {
   async initialize(libraryTracks: Track[] = []) {
-    const widget = getWidget();
-    if (!widget) return;
+    if (!getWidgetBridge() || sessionTrackId) return;
+    if (initializationPromise) return initializationPromise;
 
-    // A fresh app process gets one library-backed fallback. Once the user starts
-    // playback, `update` owns the widget for the rest of that process.
-    if (sessionTrackId) return;
-    const playableTracks = getPlayableTracks(libraryTracks);
-    const candidates = playableTracks.length > 0
-      ? playableTracks
-      : libraryTracks.filter((track) => Boolean(track.id && track.title));
-    if (candidates.length === 0) return;
+    initializationPromise = (async () => {
+      // Restore the last track actually played; selecting a random library item
+      // made the widget claim a song was recent even when it had never been played.
+      const savedTrack = await readSavedTrack();
+      if (!savedTrack || sessionTrackId) return;
+      const selectedTrack = libraryTracks.find((track) => track.id === savedTrack.id) ?? savedTrack;
+      sessionTrackId = selectedTrack.id;
+      lastPublishedTrack = selectedTrack;
+      lastPublishedState = {
+        isPlaying: false,
+        currentTime: 0,
+        durationSeconds: getDurationSeconds(selectedTrack),
+      };
+      try {
+        saveTrack(selectedTrack);
+      } catch {
+        // The widget can still display the track if local metadata persistence fails.
+      }
 
-    const selectedTrack = candidates[Math.floor(Math.random() * candidates.length)];
-    sessionTrackId = selectedTrack.id;
-    lastPublishedTrack = selectedTrack;
-    lastPublishedState = {
-      isPlaying: false,
-      currentTime: 0,
-      durationSeconds: getDurationSeconds(selectedTrack),
-    };
+      const generation = ++updateGeneration;
+      await publishTrack(selectedTrack, false, generation);
+    })();
+
     try {
-      saveTrack(selectedTrack);
-    } catch {
-      // The widget can still display the track if local metadata persistence fails.
+      await initializationPromise;
+    } finally {
+      initializationPromise = null;
     }
-
-    const generation = ++updateGeneration;
-    await publishTrack(selectedTrack, false, generation);
   },
 
   async update(track: Track, isPlaying: boolean, currentTime = 0, durationSeconds = getDurationSeconds(track)) {
@@ -216,20 +283,6 @@ export const NowPlayingWidgetService = {
   },
 
   async getSavedTrack(): Promise<Track | null> {
-    if (!savedTrackFile.exists) return null;
-    try {
-      const track = JSON.parse(await savedTrackFile.text()) as Track;
-      if (
-        typeof track.id !== 'string' ||
-        typeof track.title !== 'string' ||
-        typeof track.artist !== 'string' ||
-        typeof track.artwork !== 'string'
-      ) {
-        return null;
-      }
-      return track;
-    } catch {
-      return null;
-    }
+    return readSavedTrack();
   },
 };

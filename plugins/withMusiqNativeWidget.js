@@ -2,182 +2,22 @@ const fs = require('fs');
 const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
-const appGroupResolverSource = String.raw`private enum MusiqSignedAppGroupResolver {
-  private static let applicationGroupsEntitlement = "com.apple.security.application-groups"
-  private static let codeSignatureLoadCommand: UInt32 = 0x1d
-  private static let embeddedSignatureMagic: UInt32 = 0xfade0cc0
-  private static let entitlementsSlot: UInt32 = 5
-  private static let embeddedEntitlementsMagic: UInt32 = 0xfade7171
-
-  static func resolve(configuredIdentifier: String?) -> String? {
-    guard let configuredIdentifier, !configuredIdentifier.isEmpty else { return nil }
-    guard let signedGroups = readSignedApplicationGroups() else { return nil }
-
-    if signedGroups.contains(configuredIdentifier) {
-      return configuredIdentifier
-    }
-
-    return signedGroups
-      // SideStore and other free-signing tools may add a team-specific prefix
-      // to an App Group identifier when they re-sign the app and extension.
-      // Match the configured group anywhere in the signed value so both
-      // targets still resolve the same shared container.
-      .filter { $0.contains(configuredIdentifier) }
-      .min { $0.count < $1.count }
-  }
-
-  private static func readSignedApplicationGroups() -> [String]? {
-    guard
-      let executableURL = Bundle.main.executableURL,
-      let file = try? FileHandle(forReadingFrom: executableURL)
-    else {
-      return nil
-    }
-    defer { try? file.close() }
-
-    guard let header = read(file, at: 0, count: 32) else { return nil }
-    guard
-      let littleMagic = uint32(header, at: 0, littleEndian: true),
-      let bigMagic = uint32(header, at: 0, littleEndian: false)
-    else {
-      return nil
-    }
-    let magic: UInt32
-    let littleEndian: Bool
-    if littleMagic == 0xfeedfacf || littleMagic == 0xfeedface {
-      magic = littleMagic
-      littleEndian = true
-    } else if bigMagic == 0xfeedfacf || bigMagic == 0xfeedface {
-      magic = bigMagic
-      littleEndian = false
-    } else {
-      return nil
-    }
-
-    let is64Bit = magic == 0xfeedfacf
-    let headerSize = is64Bit ? 32 : 28
-    guard let commandCountValue = uint32(header, at: 16, littleEndian: littleEndian) else {
-      return nil
-    }
-    let commandCount = min(Int(commandCountValue), 4096)
-    var commandOffset = headerSize
-
-    for _ in 0..<commandCount {
-      guard
-        let commandHeader = read(file, at: commandOffset, count: 8),
-        let command = uint32(commandHeader, at: 0, littleEndian: littleEndian),
-        let commandSizeValue = uint32(commandHeader, at: 4, littleEndian: littleEndian)
-      else {
-        return nil
-      }
-      let commandSize = Int(commandSizeValue)
-      guard commandSize >= 8, commandOffset <= Int.max - commandSize else { return nil }
-
-      if command == codeSignatureLoadCommand {
-        guard
-          commandSize >= 16,
-          let signatureCommand = read(file, at: commandOffset, count: 16),
-          let signatureOffsetValue = uint32(signatureCommand, at: 8, littleEndian: littleEndian),
-          let signatureSizeValue = uint32(signatureCommand, at: 12, littleEndian: littleEndian)
-        else {
-          return nil
-        }
-        let signatureOffset = Int(signatureOffsetValue)
-        let signatureSize = Int(signatureSizeValue)
-        guard signatureSize > 0, signatureSize <= 64 * 1024 * 1024,
-              let signature = read(file, at: signatureOffset, count: signatureSize)
-        else {
-          return nil
-        }
-        return applicationGroups(in: signature)
-      }
-
-      commandOffset += commandSize
-    }
-
-    return nil
-  }
-
-  private static func applicationGroups(in signature: Data) -> [String]? {
-    guard
-      let signatureMagic = uint32(signature, at: 0, littleEndian: false),
-      signatureMagic == embeddedSignatureMagic,
-      let signatureLengthValue = uint32(signature, at: 4, littleEndian: false),
-      let slotCountValue = uint32(signature, at: 8, littleEndian: false)
-    else {
-      return nil
-    }
-    let signatureLength = Int(signatureLengthValue)
-    let slotCount = min(Int(slotCountValue), 4096)
-    guard signatureLength >= 12, signatureLength <= signature.count,
-          12 + slotCount * 8 <= signatureLength
-    else {
-      return nil
-    }
-
-    for slotIndex in 0..<slotCount {
-      let indexOffset = 12 + slotIndex * 8
-      guard
-        let slotType = uint32(signature, at: indexOffset, littleEndian: false),
-        let blobOffsetValue = uint32(signature, at: indexOffset + 4, littleEndian: false)
-      else {
-        return nil
-      }
-      guard slotType == entitlementsSlot else { continue }
-
-      let blobOffset = Int(blobOffsetValue)
-      guard
-        let blobMagic = uint32(signature, at: blobOffset, littleEndian: false),
-        blobMagic == embeddedEntitlementsMagic,
-        let blobLengthValue = uint32(signature, at: blobOffset + 4, littleEndian: false)
-      else {
-        return nil
-      }
-      let blobLength = Int(blobLengthValue)
-      guard blobLength >= 8, blobOffset <= signatureLength - blobLength else { return nil }
-
-      let plistData = signature.subdata(in: (blobOffset + 8)..<(blobOffset + blobLength))
-      guard
-        let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
-        let entitlements = plist as? [String: Any]
-      else {
-        return nil
-      }
-      return entitlements[applicationGroupsEntitlement] as? [String] ?? []
-    }
-
-    return []
-  }
-
-  private static func read(_ file: FileHandle, at offset: Int, count: Int) -> Data? {
-    guard offset >= 0, count >= 0 else { return nil }
-    do {
-      try file.seek(toOffset: UInt64(offset))
-      guard let data = try file.read(upToCount: count), data.count == count else { return nil }
-      return data
-    } catch {
-      return nil
-    }
-  }
-
-  private static func uint32(_ data: Data, at offset: Int, littleEndian: Bool) -> UInt32? {
-    guard offset >= 0, offset <= data.count - 4 else { return nil }
-    let bytes = (0..<4).map { UInt32(data[offset + $0]) }
-    if littleEndian {
-      return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24)
-    }
-    return (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]
-  }
-}`;
+const sharedSwiftDirectory = path.resolve(__dirname, '../modules/musiq-widget-bridge/ios');
+const sharedSwiftSources = [
+  'MusiqAppGroupResolver.swift',
+  'MusiqNowPlayingSnapshot.swift',
+].map((fileName) => fs.readFileSync(path.join(sharedSwiftDirectory, fileName), 'utf8')).join('\n');
 
 const nativeWidgetSource = `import WidgetKit
 import SwiftUI
 import UIKit
 import Foundation
 
-${appGroupResolverSource}
+${sharedSwiftSources}
 
 private let musiqTimelineKey = "__expo_widgets_MusiqNowPlaying_timeline"
+private let musiqSnapshotFileName = "now-playing.json"
+private let musiqWidgetDirectoryName = "MusiqNowPlaying"
 
 struct MusiqNowPlayingEntry: TimelineEntry {
   let date: Date
@@ -189,6 +29,18 @@ struct MusiqNowPlayingEntry: TimelineEntry {
   let isDark: Bool
   let currentTime: Double
   let durationSeconds: Double
+
+  init(snapshot: MusiqNowPlayingSnapshot) {
+    date = snapshot.date
+    trackId = snapshot.trackId
+    title = snapshot.title
+    artist = snapshot.artist
+    artworkUri = snapshot.artworkUri
+    isPlaying = snapshot.isPlaying
+    isDark = snapshot.isDark
+    currentTime = snapshot.currentTime
+    durationSeconds = snapshot.durationSeconds
+  }
 }
 
 struct MusiqNowPlayingProvider: TimelineProvider {
@@ -216,41 +68,35 @@ struct MusiqNowPlayingProvider: TimelineProvider {
   }
 
   private func loadEntry() -> MusiqNowPlayingEntry? {
+    guard let containerURL = MusiqAppGroupResolver.sharedContainerURL() else { return nil }
+
+    let snapshotURL = containerURL
+      .appendingPathComponent(musiqWidgetDirectoryName, isDirectory: true)
+      .appendingPathComponent(musiqSnapshotFileName, isDirectory: false)
+    if let data = try? Data(contentsOf: snapshotURL),
+       let snapshot = try? JSONDecoder().decode(MusiqNowPlayingSnapshot.self, from: data) {
+      return MusiqNowPlayingEntry(snapshot: snapshot)
+    }
+
+    // Read an existing Expo Widgets timeline once as a migration fallback.
     guard
-      let appGroupIdentifier = MusiqSignedAppGroupResolver.resolve(
+      let groupIdentifier = MusiqAppGroupResolver.resolve(
         configuredIdentifier: Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String
       ),
-      let defaults = UserDefaults(suiteName: appGroupIdentifier),
+      let defaults = UserDefaults(suiteName: groupIdentifier),
       let records = defaults.array(forKey: musiqTimelineKey) as? [[String: Any]],
       let record = records.max(by: { timestamp($0) < timestamp($1) }),
-      let props = record["props"] as? [String: Any]
+      let props = record["props"] as? [String: Any],
+      let snapshot = try? MusiqNowPlayingSnapshot(props: props)
     else {
       return nil
     }
-
-    let timestampValue = timestamp(record)
-    return MusiqNowPlayingEntry(
-      date: Date(timeIntervalSince1970: Double(timestampValue) / 1000),
-      trackId: props["trackId"] as? String ?? "",
-      title: props["title"] as? String ?? "Unknown Track",
-      artist: props["artist"] as? String ?? "Unknown Artist",
-      artworkUri: props["artworkUri"] as? String ?? "",
-      isPlaying: props["isPlaying"] as? Bool ?? false,
-      isDark: props["isDark"] as? Bool ?? true,
-      currentTime: number(props["currentTime"]),
-      durationSeconds: number(props["durationSeconds"])
-    )
+    return MusiqNowPlayingEntry(snapshot: snapshot)
   }
 
   private func timestamp(_ record: [String: Any]) -> Int {
     if let value = record["timestamp"] as? Int { return value }
     if let value = record["timestamp"] as? NSNumber { return value.intValue }
-    return 0
-  }
-
-  private func number(_ value: Any?) -> Double {
-    if let value = value as? Double { return value }
-    if let value = value as? NSNumber { return value.doubleValue }
     return 0
   }
 }
@@ -304,10 +150,9 @@ struct MusiqNowPlayingView: View {
 
   var body: some View {
     if #available(iOS 17.0, *) {
-      content
-        .containerBackground(for: .widget) {
-          widgetBackground
-        }
+      content.containerBackground(for: .widget) {
+        widgetBackground
+      }
     } else {
       content.background(widgetBackground)
     }
@@ -410,17 +255,30 @@ struct MusiqNowPlayingView: View {
   }
 }
 
+private func makeMusiqNowPlayingConfiguration() -> some WidgetConfiguration {
+  StaticConfiguration(kind: "MusiqNowPlaying", provider: MusiqNowPlayingProvider()) { entry in
+    MusiqNowPlayingView(entry: entry)
+  }
+  .configurationDisplayName("Musiqapp")
+  .description("See and play the track currently on Musiqapp.")
+  .supportedFamilies([.systemMedium])
+}
+
 struct MusiqNowPlaying: Widget {
   let name = "MusiqNowPlaying"
 
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: name, provider: MusiqNowPlayingProvider()) { entry in
-      MusiqNowPlayingView(entry: entry)
-    }
-    .configurationDisplayName("Musiqapp")
-    .description("See and play the track currently on Musiqapp.")
-    .supportedFamilies([.systemMedium])
-    .contentMarginsDisabled()
+    makeMusiqNowPlayingConfiguration()
+  }
+}
+
+@available(iOS 17.0, *)
+struct MusiqNowPlayingModern: Widget {
+  let name = "MusiqNowPlaying"
+
+  var body: some WidgetConfiguration {
+    makeMusiqNowPlayingConfiguration()
+      .contentMarginsDisabled()
   }
 }
 `;
@@ -429,46 +287,37 @@ module.exports = function withMusiqNativeWidget(config) {
   return withDangerousMod(config, [
     'ios',
     (config) => {
-      const projectRoot = path.resolve(config.modRequest.platformProjectRoot, '..');
-      const storagePath = path.join(projectRoot, 'node_modules', 'expo-widgets', 'ios', 'WidgetsStorage.swift');
-      if (!fs.existsSync(storagePath)) {
-        throw new Error('expo-widgets WidgetsStorage.swift was not found; the widget app group cannot be resolved at runtime.');
-      }
-
-      let storageSource = fs.readFileSync(storagePath, 'utf8');
-      const resolverMarker = 'private enum MusiqSignedAppGroupResolver {';
-      const storageDeclaration = 'public enum WidgetsStorage {';
-      const staticGroupDeclaration = 'public static var appGroupIdentifier: String? = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String';
-      const resolvedGroupDeclaration = 'public static var appGroupIdentifier: String? = MusiqSignedAppGroupResolver.resolve(configuredIdentifier: Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String)';
-
-      if (!storageSource.includes(resolverMarker)) {
-        if (!storageSource.includes(storageDeclaration)) {
-          throw new Error('expo-widgets WidgetsStorage.swift changed unexpectedly; refusing to apply an unsafe app-group patch.');
-        }
-        storageSource = storageSource.replace(storageDeclaration, `${appGroupResolverSource}\n\n${storageDeclaration}`);
-      }
-
-      if (storageSource.includes(staticGroupDeclaration)) {
-        storageSource = storageSource.replace(staticGroupDeclaration, resolvedGroupDeclaration);
-      } else if (!storageSource.includes(resolvedGroupDeclaration)) {
-        throw new Error('expo-widgets app-group declaration changed unexpectedly; refusing to apply an unsafe patch.');
-      }
-      if (!storageSource.startsWith('import Foundation')) {
-        storageSource = `import Foundation\n${storageSource}`;
-      }
-      fs.writeFileSync(storagePath, storageSource);
-
       const widgetPath = path.join(
         config.modRequest.platformProjectRoot,
         'ExpoWidgetsTarget',
         'MusiqNowPlaying.swift'
       );
 
-      if (!fs.existsSync(path.dirname(widgetPath))) {
+      if (!fs.existsSync(widgetPath)) {
         throw new Error('ExpoWidgetsTarget was not generated before withMusiqNativeWidget ran.');
       }
 
       fs.writeFileSync(widgetPath, nativeWidgetSource);
+
+      const bundlePath = path.join(config.modRequest.platformProjectRoot, 'ExpoWidgetsTarget', 'index.swift');
+      if (!fs.existsSync(bundlePath)) {
+        throw new Error('ExpoWidgetsTarget/index.swift was not generated before withMusiqNativeWidget ran.');
+      }
+
+      const bundleSource = fs.readFileSync(bundlePath, 'utf8');
+      const widgetReference = 'MusiqNowPlaying()';
+      const widgetReferenceCount = bundleSource.split(widgetReference).length - 1;
+      if (widgetReferenceCount !== 1) {
+        throw new Error(`Expected one MusiqNowPlaying registration in ExpoWidgetsTarget/index.swift; found ${widgetReferenceCount}.`);
+      }
+
+      fs.writeFileSync(
+        bundlePath,
+        bundleSource.replace(
+          widgetReference,
+          'if #available(iOS 17.0, *) {\n      MusiqNowPlayingModern()\n    } else {\n      MusiqNowPlaying()\n    }'
+        )
+      );
       return config;
     },
   ]);

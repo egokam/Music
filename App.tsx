@@ -1225,19 +1225,17 @@ function AppContent() {
 
   useEffect(() => {
     if (!activeTrack) return;
-    const publishWidgetState = () => {
-      void NowPlayingWidgetService.update(
-        activeTrack,
-        playerPlayingRef.current,
-        playerCurrentTimeRef.current,
-        playerDurationRef.current,
-      ).catch(() => undefined);
-    };
-
-    publishWidgetState();
-    if (!playerIsPlaying) return;
-    const progressTimer = setInterval(publishWidgetState, 2000);
-    return () => clearInterval(progressTimer);
+    // WidgetKit reloads are budgeted by iOS. This widget has no progress UI,
+    // so publish only on track, playback, or appearance changes instead of
+    // requesting a timeline reload every two seconds while music is playing.
+    void NowPlayingWidgetService.update(
+      activeTrack,
+      playerPlayingRef.current,
+      playerCurrentTimeRef.current,
+      playerDurationRef.current,
+    ).catch((error) => {
+      console.warn('[NowPlayingWidget] Could not publish playback state:', error);
+    });
   }, [activeTrack, isDark, playerIsPlaying]);
 
   const loadMoreAudiusMixTracks = useCallback(async (mixId: string) => {
