@@ -18,7 +18,11 @@ const appGroupResolverSource = String.raw`private enum MusiqSignedAppGroupResolv
     }
 
     return signedGroups
-      .filter { $0.hasPrefix(configuredIdentifier + ".") }
+      // SideStore and other free-signing tools may add a team-specific prefix
+      // to an App Group identifier when they re-sign the app and extension.
+      // Match the configured group anywhere in the signed value so both
+      // targets still resolve the same shared container.
+      .filter { $0.contains(configuredIdentifier) }
       .min { $0.count < $1.count }
   }
 
