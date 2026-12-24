@@ -14,6 +14,9 @@ let widgetHandle: WidgetHandle | null = null;
 let widgetDirectory = '';
 let updateGeneration = 0;
 let sessionTrackId: string | null = null;
+let widgetIsDark = true;
+let lastPublishedTrack: Track | null = null;
+let lastPublishedState = { isPlaying: false, currentTime: 0, durationSeconds: 0 };
 
 const safeFileName = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -144,6 +147,7 @@ const publishTrack = async (
     artist: track.artist,
     artworkUri,
     isPlaying,
+    isDark: widgetIsDark,
     currentTime: Number.isFinite(currentTime) ? Math.max(currentTime, 0) : 0,
     durationSeconds: Number.isFinite(durationSeconds) ? Math.max(durationSeconds, 0) : 0,
   });
@@ -166,6 +170,12 @@ export const NowPlayingWidgetService = {
 
     const selectedTrack = candidates[Math.floor(Math.random() * candidates.length)];
     sessionTrackId = selectedTrack.id;
+    lastPublishedTrack = selectedTrack;
+    lastPublishedState = {
+      isPlaying: false,
+      currentTime: 0,
+      durationSeconds: getDurationSeconds(selectedTrack),
+    };
     try {
       saveTrack(selectedTrack);
     } catch {
@@ -178,6 +188,8 @@ export const NowPlayingWidgetService = {
 
   async update(track: Track, isPlaying: boolean, currentTime = 0, durationSeconds = getDurationSeconds(track)) {
     sessionTrackId = track.id;
+    lastPublishedTrack = track;
+    lastPublishedState = { isPlaying, currentTime, durationSeconds };
     try {
       saveTrack(track);
     } catch {
@@ -186,6 +198,21 @@ export const NowPlayingWidgetService = {
 
     const generation = ++updateGeneration;
     await publishTrack(track, isPlaying, generation, currentTime, durationSeconds);
+  },
+
+  setAppearance(isDark: boolean) {
+    if (widgetIsDark === isDark) return;
+    widgetIsDark = isDark;
+    if (!lastPublishedTrack) return;
+
+    const generation = ++updateGeneration;
+    void publishTrack(
+      lastPublishedTrack,
+      lastPublishedState.isPlaying,
+      generation,
+      lastPublishedState.currentTime,
+      lastPublishedState.durationSeconds,
+    ).catch(() => undefined);
   },
 
   async getSavedTrack(): Promise<Track | null> {

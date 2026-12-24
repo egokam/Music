@@ -24,6 +24,7 @@ export type NowPlayingWidgetProps = {
   artist: string;
   artworkUri: string;
   isPlaying: boolean;
+  isDark: boolean;
   currentTime: number;
   durationSeconds: number;
 };

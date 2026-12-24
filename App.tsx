@@ -234,15 +234,40 @@ const getNativePlaylistLoopMode = (
   return repeatMode === 'all' && nativeQueueMatches ? 'all' : 'none';
 };
 
-const getWidgetLaunchTrackId = (url: string) => {
-  const prefix = 'musiqapp://widget/play?trackId=';
+type WidgetLaunchAction = 'play' | 'toggle' | 'next' | 'previous';
+type WidgetLaunchRequest = {
+  action: WidgetLaunchAction;
+  trackId: string | null;
+  sequence: number;
+};
+
+const getWidgetLaunchRequest = (url: string): Omit<WidgetLaunchRequest, 'sequence'> | null => {
+  const prefix = 'musiqapp://widget/';
   if (!url.startsWith(prefix)) return null;
-  const encodedTrackId = url.slice(prefix.length).split('&')[0];
-  try {
-    return decodeURIComponent(encodedTrackId) || null;
-  } catch {
+
+  const [route, query = ''] = url.slice(prefix.length).split('?', 2);
+  const getQueryValue = (key: string) => {
+    for (const pair of query.split('&')) {
+      const separator = pair.indexOf('=');
+      const rawKey = separator < 0 ? pair : pair.slice(0, separator);
+      if (rawKey !== key) continue;
+      const rawValue = separator < 0 ? '' : pair.slice(separator + 1);
+      try {
+        return decodeURIComponent(rawValue.replace(/\+/g, ' '));
+      } catch {
+        return null;
+      }
+    }
     return null;
-  }
+  };
+
+  const trackId = getQueryValue('trackId');
+  if (route === 'play' && trackId) return { action: 'play', trackId };
+  if (route !== 'action') return null;
+
+  const action = getQueryValue('action');
+  if (action !== 'toggle' && action !== 'next' && action !== 'previous') return null;
+  return { action, trackId };
 };
 
 const PlayerStatusBridge = ({
@@ -365,7 +390,8 @@ function AppContent() {
   const playerChromeHideProgress = useState(
     () => new Animated.Value(isLibraryChromeHidden ? 1 : 0),
   )[0];
-  const [widgetLaunchTrackId, setWidgetLaunchTrackId] = useState<string | null>(null);
+  const [widgetLaunchRequest, setWidgetLaunchRequest] = useState<WidgetLaunchRequest | null>(null);
+  const widgetLaunchSequenceRef = useRef(0);
   const [playbackQueue, setPlaybackQueue] = useState<Track[]>([]);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
@@ -635,8 +661,10 @@ function AppContent() {
   useEffect(() => {
     let mounted = true;
     const handleURL = (url: string) => {
-      const trackId = getWidgetLaunchTrackId(url);
-      if (trackId) setWidgetLaunchTrackId(trackId);
+      const request = getWidgetLaunchRequest(url);
+      if (!request) return;
+      widgetLaunchSequenceRef.current += 1;
+      setWidgetLaunchRequest({ ...request, sequence: widgetLaunchSequenceRef.current });
     };
     const subscription = Linking.addEventListener('url', ({ url }) => handleURL(url));
     void Linking.getInitialURL().then((url) => {
@@ -806,6 +834,10 @@ function AppContent() {
       console.warn('[NowPlayingWidget] Initialization failed:', error);
     });
   }, []);
+
+  useEffect(() => {
+    NowPlayingWidgetService.setAppearance(isDark);
+  }, [isDark]);
 
   useEffect(() => {
     for (const key of [
@@ -1206,7 +1238,7 @@ function AppContent() {
     if (!playerIsPlaying) return;
     const progressTimer = setInterval(publishWidgetState, 2000);
     return () => clearInterval(progressTimer);
-  }, [activeTrack, playerIsPlaying]);
+  }, [activeTrack, isDark, playerIsPlaying]);
 
   const loadMoreAudiusMixTracks = useCallback(async (mixId: string) => {
     if (!AUDIO_MIXES.some((mix) => mix.id === mixId) || loadingAudiusMixPages.current.has(mixId)) return;
@@ -1263,33 +1295,6 @@ function AppContent() {
     if (playerPlayingRef.current) player.pause();
     else player.play();
   }, [player]);
-
-  useEffect(() => {
-    if (!widgetLaunchTrackId || apiInitializing) return;
-    let cancelled = false;
-
-    const playWidgetTrack = async () => {
-      const selectedTrack = tracksRef.current.find((track) => track.id === widgetLaunchTrackId)
-        ?? await NowPlayingWidgetService.getSavedTrack();
-      if (cancelled || !selectedTrack || selectedTrack.id !== widgetLaunchTrackId) return;
-
-      setWidgetLaunchTrackId(null);
-      if (activeTrackRef.current?.id === selectedTrack.id) {
-        togglePlayback();
-        return;
-      }
-
-      const nextQueue = tracksRef.current.some((track) => track.id === selectedTrack.id)
-        ? tracksRef.current
-        : [selectedTrack];
-      playTrack(selectedTrack, nextQueue);
-    };
-
-    void playWidgetTrack().catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [apiInitializing, playTrack, togglePlayback, tracks, widgetLaunchTrackId]);
 
   const openPlayer = useCallback(() => {
     setPlayerVisible(true);
@@ -1501,6 +1506,80 @@ function AppContent() {
       if (!navigateNativeQueueToTrack(previousTrack, 'previous', true)) playSelectedTrack(previousTrack, currentQueue);
     }
   }, [navigateNativeQueueToTrack, playSelectedTrack, player]);
+
+  // Widget actions reuse the app's existing playback callbacks, which mutate the native playlist.
+  // eslint-disable-next-line react-hooks/immutability
+  useEffect(() => {
+    const request = widgetLaunchRequest;
+    if (!request || apiInitializing) return;
+    let cancelled = false;
+
+    const clearRequest = () => {
+      setWidgetLaunchRequest((current) => (
+        current?.sequence === request.sequence ? null : current
+      ));
+    };
+
+    const handleWidgetAction = async () => {
+      const active = activeTrackRef.current;
+      const findWidgetTrack = async (trackId: string | null) => {
+        if (!trackId) return null;
+        const libraryTrack = tracksRef.current.find((track) => track.id === trackId);
+        if (libraryTrack) return libraryTrack;
+        const savedTrack = await NowPlayingWidgetService.getSavedTrack();
+        return savedTrack?.id === trackId ? savedTrack : null;
+      };
+
+      if (request.action === 'next' || request.action === 'previous') {
+        if (active) {
+          if (request.action === 'next') skipNext();
+          else skipPrevious();
+          clearRequest();
+          return;
+        }
+
+        const anchorTrack = await findWidgetTrack(request.trackId);
+        if (cancelled) return;
+        if (anchorTrack) {
+          const queue = queueRef.current.length > 0 ? [...queueRef.current] : [...tracksRef.current];
+          let anchorIndex = queue.findIndex((track) => track.id === anchorTrack.id);
+          if (anchorIndex < 0) {
+            queue.push(anchorTrack);
+            anchorIndex = queue.length - 1;
+          }
+          const direction = request.action === 'next' ? 1 : -1;
+          const targetIndex = queue.length > 1
+            ? (anchorIndex + direction + queue.length) % queue.length
+            : anchorIndex;
+          playTrack(queue[targetIndex], queue);
+        }
+        clearRequest();
+        return;
+      }
+
+      const selectedTrack = await findWidgetTrack(request.trackId);
+      if (cancelled) return;
+
+      if (selectedTrack && activeTrackRef.current?.id === selectedTrack.id) {
+        togglePlayback();
+      } else if (selectedTrack) {
+        const queue = tracksRef.current.some((track) => track.id === selectedTrack.id)
+          ? tracksRef.current
+          : [selectedTrack, ...tracksRef.current];
+        playTrack(selectedTrack, queue);
+      } else if (request.action === 'toggle' && activeTrackRef.current) {
+        togglePlayback();
+      }
+      clearRequest();
+    };
+
+    void handleWidgetAction().catch(() => {
+      clearRequest();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiInitializing, playTrack, skipNext, skipPrevious, togglePlayback, tracks, widgetLaunchRequest]);
 
   const seekTo = useCallback((seconds: number) => {
     void player.seekTo(Math.max(0, seconds));

@@ -21,6 +21,7 @@ import {
   Section as NativeMenuSection,
 } from '@expo/ui/swift-ui';
 import { disabled } from '@expo/ui/swift-ui/modifiers';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { GlassSurface } from '../../../glass';
 import type { PlaylistSummary, Track } from '../../types';
@@ -585,9 +586,30 @@ export const TrackActionsSheet = ({
       });
       if (result.canceled) return;
       const asset = result.assets[0];
-      if (asset) setArtworkSelection({ uri: asset.uri, ...(asset.mimeType ? { mimeType: asset.mimeType } : {}) });
+      if (!asset) return;
+
+      const manipulator = ImageManipulator.manipulate(asset.uri, {
+        maxWidth: 2048,
+        maxHeight: 2048,
+      });
+      let renderedImage: Awaited<ReturnType<typeof manipulator.renderAsync>> | undefined;
+      try {
+        // The picker already crops to a square. Keep smaller source covers at
+        // their native resolution while capping large photos at 640 px, then
+        // store/embed a compact JPEG.
+        manipulator.resize({ width: Math.min(640, Math.max(1, asset.width || 640)) });
+        renderedImage = await manipulator.renderAsync();
+        const optimizedArtwork = await renderedImage.saveAsync({
+          format: SaveFormat.JPEG,
+          compress: 0.84,
+        });
+        setArtworkSelection({ uri: optimizedArtwork.uri, mimeType: 'image/jpeg' });
+      } finally {
+        renderedImage?.release();
+        manipulator.release();
+      }
     } catch (error) {
-      showError(error, 'Could not open Photos');
+      showError(error, 'Could not prepare artwork');
     } finally {
       setChoosingArtwork(false);
     }

@@ -2,11 +2,177 @@ const fs = require('fs');
 const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
+const appGroupResolverSource = String.raw`private enum MusiqSignedAppGroupResolver {
+  private static let applicationGroupsEntitlement = "com.apple.security.application-groups"
+  private static let codeSignatureLoadCommand: UInt32 = 0x1d
+  private static let embeddedSignatureMagic: UInt32 = 0xfade0cc0
+  private static let entitlementsSlot: UInt32 = 5
+  private static let embeddedEntitlementsMagic: UInt32 = 0xfade7171
+
+  static func resolve(configuredIdentifier: String?) -> String? {
+    guard let configuredIdentifier, !configuredIdentifier.isEmpty else { return nil }
+    guard let signedGroups = readSignedApplicationGroups() else { return nil }
+
+    if signedGroups.contains(configuredIdentifier) {
+      return configuredIdentifier
+    }
+
+    return signedGroups
+      .filter { $0.hasPrefix(configuredIdentifier + ".") }
+      .min { $0.count < $1.count }
+  }
+
+  private static func readSignedApplicationGroups() -> [String]? {
+    guard
+      let executableURL = Bundle.main.executableURL,
+      let file = try? FileHandle(forReadingFrom: executableURL)
+    else {
+      return nil
+    }
+    defer { try? file.close() }
+
+    guard let header = read(file, at: 0, count: 32) else { return nil }
+    guard
+      let littleMagic = uint32(header, at: 0, littleEndian: true),
+      let bigMagic = uint32(header, at: 0, littleEndian: false)
+    else {
+      return nil
+    }
+    let magic: UInt32
+    let littleEndian: Bool
+    if littleMagic == 0xfeedfacf || littleMagic == 0xfeedface {
+      magic = littleMagic
+      littleEndian = true
+    } else if bigMagic == 0xfeedfacf || bigMagic == 0xfeedface {
+      magic = bigMagic
+      littleEndian = false
+    } else {
+      return nil
+    }
+
+    let is64Bit = magic == 0xfeedfacf
+    let headerSize = is64Bit ? 32 : 28
+    guard let commandCountValue = uint32(header, at: 16, littleEndian: littleEndian) else {
+      return nil
+    }
+    let commandCount = min(Int(commandCountValue), 4096)
+    var commandOffset = headerSize
+
+    for _ in 0..<commandCount {
+      guard
+        let commandHeader = read(file, at: commandOffset, count: 8),
+        let command = uint32(commandHeader, at: 0, littleEndian: littleEndian),
+        let commandSizeValue = uint32(commandHeader, at: 4, littleEndian: littleEndian)
+      else {
+        return nil
+      }
+      let commandSize = Int(commandSizeValue)
+      guard commandSize >= 8, commandOffset <= Int.max - commandSize else { return nil }
+
+      if command == codeSignatureLoadCommand {
+        guard
+          commandSize >= 16,
+          let signatureCommand = read(file, at: commandOffset, count: 16),
+          let signatureOffsetValue = uint32(signatureCommand, at: 8, littleEndian: littleEndian),
+          let signatureSizeValue = uint32(signatureCommand, at: 12, littleEndian: littleEndian)
+        else {
+          return nil
+        }
+        let signatureOffset = Int(signatureOffsetValue)
+        let signatureSize = Int(signatureSizeValue)
+        guard signatureSize > 0, signatureSize <= 64 * 1024 * 1024,
+              let signature = read(file, at: signatureOffset, count: signatureSize)
+        else {
+          return nil
+        }
+        return applicationGroups(in: signature)
+      }
+
+      commandOffset += commandSize
+    }
+
+    return nil
+  }
+
+  private static func applicationGroups(in signature: Data) -> [String]? {
+    guard
+      let signatureMagic = uint32(signature, at: 0, littleEndian: false),
+      signatureMagic == embeddedSignatureMagic,
+      let signatureLengthValue = uint32(signature, at: 4, littleEndian: false),
+      let slotCountValue = uint32(signature, at: 8, littleEndian: false)
+    else {
+      return nil
+    }
+    let signatureLength = Int(signatureLengthValue)
+    let slotCount = min(Int(slotCountValue), 4096)
+    guard signatureLength >= 12, signatureLength <= signature.count,
+          12 + slotCount * 8 <= signatureLength
+    else {
+      return nil
+    }
+
+    for slotIndex in 0..<slotCount {
+      let indexOffset = 12 + slotIndex * 8
+      guard
+        let slotType = uint32(signature, at: indexOffset, littleEndian: false),
+        let blobOffsetValue = uint32(signature, at: indexOffset + 4, littleEndian: false)
+      else {
+        return nil
+      }
+      guard slotType == entitlementsSlot else { continue }
+
+      let blobOffset = Int(blobOffsetValue)
+      guard
+        let blobMagic = uint32(signature, at: blobOffset, littleEndian: false),
+        blobMagic == embeddedEntitlementsMagic,
+        let blobLengthValue = uint32(signature, at: blobOffset + 4, littleEndian: false)
+      else {
+        return nil
+      }
+      let blobLength = Int(blobLengthValue)
+      guard blobLength >= 8, blobOffset <= signatureLength - blobLength else { return nil }
+
+      let plistData = signature.subdata(in: (blobOffset + 8)..<(blobOffset + blobLength))
+      guard
+        let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil),
+        let entitlements = plist as? [String: Any]
+      else {
+        return nil
+      }
+      return entitlements[applicationGroupsEntitlement] as? [String] ?? []
+    }
+
+    return []
+  }
+
+  private static func read(_ file: FileHandle, at offset: Int, count: Int) -> Data? {
+    guard offset >= 0, count >= 0 else { return nil }
+    do {
+      try file.seek(toOffset: UInt64(offset))
+      guard let data = try file.read(upToCount: count), data.count == count else { return nil }
+      return data
+    } catch {
+      return nil
+    }
+  }
+
+  private static func uint32(_ data: Data, at offset: Int, littleEndian: Bool) -> UInt32? {
+    guard offset >= 0, offset <= data.count - 4 else { return nil }
+    let bytes = (0..<4).map { UInt32(data[offset + $0]) }
+    if littleEndian {
+      return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24)
+    }
+    return (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]
+  }
+}`;
+
 const nativeWidgetSource = `import WidgetKit
 import SwiftUI
 import UIKit
+import Foundation
 
-private let musiqAppGroup = "group.site.egokam.musiqapp"
+${appGroupResolverSource}
+
 private let musiqTimelineKey = "__expo_widgets_MusiqNowPlaying_timeline"
 
 struct MusiqNowPlayingEntry: TimelineEntry {
@@ -16,6 +182,7 @@ struct MusiqNowPlayingEntry: TimelineEntry {
   let artist: String
   let artworkUri: String
   let isPlaying: Bool
+  let isDark: Bool
   let currentTime: Double
   let durationSeconds: Double
 }
@@ -29,6 +196,7 @@ struct MusiqNowPlayingProvider: TimelineProvider {
       artist: "",
       artworkUri: "",
       isPlaying: false,
+      isDark: true,
       currentTime: 0,
       durationSeconds: 0
     )
@@ -45,7 +213,10 @@ struct MusiqNowPlayingProvider: TimelineProvider {
 
   private func loadEntry() -> MusiqNowPlayingEntry? {
     guard
-      let defaults = UserDefaults(suiteName: musiqAppGroup),
+      let appGroupIdentifier = MusiqSignedAppGroupResolver.resolve(
+        configuredIdentifier: Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String
+      ),
+      let defaults = UserDefaults(suiteName: appGroupIdentifier),
       let records = defaults.array(forKey: musiqTimelineKey) as? [[String: Any]],
       let record = records.max(by: { timestamp($0) < timestamp($1) }),
       let props = record["props"] as? [String: Any]
@@ -61,6 +232,7 @@ struct MusiqNowPlayingProvider: TimelineProvider {
       artist: props["artist"] as? String ?? "Unknown Artist",
       artworkUri: props["artworkUri"] as? String ?? "",
       isPlaying: props["isPlaying"] as? Bool ?? false,
+      isDark: props["isDark"] as? Bool ?? true,
       currentTime: number(props["currentTime"]),
       durationSeconds: number(props["durationSeconds"])
     )
@@ -88,142 +260,128 @@ struct MusiqNowPlayingView: View {
   }
 
   private var launchURL: URL? {
-    guard !entry.trackId.isEmpty,
-          let encoded = entry.trackId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-    else { return URL(string: "musiqapp://widget") }
-    return URL(string: "musiqapp://widget/play?trackId=\\(encoded)")
+    guard !entry.trackId.isEmpty else { return URL(string: "musiqapp://widget") }
+    var components = URLComponents()
+    components.scheme = "musiqapp"
+    components.host = "widget"
+    components.path = "/play"
+    components.queryItems = [URLQueryItem(name: "trackId", value: entry.trackId)]
+    return components.url
   }
 
-  private var duration: Double {
-    guard entry.durationSeconds.isFinite, entry.durationSeconds > 0 else { return 0 }
-    return entry.durationSeconds
+  private func actionURL(_ action: String) -> URL {
+    var components = URLComponents()
+    components.scheme = "musiqapp"
+    components.host = "widget"
+    components.path = "/action"
+    components.queryItems = [
+      URLQueryItem(name: "action", value: action),
+      URLQueryItem(name: "trackId", value: entry.trackId),
+    ]
+    return components.url ?? URL(string: "musiqapp://widget")!
   }
 
-  private var elapsed: Double {
-    let base = entry.currentTime.isFinite ? max(entry.currentTime, 0) : 0
-    let liveAdvance = entry.isPlaying ? max(Date().timeIntervalSince(entry.date), 0) : 0
-    return min(base + liveAdvance, duration > 0 ? duration : base)
+  private var foreground: Color {
+    entry.isDark
+      ? Color(red: 0.97, green: 0.95, blue: 0.95)
+      : Color(red: 0.14, green: 0.12, blue: 0.13)
   }
 
-  private var progress: Double {
-    guard duration > 0 else { return 0 }
-    return min(max(elapsed / duration, 0), 1)
+  private var secondaryForeground: Color {
+    foreground.opacity(entry.isDark ? 0.72 : 0.68)
   }
 
-  private var remaining: Double {
-    guard duration > 0 else { return 0 }
-    return max(duration - elapsed, 0)
-  }
-
-  private func timeLabel(_ value: Double) -> String {
-    let totalSeconds = max(Int(value.rounded(.down)), 0)
-    return String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60)
+  private var widgetBackground: LinearGradient {
+    let colors = entry.isDark
+      ? [Color(red: 0.22, green: 0.17, blue: 0.21), Color(red: 0.12, green: 0.12, blue: 0.15)]
+      : [Color(red: 0.98, green: 0.78, blue: 0.76), Color(red: 0.96, green: 0.66, blue: 0.68)]
+    return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
   }
 
   var body: some View {
     if #available(iOS 17.0, *) {
       content
         .containerBackground(for: .widget) {
-          Color(red: 0.13, green: 0.11, blue: 0.13)
+          widgetBackground
         }
     } else {
-      content.background(Color(red: 0.13, green: 0.11, blue: 0.13))
+      content.background(widgetBackground)
     }
   }
 
   private var content: some View {
     ZStack {
-      if let artwork {
-        Image(uiImage: artwork)
-          .resizable()
-          .scaledToFill()
-          .blur(radius: 30)
-          .scaleEffect(1.25)
-          .opacity(0.82)
-        LinearGradient(
-          colors: [Color.black.opacity(0.20), Color.black.opacity(0.58)],
-          startPoint: .topLeading,
-          endPoint: .bottomTrailing
-        )
-      } else {
-        Color(red: 0.13, green: 0.11, blue: 0.13)
-      }
+      widgetBackground
 
       if entry.trackId.isEmpty {
         VStack(spacing: 10) {
           Image(systemName: "music.note")
             .font(.system(size: 28, weight: .semibold))
-            .foregroundStyle(Color(red: 0.96, green: 0.25, blue: 0.37))
+            .foregroundStyle(foreground)
           Text("No Recently Played Music")
             .font(.headline.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(foreground)
             .lineLimit(1)
         }
       } else {
-        VStack(alignment: .leading, spacing: 0) {
-          HStack(spacing: 10) {
-            artworkView
+        HStack(spacing: 14) {
+          artworkView
 
-            VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: 0) {
+            HStack {
+              Spacer(minLength: 0)
+              Image(systemName: "music.note")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(secondaryForeground)
+            }
+
+            Spacer(minLength: 3)
+
+            VStack(alignment: .leading, spacing: 3) {
               Text(entry.title.isEmpty ? "Unknown Track" : entry.title)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(foreground)
                 .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .truncationMode(.tail)
 
               Text(entry.artist.isEmpty ? "Unknown Artist" : entry.artist)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white.opacity(0.78))
+                .foregroundStyle(secondaryForeground)
                 .lineLimit(1)
+                .truncationMode(.tail)
             }
 
-            Spacer(minLength: 4)
-            Image(systemName: "waveform")
-              .font(.system(size: 18, weight: .semibold))
-              .foregroundStyle(.white.opacity(0.72))
+            Spacer(minLength: 8)
+
+            HStack(spacing: 0) {
+              controlLink("backward.fill", action: "previous", label: "Previous track", size: 19)
+              Spacer(minLength: 14)
+              controlLink(entry.isPlaying ? "pause.fill" : "play.fill", action: "toggle", label: entry.isPlaying ? "Pause" : "Play", size: 23)
+              Spacer(minLength: 14)
+              controlLink("forward.fill", action: "next", label: "Next track", size: 19)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(foreground)
           }
-
-          Spacer(minLength: 8)
-
-          HStack(spacing: 7) {
-            Text(timeLabel(elapsed))
-              .font(.system(size: 11, weight: .medium, design: .rounded))
-              .foregroundStyle(.white.opacity(0.78))
-              .frame(width: 32, alignment: .leading)
-
-            ProgressView(value: progress, total: 1)
-              .tint(.white.opacity(0.86))
-
-            Text(duration > 0 ? "-\\(timeLabel(remaining))" : "-0:00")
-              .font(.system(size: 11, weight: .medium, design: .rounded))
-              .foregroundStyle(.white.opacity(0.78))
-              .frame(width: 38, alignment: .trailing)
-          }
-
-          Spacer(minLength: 5)
-
-          HStack {
-            Spacer()
-            Image(systemName: "backward.fill")
-              .font(.system(size: 19, weight: .semibold))
-            Spacer()
-            Image(systemName: entry.isPlaying ? "pause.fill" : "play.fill")
-              .font(.system(size: 24, weight: .bold))
-            Spacer()
-            Image(systemName: "forward.fill")
-              .font(.system(size: 19, weight: .semibold))
-            Spacer()
-            Image(systemName: "airplayaudio")
-              .font(.system(size: 19, weight: .semibold))
-              .foregroundStyle(.white.opacity(0.72))
-          }
-          .foregroundStyle(.white)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 13)
+        .padding(12)
       }
     }
     .widgetURL(launchURL)
-    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+  }
+
+  private func controlLink(_ symbol: String, action: String, label: String, size: CGFloat) -> some View {
+    Link(destination: actionURL(action)) {
+      Image(systemName: symbol)
+        .font(.system(size: size, weight: .semibold))
+        .foregroundStyle(foreground)
+        .frame(width: 34, height: 34)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(label)
   }
 
   @ViewBuilder
@@ -232,17 +390,18 @@ struct MusiqNowPlayingView: View {
       Image(uiImage: artwork)
         .resizable()
         .scaledToFill()
-        .frame(width: 58, height: 58)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(width: 132, height: 132)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
     } else {
       ZStack {
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .fill(Color(red: 0.23, green: 0.19, blue: 0.22))
+        RoundedRectangle(cornerRadius: 19, style: .continuous)
+          .fill(entry.isDark ? Color.white.opacity(0.10) : Color.white.opacity(0.33))
         Image(systemName: "music.note")
-          .font(.system(size: 22, weight: .medium))
-          .foregroundStyle(.white)
+          .font(.system(size: 34, weight: .medium))
+          .foregroundStyle(foreground)
       }
-      .frame(width: 58, height: 58)
+      .frame(width: 132, height: 132)
     }
   }
 }
@@ -266,6 +425,35 @@ module.exports = function withMusiqNativeWidget(config) {
   return withDangerousMod(config, [
     'ios',
     (config) => {
+      const projectRoot = path.resolve(config.modRequest.platformProjectRoot, '..');
+      const storagePath = path.join(projectRoot, 'node_modules', 'expo-widgets', 'ios', 'WidgetsStorage.swift');
+      if (!fs.existsSync(storagePath)) {
+        throw new Error('expo-widgets WidgetsStorage.swift was not found; the widget app group cannot be resolved at runtime.');
+      }
+
+      let storageSource = fs.readFileSync(storagePath, 'utf8');
+      const resolverMarker = 'private enum MusiqSignedAppGroupResolver {';
+      const storageDeclaration = 'public enum WidgetsStorage {';
+      const staticGroupDeclaration = 'public static var appGroupIdentifier: String? = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String';
+      const resolvedGroupDeclaration = 'public static var appGroupIdentifier: String? = MusiqSignedAppGroupResolver.resolve(configuredIdentifier: Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String)';
+
+      if (!storageSource.includes(resolverMarker)) {
+        if (!storageSource.includes(storageDeclaration)) {
+          throw new Error('expo-widgets WidgetsStorage.swift changed unexpectedly; refusing to apply an unsafe app-group patch.');
+        }
+        storageSource = storageSource.replace(storageDeclaration, `${appGroupResolverSource}\n\n${storageDeclaration}`);
+      }
+
+      if (storageSource.includes(staticGroupDeclaration)) {
+        storageSource = storageSource.replace(staticGroupDeclaration, resolvedGroupDeclaration);
+      } else if (!storageSource.includes(resolvedGroupDeclaration)) {
+        throw new Error('expo-widgets app-group declaration changed unexpectedly; refusing to apply an unsafe patch.');
+      }
+      if (!storageSource.startsWith('import Foundation')) {
+        storageSource = `import Foundation\n${storageSource}`;
+      }
+      fs.writeFileSync(storagePath, storageSource);
+
       const widgetPath = path.join(
         config.modRequest.platformProjectRoot,
         'ExpoWidgetsTarget',
