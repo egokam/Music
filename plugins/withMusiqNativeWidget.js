@@ -255,30 +255,17 @@ struct MusiqNowPlayingView: View {
   }
 }
 
-private func makeMusiqNowPlayingConfiguration() -> some WidgetConfiguration {
-  StaticConfiguration(kind: "MusiqNowPlaying", provider: MusiqNowPlayingProvider()) { entry in
-    MusiqNowPlayingView(entry: entry)
-  }
-  .configurationDisplayName("Musiqapp")
-  .description("See and play the track currently on Musiqapp.")
-  .supportedFamilies([.systemMedium])
-}
-
 struct MusiqNowPlaying: Widget {
   let name = "MusiqNowPlaying"
 
   var body: some WidgetConfiguration {
-    makeMusiqNowPlayingConfiguration()
-  }
-}
-
-@available(iOS 17.0, *)
-struct MusiqNowPlayingModern: Widget {
-  let name = "MusiqNowPlaying"
-
-  var body: some WidgetConfiguration {
-    makeMusiqNowPlayingConfiguration()
-      .contentMarginsDisabled()
+    StaticConfiguration(kind: name, provider: MusiqNowPlayingProvider()) { entry in
+      MusiqNowPlayingView(entry: entry)
+    }
+    .configurationDisplayName("Musiqapp")
+    .description("See and play the track currently on Musiqapp.")
+    .supportedFamilies([.systemMedium])
+    .contentMarginsDisabled()
   }
 }
 `;
@@ -298,26 +285,6 @@ module.exports = function withMusiqNativeWidget(config) {
       }
 
       fs.writeFileSync(widgetPath, nativeWidgetSource);
-
-      const bundlePath = path.join(config.modRequest.platformProjectRoot, 'ExpoWidgetsTarget', 'index.swift');
-      if (!fs.existsSync(bundlePath)) {
-        throw new Error('ExpoWidgetsTarget/index.swift was not generated before withMusiqNativeWidget ran.');
-      }
-
-      const bundleSource = fs.readFileSync(bundlePath, 'utf8');
-      const widgetReference = 'MusiqNowPlaying()';
-      const widgetReferenceCount = bundleSource.split(widgetReference).length - 1;
-      if (widgetReferenceCount !== 1) {
-        throw new Error(`Expected one MusiqNowPlaying registration in ExpoWidgetsTarget/index.swift; found ${widgetReferenceCount}.`);
-      }
-
-      fs.writeFileSync(
-        bundlePath,
-        bundleSource.replace(
-          widgetReference,
-          'if #available(iOS 17.0, *) {\n      MusiqNowPlayingModern()\n    } else {\n      MusiqNowPlaying()\n    }'
-        )
-      );
       return config;
     },
   ]);
