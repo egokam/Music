@@ -30,16 +30,40 @@ struct MusiqNowPlayingEntry: TimelineEntry {
   let currentTime: Double
   let durationSeconds: Double
 
+  init(
+    date: Date,
+    trackId: String,
+    title: String,
+    artist: String,
+    artworkUri: String,
+    isPlaying: Bool,
+    isDark: Bool,
+    currentTime: Double,
+    durationSeconds: Double
+  ) {
+    self.date = date
+    self.trackId = trackId
+    self.title = title
+    self.artist = artist
+    self.artworkUri = artworkUri
+    self.isPlaying = isPlaying
+    self.isDark = isDark
+    self.currentTime = currentTime
+    self.durationSeconds = durationSeconds
+  }
+
   init(snapshot: MusiqNowPlayingSnapshot) {
-    date = snapshot.date
-    trackId = snapshot.trackId
-    title = snapshot.title
-    artist = snapshot.artist
-    artworkUri = snapshot.artworkUri
-    isPlaying = snapshot.isPlaying
-    isDark = snapshot.isDark
-    currentTime = snapshot.currentTime
-    durationSeconds = snapshot.durationSeconds
+    self.init(
+      date: snapshot.date,
+      trackId: snapshot.trackId,
+      title: snapshot.title,
+      artist: snapshot.artist,
+      artworkUri: snapshot.artworkUri,
+      isPlaying: snapshot.isPlaying,
+      isDark: snapshot.isDark,
+      currentTime: snapshot.currentTime,
+      durationSeconds: snapshot.durationSeconds
+    )
   }
 }
 
