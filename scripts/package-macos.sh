@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the macOS app from a program already built, as a zip in dist/.
+# Makes a macOS app zip and drag-to-Applications disk image from a program already built.
 # Usage: bash scripts/package-macos.sh <program> <name>
 set -euo pipefail
 
@@ -41,4 +41,15 @@ PLIST
 # Signed without a certificate: Apple's processors refuse a program with no signature.
 codesign --force --deep --sign - "$APP"
 ditto -c -k --keepParent "$APP" "$ROOT/dist/apple-music-rust-$NAME.zip"
+
+IMAGE="$WORK/image"
+mkdir -p "$IMAGE"
+ditto "$APP" "$IMAGE/Apple Music Rust.app"
+ln -s /Applications "$IMAGE/Applications"
+hdiutil create \
+  -volname "Apple Music Rust" \
+  -srcfolder "$IMAGE" \
+  -ov \
+  -format UDZO \
+  "$ROOT/dist/apple-music-rust-$NAME.dmg"
 ls -l "$ROOT/dist"

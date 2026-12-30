@@ -3,7 +3,7 @@
 //! The app asks for the latest release and, when it is newer than itself, offers to
 //! install it now or later. On Windows the program replaces its own file: the new
 //! one is downloaded beside it, checked against the digest GitHub gives, and put in
-//! its place. Elsewhere the page of the release is opened.
+//! its place. Elsewhere the matching installer download is opened.
 //!
 //! Only the program file is touched. Settings, database, session and downloads are
 //! in other folders and stay as they are.
@@ -44,6 +44,8 @@ pub struct Release {
     pub version: String,
     /// Its page on GitHub.
     pub page: String,
+    /// The package for this OS, architecture, and install format, when available.
+    download_url: Option<String>,
     /// The program for this computer, when it can replace itself.
     asset: Option<Asset>,
 }
@@ -126,11 +128,85 @@ fn version_parts(text: &str) -> Option<[u64; 3]> {
     numbers.next().is_none().then_some(out)
 }
 
-/// The name of the program in a release, for the computers that can replace it.
+/// The release asset that matches this OS, architecture, and install format.
 fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
     match (os, arch) {
         ("windows", "x86_64") => Some("apple-music-rust-windows-x64.exe"),
         ("windows", "aarch64") => Some("apple-music-rust-windows-arm64.exe"),
+        ("macos", "x86_64") => Some("apple-music-rust-macos-x64.dmg"),
+        ("macos", "aarch64") => Some("apple-music-rust-macos-arm64.dmg"),
+        ("linux", "x86_64") => linux_asset_name("x64"),
+        ("linux", "aarch64") => linux_asset_name("arm64"),
+        _ => None,
+    }
+}
+
+/// Linux releases offer packages by distro family and install type. A portable
+/// binary outside a system install uses the tarball as its matching download.
+fn linux_asset_name(arch: &str) -> Option<&'static str> {
+    if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
+        return match arch {
+            "x64" => Some("apple-music-rust-linux-x64.flatpak"),
+            "arm64" => Some("apple-music-rust-linux-arm64.flatpak"),
+            _ => None,
+        };
+    }
+    if std::env::var_os("APPIMAGE").is_some() {
+        return match arch {
+            "x64" => Some("apple-music-rust-linux-x64.AppImage"),
+            "arm64" => Some("apple-music-rust-linux-arm64.AppImage"),
+            _ => None,
+        };
+    }
+
+    let system_install = std::env::current_exe().is_ok_and(|path| {
+        path.starts_with("/usr/bin")
+            || path.starts_with("/usr/local/bin")
+            || path.starts_with("/opt")
+    });
+    if !system_install {
+        return match arch {
+            "x64" => Some("apple-music-rust-linux-x64.tar.gz"),
+            "arm64" => Some("apple-music-rust-linux-arm64.tar.gz"),
+            _ => None,
+        };
+    }
+
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let mut ids = Vec::new();
+    for line in release.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key == "ID" || key == "ID_LIKE" {
+            ids.extend(
+                value
+                    .trim_matches(|character| character == '\'' || character == '"')
+                    .split_whitespace()
+                    .map(str::to_ascii_lowercase),
+            );
+        }
+    }
+    let has = |family: &[&str]| ids.iter().any(|id| family.contains(&id.as_str()));
+    let format = if has(&["arch", "garuda", "manjaro", "endeavouros", "cachyos"]) {
+        "arch"
+    } else if has(&["debian", "ubuntu", "linuxmint", "pop", "raspbian"]) {
+        "deb"
+    } else if has(&["fedora", "rhel", "centos", "opensuse", "suse"]) {
+        "rpm"
+    } else {
+        "tar"
+    };
+
+    match (format, arch) {
+        ("arch", "x64") => Some("apple-music-rust-linux-x64.pkg.tar.zst"),
+        ("deb", "x64") => Some("apple-music-rust-linux-x64.deb"),
+        ("rpm", "x64") => Some("apple-music-rust-linux-x64.rpm"),
+        ("tar", "x64") => Some("apple-music-rust-linux-x64.tar.gz"),
+        ("arch", "arm64") => Some("apple-music-rust-linux-arm64.tar.gz"),
+        ("deb", "arm64") => Some("apple-music-rust-linux-arm64.deb"),
+        ("rpm", "arm64") => Some("apple-music-rust-linux-arm64.rpm"),
+        ("tar", "arm64") => Some("apple-music-rust-linux-arm64.tar.gz"),
         _ => None,
     }
 }
@@ -189,29 +265,38 @@ fn read_release(
     if !newer(&release.tag_name, current) {
         return Ok(None);
     }
-    let asset = match wanted {
-        None => None,
+    let (download_url, asset) = match wanted {
+        None => (None, None),
         // A release still being filled has no program for this computer yet.
         Some(wanted) => {
             let Some(found) = release.assets.into_iter().find(|a| a.name == wanted) else {
                 return Ok(None);
             };
-            // Without a digest the file can't be checked: the page is offered.
-            found
-                .digest
-                .as_deref()
-                .and_then(|d| d.strip_prefix("sha256:"))
-                .filter(|_| found.size <= LARGEST)
-                .map(|sha256| Asset {
-                    url: found.browser_download_url.clone(),
-                    sha256: sha256.to_ascii_lowercase(),
-                    size: found.size,
+            let download_url = Some(found.browser_download_url.clone());
+            // Only the standalone Windows binary can replace itself. All other
+            // platforms open their matching package download in the browser.
+            let asset = wanted
+                .ends_with(".exe")
+                .then(|| {
+                    found
+                        .digest
+                        .as_deref()
+                        .and_then(|d| d.strip_prefix("sha256:"))
+                        .filter(|_| found.size <= LARGEST)
+                        .map(|sha256| Asset {
+                            url: found.browser_download_url.clone(),
+                            sha256: sha256.to_ascii_lowercase(),
+                            size: found.size,
+                        })
                 })
+                .flatten();
+            (download_url, asset)
         }
     };
     Ok(Some(Release {
         version: release.tag_name.trim_start_matches('v').to_string(),
         page: release.html_url,
+        download_url,
         asset,
     }))
 }
@@ -472,7 +557,12 @@ impl App {
                     return Task::none();
                 };
                 let program = std::env::current_exe();
-                let (Some(asset), Ok(program)) = (release.asset.clone(), program) else {
+                let Some(asset) = release.asset.clone() else {
+                    self.updater.asking = false;
+                    return self
+                        .open_link(release.download_url.as_deref().unwrap_or(&release.page));
+                };
+                let Ok(program) = program else {
                     self.updater.asking = false;
                     return self.open_link(&release.page);
                 };
@@ -544,7 +634,7 @@ mod tests {
         assert_eq!(found.version, "0.2.0");
         assert_eq!(found.asset.unwrap().sha256, "abcd");
 
-        // Without a digest, or on Linux, the page is offered instead.
+        // Without a digest the executable can still be downloaded by browser.
         let body = release("v0.2.0", "null");
         let found = read_release(&body, "0.1.4", windows).unwrap().unwrap();
         assert!(!found.installs_itself());

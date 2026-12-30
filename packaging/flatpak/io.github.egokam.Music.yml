@@ -1,0 +1,25 @@
+app-id: io.github.egokam.Music
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+runtime-arch: x86_64
+sdk: org.freedesktop.Sdk
+command: apple-music-rust
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=pulseaudio
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+  - --own-name=org.mpris.MediaPlayer2.*
+modules:
+  - name: apple-music-rust
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 apple-music-rust /app/bin/apple-music-rust
+      - install -Dm644 io.github.egokam.Music.desktop /app/share/applications/io.github.egokam.Music.desktop
+      - install -Dm644 app-icon.png /app/share/icons/hicolor/256x256/apps/io.github.egokam.Music.png
+    sources:
+      - type: dir
+        path: input

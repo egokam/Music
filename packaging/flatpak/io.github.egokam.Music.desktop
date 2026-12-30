@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Apple Music Rust
+Comment=Lossless Apple Music player
+Exec=apple-music-rust
+Icon=io.github.egokam.Music
+Terminal=false
+Categories=AudioVideo;Audio;Player;

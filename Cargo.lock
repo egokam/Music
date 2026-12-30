@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "am-analysis"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "rustfft",
  "serde",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "am-app"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-audio",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "am-applemusic"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-audio",
  "am-auth",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "am-audio"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-analysis",
  "am-automix",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "am-auth"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "aes",
  "am-core",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "am-automix"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-analysis",
  "rustfft",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "am-catalog"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-audio",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "am-cloudsync"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-auth",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "am-config"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-core",
  "directories",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "am-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "am-db"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-core",
  "chrono",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "am-fps"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "aes",
  "num-bigint",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "am-local"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-core",
  "am-db",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "am-meta"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-core",
  "lofty",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "am-output"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "alsa",
  "am-core",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "am-platform"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -444,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "am-spotify"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-audio",
  "am-core",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "am-tests"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-audio",
@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "am-ui"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-audio",

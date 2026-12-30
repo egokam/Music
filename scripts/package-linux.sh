@@ -49,11 +49,11 @@ case "$KIND" in
 Package: apple-music-rust
 Version: $VERSION
 Architecture: $(dpkg --print-architecture)
-Maintainer: cheditx <cheditx@users.noreply.github.com>
+Maintainer: egokam <egokam@users.noreply.github.com>
 Section: sound
 Priority: optional
-Homepage: https://github.com/cheditx/apple-music-rust
-Depends: libc6 (>= 2.35), libasound2 | libasound2t64, libxkbcommon0, libvulkan1, libstdc++6
+Homepage: https://github.com/egokam/Music
+Depends: libc6 (>= 2.35), libasound2 | libasound2t64, libxkbcommon0, libvulkan1, libstdc++6, libx11-6, libxcb1, libxrandr2, libxcursor1, libxi6, libwayland-client0
 Recommends: mesa-vulkan-drivers
 Description: $SUMMARY
  A desktop app for Apple Music written in Rust. It needs a subscription.
@@ -70,10 +70,17 @@ Version: $VERSION
 Release: 1
 Summary: $SUMMARY
 License: (MIT OR Apache-2.0) AND AGPL-3.0-only
-URL: https://github.com/cheditx/apple-music-rust
+URL: https://github.com/egokam/Music
 Requires: libvulkan.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit)
 Requires: libstdc++.so.6()(64bit)
+Requires: libasound.so.2()(64bit)
+Requires: libX11.so.6()(64bit)
+Requires: libxcb.so.1()(64bit)
+Requires: libXrandr.so.2()(64bit)
+Requires: libXcursor.so.1()(64bit)
+Requires: libXi.so.6()(64bit)
+Requires: libwayland-client.so.0()(64bit)
 
 %description
 A desktop app for Apple Music written in Rust. It needs a subscription.

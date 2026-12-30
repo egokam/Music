@@ -2,7 +2,7 @@
 
 <img src="crates/am-ui/assets/app-icon.png" width="128" alt="The app icon"/>
 
-# apple-music-rust
+# Musiqapp-rust
 
 ### *Apple Music on your PC, the way it feels on an iPhone.*
 
@@ -10,7 +10,7 @@ A native desktop player for **your own Apple Music subscription**, written in **
 **lossless up to 24-bit / 192 kHz on Windows and Linux**, animated lyrics, liquid glass that takes the colours<br/>
 of the song, a studio equalizer, DJ-style transitions and sped up / slowed + reverb, live.
 
-[![CI](https://github.com/cheditx/apple-music-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/cheditx/apple-music-rust/actions/workflows/ci.yml)
+[![CI](https://github.com/egokam/Music/actions/workflows/ci.yml/badge.svg)](https://github.com/egokam/Music/actions/workflows/ci.yml)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![Linux](https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-FCC624)
 ![Lossless up to 24-bit 192 kHz](https://img.shields.io/badge/Lossless-24--bit%20%2F%20192%20kHz-1DB9A0)
@@ -194,7 +194,7 @@ From the first start to the last page, in order.
 <td width="50%"><img src="docs/media/17-equalizer.webp" alt="Equalizer"/><br/><b>Equalizer.</b> Ten bands with 22 presets, or a professional one with up to 24 free filters. It opens Equalizer APO, AutoEq and Peace profiles.</td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="docs/media/18-automix.webp" alt="AutoMix" width="70%"/><br/><b>AutoMix.</b> Finds the right spot in both songs and blends them: bass swaps, filters, loops, tempo and key. About 10, 20 or 30 seconds; or a plain fade.<br/><br/><sub><b>Honestly?</b> It isn't great yet, and it doesn't compare to Apple's own AutoMix. But we gave it a try! If you know how to make it better, your help is very welcome: <a href="https://github.com/cheditx/apple-music-rust/pulls">open a pull request</a>.</sub></td>
+<td colspan="2" align="center"><img src="docs/media/18-automix.webp" alt="AutoMix" width="70%"/><br/><b>AutoMix.</b> Finds the right spot in both songs and blends them: bass swaps, filters, loops, tempo and key. About 10, 20 or 30 seconds; or a plain fade.<br/><br/><sub><b>Honestly?</b> It isn't great yet, and it doesn't compare to Apple's own AutoMix. But we gave it a try! If you know how to make it better, your help is very welcome: <a href="https://github.com/egokam/Music/pulls">open a pull request</a>.</sub></td>
 </tr>
 </table>
 
@@ -267,25 +267,30 @@ A fair question for anything that asks for your Apple password. Here is what the
 - **It isn't an official app.** It relies on Apple services that aren't documented for others. They can change and break it, and using it may go against [Apple's terms](https://www.apple.com/legal/internet-services/itunes/). We can't rule out consequences for your account.
 - **Your session is stored on your computer without encryption**, in your user folder. Anyone who can read your files could use it: don't sign in on a shared PC, and never share the app's data folder. Signing out from the Account page removes the session; the identifiers Apple gave to this device stay.
 - **Logs can contain your email address.** Look before attaching one to an issue.
-- **Only trust this repository.** The official downloads are only in its [Releases](https://github.com/cheditx/apple-music-rust/releases): an `.exe` found elsewhere isn't ours.
+- **Only trust this repository.** The official downloads are only in its [Releases](https://github.com/egokam/Music/releases): an `.exe` found elsewhere isn't ours.
 
 ## Install it
 
 ### Download
 
-Take the file for your system from the [latest release](https://github.com/cheditx/apple-music-rust/releases/latest).
+Take the file for your system from the [latest release](https://github.com/egokam/Music/releases/latest).
 
 | System | File | How to start it |
 |---|---|---|
-| **Windows 10 and 11** | `windows-x64.exe` | Double-click it: there is nothing to install. If it doesn't open from Downloads, copy it to another folder and open the copy |
-| **Windows 11 on ARM**, such as Snapdragon laptops | `windows-arm64.exe` | The same |
-| **Ubuntu, Debian, Linux Mint, Pop!_OS** | `linux-x64.deb` | `sudo apt install ./apple-music-rust-linux-x64.deb`, then open it from your apps |
-| **Fedora** | `linux-x64.rpm` | `sudo dnf install ./apple-music-rust-linux-x64.rpm`, then open it from your apps |
-| **Any other Linux** | `linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
-| **Linux on ARM** | the same, with `linux-arm64` | The same |
-| **Mac** with an Apple processor | `macos-arm64.zip` | Open the zip and move the app to Applications |
+| **Windows 10 and 11** | `apple-music-rust-windows-x64-setup.exe` | Run the installer; it installs per-user and supports in-app updates. The portable `apple-music-rust-windows-x64.exe` is also available |
+| **Windows 11 on ARM**, such as Snapdragon laptops | `apple-music-rust-windows-arm64-setup.exe` | Run the installer; the portable ARM64 executable is also available |
+| **Mac** with an Apple processor | `apple-music-rust-macos-arm64.dmg` | Open the disk image and drag the app to Applications |
+| **Mac** with an Intel processor | `apple-music-rust-macos-x64.dmg` | Open the disk image and drag the app to Applications |
+| **Ubuntu, Debian, Linux Mint, Pop!_OS** | `apple-music-rust-linux-x64.deb` | `sudo apt install ./apple-music-rust-linux-x64.deb` |
+| **Fedora and openSUSE** | `apple-music-rust-linux-x64.rpm` | `sudo dnf install ./apple-music-rust-linux-x64.rpm` on Fedora, or `sudo zypper install ./apple-music-rust-linux-x64.rpm` on openSUSE |
+| **Arch Linux, EndeavourOS, Manjaro, Garuda** | `apple-music-rust-linux-x64.pkg.tar.zst` | `sudo pacman -U ./apple-music-rust-linux-x64.pkg.tar.zst` |
+| **Any Linux** | `apple-music-rust-linux-x64.AppImage` | `chmod +x apple-music-rust-linux-x64.AppImage`, then open it |
+| **Any Linux with Flatpak** | `apple-music-rust-linux-x64.flatpak` | `flatpak install --user ./apple-music-rust-linux-x64.flatpak` |
+| **Other Linux setups** | `apple-music-rust-linux-x64.tar.gz` | Extract it and run `./apple-music-rust` |
+| **Linux ARM64** | matching files ending in `linux-arm64` | Use the same package format instructions above |
 
-- **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
+The in-app updater chooses the Windows executable, macOS image, or Linux package that matches the running system and install format. Linux package downloads open directly so they can be applied with the system package manager; Windows portable and per-user installs update themselves.
+
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
 - **The font.** If San Francisco isn't on your computer, the app takes it from Apple's site the first time it starts, about 14 MB, and shows the system font until then. It isn't included in the downloads because Apple doesn't let others hand it out, and [its licence](https://developer.apple.com/fonts/) is Apple's own. Settings also has other fonts, or one from a file of yours.
 - **Emoji** are those of your system. If you have Apple's, as an installed font or as `AppleColorEmoji.ttf` among your downloads, the app finds and uses them by itself; Settings can take them from any other file.
@@ -296,8 +301,8 @@ Take the file for your system from the [latest release](https://github.com/chedi
 The same commands work on **Fedora**, **Ubuntu**, **Debian**, **Linux Mint**, **Pop!_OS**, **Arch**, **Manjaro** and **openSUSE**. You only need `git`.
 
 ```bash
-git clone https://github.com/cheditx/apple-music-rust.git
-cd apple-music-rust
+git clone https://github.com/egokam/Music.git
+cd Music
 bash scripts/install-linux.sh
 ```
 
@@ -352,14 +357,14 @@ sudo zypper install gcc git pkgconf-pkg-config alsa-devel libxkbcommon-devel lib
 You need [Rust](https://rustup.rs) 1.90 or newer and the *Desktop development with C++* tools of Visual Studio.
 
 ```powershell
-git clone https://github.com/cheditx/apple-music-rust.git
-cd apple-music-rust
+git clone https://github.com/egokam/Music.git
+cd Music
 cargo build --release -p am-app
 ```
 
 The app is `target\release\apple-music-rust.exe`.
 
-Found a problem? [Open an issue](https://github.com/cheditx/apple-music-rust/issues).
+Found a problem? [Open an issue](https://github.com/egokam/Music/issues).
 
 ## Keyboard
 

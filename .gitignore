@@ -19,6 +19,8 @@
 # packaging output
 /dist
 /target-portable
+/packaging/flatpak/input/*
+!/packaging/flatpak/input/.gitkeep
 
 # Apple fonts: not redistributable, and larger than GitHub accepts
 /assets/fonts/*.otf
