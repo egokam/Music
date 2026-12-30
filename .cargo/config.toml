@@ -1,3 +1,0 @@
-[alias]
-prof = "run --release --package music-app --features profiler"
-prober = "run --package probe --example lyrics-prober --"
