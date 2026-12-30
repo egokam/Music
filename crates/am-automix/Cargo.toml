@@ -1,0 +1,13 @@
+[package]
+name = "am-automix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "AutoMix: chooses and renders the passage between two songs."
+
+[dependencies]
+am-analysis.workspace = true
+rustfft.workspace = true
+tracing.workspace = true

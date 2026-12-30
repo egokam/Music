@@ -1,0 +1,30 @@
+[package]
+name = "am-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Audio engine: decode thread, ring buffer, transport, bit-perfect rules, diagnostics."
+
+[dependencies]
+am-analysis.workspace = true
+am-automix.workspace = true
+am-core.workspace = true
+am-output.workspace = true
+parking_lot = { workspace = true }
+symphonia.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+parking_lot.workspace = true
+hound = "3.5"
+
+[[example]]
+name = "devcheck"
+
+[[example]]
+name = "rendercheck"

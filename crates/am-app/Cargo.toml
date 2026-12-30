@@ -1,0 +1,43 @@
+[package]
+name = "am-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Application binary."
+
+[[bin]]
+name = "apple-music-rust"
+path = "src/main.rs"
+
+[dependencies]
+am-core.workspace = true
+am-config.workspace = true
+am-db.workspace = true
+am-audio.workspace = true
+am-output.workspace = true
+am-platform.workspace = true
+am-applemusic.workspace = true
+am-auth.workspace = true
+am-catalog.workspace = true
+am-ui.workspace = true
+anyhow.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -1,0 +1,12 @@
+[package]
+name = "am-analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Offline DSP: BPM, key, energy, loudness, structure."
+
+[dependencies]
+rustfft.workspace = true
+serde.workspace = true

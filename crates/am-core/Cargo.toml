@@ -1,0 +1,12 @@
+[package]
+name = "am-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Domain model, quality descriptors and shared errors for the Apple Music client."
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

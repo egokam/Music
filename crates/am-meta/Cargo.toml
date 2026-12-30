@@ -1,0 +1,16 @@
+[package]
+name = "am-meta"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tag and artwork extraction."
+
+[dependencies]
+am-core.workspace = true
+thiserror.workspace = true
+lofty.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

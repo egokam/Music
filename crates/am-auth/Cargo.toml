@@ -1,0 +1,32 @@
+[package]
+name = "am-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Apple ID sign-in (SRP-6a + 2FA) and media-user-token exchange."
+
+[dev-dependencies]
+sha1 = "0.10"
+aes = "0.8"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[dependencies]
+am-core.workspace = true
+am-fps.workspace = true
+base64.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
+plist.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sha1 = "0.10"
+aes = "0.8"
+hmac = "0.12"
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+tracing.workspace = true

@@ -1,0 +1,35 @@
+[package]
+name = "mystify-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mystify-proto = { path = "../mystify-proto" }
+mystify-audio = { path = "../mystify-audio" }
+serde.workspace = true
+serde_json.workspace = true
+quick-xml = "0.41"
+reqwest.workspace = true
+tokio = { workspace = true, features = ["net"] }
+base64 = "0.22"
+ring = "0.17"
+flate2 = { version = "1", features = ["zlib-rs"] }
+# Google Cast. See `src/cast`.
+mdns-sd = { version = "0.23", default-features = false }
+if-addrs = "0.15"
+socket2 = "0.6"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+protobuf = "3.7"
+md-5 = "0.10"
+anyhow = "1"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+zeroize = "1"

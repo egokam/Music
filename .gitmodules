@@ -1,0 +1,3 @@
+[submodule "spicy-lyrics"]
+	path = spicy-lyrics
+	url = https://github.com/Spikerko/spicy-lyrics.git

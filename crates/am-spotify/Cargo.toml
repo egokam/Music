@@ -1,0 +1,15 @@
+[package]
+name = "am-spotify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Mystify-backed Spotify integration adapter."
+
+[dependencies]
+mystify-core.workspace = true
+mystify-audio = { path = "../../vendor/mystify-backend/crates/mystify-audio" }
+am-audio.workspace = true
+am-core.workspace = true
+tokio.workspace = true

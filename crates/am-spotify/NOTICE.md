@@ -1,0 +1,3 @@
+# Third-party backend notice
+
+This crate wraps source vendored from [Mystify](https://github.com/Angelydapeely56/Mystify), pinned to commit `93216a7f91379a0e91224fba52a0274349ba3fd0` under `vendor/mystify-backend/`. Mystify's code is MIT licensed; its repository includes separate third-party resource notices and licenses. In particular, its PlayPlay resources carry a non-commercial share-alike notice. Review `vendor/mystify-backend/LICENSE` and `vendor/mystify-backend/crates/mystify-core/src/playplay/data/NOTICE.md` before distributing builds that include this dependency. The local patch makes Mystify's audio output feature optional so this app can keep its existing `am-output` device layer.

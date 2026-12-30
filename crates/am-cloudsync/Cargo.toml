@@ -1,0 +1,28 @@
+[package]
+name = "am-cloudsync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Library cloud sync for Apple Music: versioned bag, anisette headers and the Genius Fiber / UCGovernor upload protocol."
+
+[dependencies]
+serde_json.workspace = true
+am-applemusic = { workspace = true }
+am-auth = { workspace = true }
+am-meta = { workspace = true }
+base64 = { workspace = true }
+plist = { workspace = true }
+reqwest = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+flate2 = { workspace = true }
+sha2 = { workspace = true }
+md5 = "0.7"
+url = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

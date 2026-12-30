@@ -1,0 +1,26 @@
+[package]
+name = "am-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Cross-crate integration tests."
+
+[dependencies]
+am-core.workspace = true
+am-audio.workspace = true
+am-catalog.workspace = true
+am-config.workspace = true
+am-db.workspace = true
+am-local.workspace = true
+am-ui.workspace = true
+am-platform.workspace = true
+am-applemusic.workspace = true
+async-trait.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+hound.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

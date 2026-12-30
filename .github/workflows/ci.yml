@@ -1,0 +1,195 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A new push to a pull request stops the run of the one before. Every commit on main is checked.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-Dwarnings"
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: ubuntu-latest
+            name: linux
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux audio headers
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev \
+            libwayland-dev libxrandr-dev libx11-dev libxi-dev libxcursor-dev \
+            libvulkan-dev mesa-vulkan-drivers
+
+      # The playback tests need a sound card, and the runners have none.
+      - name: Add a silent sound card on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins
+          pulseaudio --exit-idle-time=-1 --daemonize=yes
+          pactl load-module module-null-sink sink_name=ci
+          pactl set-default-sink ci
+          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > "$HOME/.asoundrc"
+
+      - name: Add a virtual sound card on Windows
+        if: matrix.os == 'windows-latest'
+        uses: LABSN/sound-ci-helpers@v1
+
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::chunks_exact_to_as_chunks
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Test the media controls on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: dbus-run-session -- cargo test -p am-ui --lib mpris -- --include-ignored
+
+      # The slowest step: pull requests skip it, and main runs it after the merge.
+      - name: Build release
+        if: github.event_name != 'pull_request'
+        run: cargo build --release -p am-app
+
+      # The installer builds in release too.
+      - name: Install on Linux
+        if: matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request'
+        run: |
+          bash scripts/install-linux.sh
+          "$HOME/.local/bin/apple-music-rust" --version
+          bash scripts/install-linux.sh --uninstall
+
+  # Noise played with the device for ourselves and recorded at the other end of a
+  # virtual cable has to be the same to the last bit.
+  bit-perfect:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos
+            out: BlackHole
+            in: BlackHole
+            rates: "44100,96000,192000"
+          - os: ubuntu-latest
+            name: linux
+          - os: windows-latest
+            name: windows
+            out: Scream
+            in: 127.0.0.1:4010
+            rates: "44100,96000,192000"
+    runs-on: ${{ matrix.os }}
+    name: bit-perfect ${{ matrix.name }}
+    timeout-minutes: 30
+    env:
+      AM_CABLE_OUT: ${{ matrix.out }}
+      AM_CABLE_IN: ${{ matrix.in }}
+      AM_CABLE_RATES: ${{ matrix.rates }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The kernel of the runner has no sound: the cable is in a virtual machine.
+      - name: Install the tools of the virtual machine
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config \
+            qemu-system-x86 busybox-static kmod zstd
+          sudo chmod a+rw /dev/kvm || true
+
+      - name: Add a virtual cable on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod || true
+          sleep 5
+
+      # A driver that sends the untouched samples over the network, here to this machine.
+      # Its signature has no time and its certificate ended in 2023, so the clock goes back
+      # while it is installed, and stays there: the host of the machine corrects it.
+      - name: Add a virtual cable on Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: |
+          $url = "https://github.com/duncanthrax/scream/releases/download/4.0/Scream4.0.zip"
+          Invoke-WebRequest $url -OutFile scream.zip
+          $hash = "FA33E25F9A46C61E4E0CD83362C51C3D2A45C6FE4091AAD7507E240E40F1A520"
+          if ((Get-FileHash scream.zip).Hash -ne $hash) { throw "another file" }
+          Expand-Archive scream.zip scream
+          $driver = "scream/Install/driver/x64"
+          $signer = (Get-AuthenticodeSignature "$driver/Scream.sys").SignerCertificate
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPublisher", "LocalMachine")
+          $store.Open("ReadWrite")
+          $store.Add($signer)
+          $store.Close()
+          $options = "HKLM:/SYSTEM/CurrentControlSet/Services/Scream/Options"
+          New-Item $options -Force
+          New-ItemProperty $options -Name UnicastIPv4 -Value 127.0.0.1 -PropertyType String
+          New-ItemProperty $options -Name UnicastPort -Value 4010 -PropertyType DWord
+          Start-Service audiosrv
+          Stop-Service w32time, vmictimesync -Force -ErrorAction SilentlyContinue
+          $now = Get-Date
+          $watch = [Diagnostics.Stopwatch]::StartNew()
+          try {
+            Set-Date "2023-01-10" | Out-Null
+            $inf = (Resolve-Path "$driver/Scream.inf").Path
+            $devcon = Start-Process scream/Install/helpers/devcon-x64.exe -PassThru -NoNewWindow `
+              -ArgumentList "install", "`"$inf`"", "*Scream"
+            while (-not $devcon.WaitForExit(50) -and $watch.Elapsed.TotalSeconds -lt 90) {
+              if ((Get-Date).Year -ne 2023) { Set-Date "2023-01-10" | Out-Null; Write-Host "clock put back" }
+            }
+            if (-not $devcon.HasExited) { $devcon.Kill(); Write-Host "devcon did not end" }
+            Start-Sleep 5
+          } finally {
+            Set-Date ($now + $watch.Elapsed)
+          }
+          Get-Content C:/Windows/INF/setupapi.dev.log -Tail 60
+          Get-PnpDevice -Class MEDIA, AudioEndpoint | Format-List FriendlyName, Status, Problem
+          if (-not (Get-PnpDevice -Class AudioEndpoint -Status OK)) { throw "no sound" }
+
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy -p am-output -p am-audio --all-targets -- -D warnings -A clippy::chunks_exact_to_as_chunks
+
+      - name: Unit tests
+        run: cargo test -p am-output
+
+      - name: Play and record in the virtual machine
+        if: runner.os == 'Linux'
+        run: |
+          program=$(cargo test -p am-output --test loopback --no-run --message-format=json |
+            sed -n 's/.*"executable":"\([^"]*loopback-[^"]*\)".*/\1/p')
+          scripts/loopback-vm.sh "$program"
+
+      - name: Play and record
+        if: runner.os != 'Linux'
+        run: cargo test -p am-output --test loopback -- --ignored --nocapture

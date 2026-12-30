@@ -1,0 +1,59 @@
+# Example configuration of apple-music-rust.
+# Copy it as config.toml into the configuration folder of the system.
+# Every key, with its default, is described in DEVELOPMENT.md.
+# Unknown keys are rejected, except engine, key_source and wrapper_url, which
+# are dropped so that old files keep working.
+
+[audio]
+# "shared" (system mixer) or "exclusive" (needed for bit-perfect output).
+output_mode = "shared"
+# "pure-lossless" or "automix".
+mode = "pure-lossless"
+volume = 1.0
+# Step of the mouse wheel and of the shortcuts, from 0.01 to 0.5.
+volume_step = 0.05
+# Optional: stable name of the output device. The system's one if missing.
+# device = "device-name"
+buffer_frames = 2048
+exclusive_fallback = true
+allow_conversion = true
+# Optional: lowest quality to accept.
+# minimum_tier = "..."
+resume_last_queue = true
+
+[apple_music]
+# Optional: two-letter storefront. Detected from the account if missing.
+# storefront = "it"
+language = "en-US"
+download_concurrency = 4
+token_refresh_skew = 600
+prefer_high_res = true
+# Keeps the segments of the current song in RAM; it can take a lot of memory.
+cache_track_in_ram = false
+
+[automix]
+enabled = true
+profile = "intelligent"
+crossfade_secs = 6.0
+beat_match = true
+max_tempo_delta = 0.06
+harmonic_only = false
+prefetch_analysis = true
+
+[library]
+folders = []
+watch = false
+extensions = ["flac", "alac", "m4a", "mp3", "aac", "wav", "aiff", "ogg", "opus"]
+min_file_bytes = 4096
+import_sample_kind = "s16"
+
+[ui]
+dark = false
+# Follows the light or dark theme of Windows.
+# follow_system_theme = true
+scale = 1.0
+show_diagnostics = false
+debug = false
+row_height = 36.0
+# Example: playlist_sort = { "playlist-id" = "title:desc" }
+playlist_sort = {}
