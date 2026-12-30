@@ -32,6 +32,8 @@ const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FILE: &str = "update.json";
 /// No program of this app is this large.
 const LARGEST: u64 = 300 * 1024 * 1024;
+/// Releases from this branch are distinct from the repository's mobile releases.
+const DESKTOP_BRANCH: &str = "PcVersion";
 
 /// Set once the new program is in place: the one to start when this one closes.
 static RESTART: parking_lot::Mutex<Option<PathBuf>> = parking_lot::Mutex::new(None);
@@ -106,18 +108,22 @@ struct Postponed {
 
 /// Whether `latest` is a later version than `current`.
 fn newer(latest: &str, current: &str) -> bool {
-    fn parts(text: &str) -> Option<[u64; 3]> {
-        let text = text.trim().trim_start_matches('v');
-        let text = text.split(['-', '+']).next()?;
-        let mut numbers = text.split('.').map(|part| part.parse::<u64>().ok());
-        let out = [
-            numbers.next()??,
-            numbers.next().unwrap_or(Some(0))?,
-            numbers.next().unwrap_or(Some(0))?,
-        ];
-        numbers.next().is_none().then_some(out)
-    }
-    matches!((parts(latest), parts(current)), (Some(a), Some(b)) if a > b)
+    matches!(
+        (version_parts(latest), version_parts(current)),
+        (Some(a), Some(b)) if a > b
+    )
+}
+
+fn version_parts(text: &str) -> Option<[u64; 3]> {
+    let text = text.trim().trim_start_matches('v');
+    let text = text.split(['-', '+']).next()?;
+    let mut numbers = text.split('.').map(|part| part.parse::<u64>().ok());
+    let out = [
+        numbers.next()??,
+        numbers.next().unwrap_or(Some(0))?,
+        numbers.next().unwrap_or(Some(0))?,
+    ];
+    numbers.next().is_none().then_some(out)
 }
 
 /// The name of the program in a release, for the computers that can replace it.
@@ -134,7 +140,18 @@ struct ReleaseJson {
     tag_name: String,
     html_url: String,
     #[serde(default)]
+    target_commitish: String,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<AssetJson>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReleaseFeed {
+    List(Vec<ReleaseJson>),
+    Single(ReleaseJson),
 }
 
 #[derive(Deserialize)]
@@ -151,7 +168,24 @@ fn read_release(
     current: &str,
     wanted: Option<&str>,
 ) -> Result<Option<Release>, String> {
-    let release: ReleaseJson = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    let releases = match serde_json::from_slice(body).map_err(|e| e.to_string())? {
+        ReleaseFeed::List(releases) => releases,
+        ReleaseFeed::Single(release) => vec![release],
+    };
+    let Some(release) = releases
+        .into_iter()
+        .filter(|release| !release.prerelease && is_desktop_release(release))
+        .filter(|release| version_parts(&release.tag_name).is_some())
+        .reduce(|best, candidate| {
+            if newer(&candidate.tag_name, &best.tag_name) {
+                candidate
+            } else {
+                best
+            }
+        })
+    else {
+        return Ok(None);
+    };
     if !newer(&release.tag_name, current) {
         return Ok(None);
     }
@@ -182,6 +216,18 @@ fn read_release(
     }))
 }
 
+fn is_desktop_release(release: &ReleaseJson) -> bool {
+    release
+        .target_commitish
+        .eq_ignore_ascii_case(DESKTOP_BRANCH)
+        || release.assets.iter().any(|asset| {
+            matches!(
+                asset.name.as_str(),
+                "apple-music-rust-windows-x64.exe" | "apple-music-rust-windows-arm64.exe"
+            )
+        })
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("apple-music-rust/", env!("CARGO_PKG_VERSION")))
@@ -192,8 +238,9 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Where the latest release is asked for. A runtime override lets a private
-/// development build use another GitHub-compatible release endpoint.
+/// Where releases are asked for. The repository also has mobile releases, so the
+/// feed is filtered to PcVersion releases below. A runtime override is useful for
+/// a private development build with a GitHub-compatible release endpoint.
 fn latest_url() -> Result<String, String> {
     if let Ok(url) = std::env::var("AM_UPDATE_URL") {
         let url = url.trim();
@@ -206,7 +253,7 @@ fn latest_url() -> Result<String, String> {
         .trim_start_matches("https://github.com/")
         .trim_end_matches('/');
     Ok(format!(
-        "https://api.github.com/repos/{repository}/releases/latest"
+        "https://api.github.com/repos/{repository}/releases?per_page=100"
     ))
 }
 

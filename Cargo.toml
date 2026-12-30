@@ -28,7 +28,7 @@ version = "0.1.9"
 edition = "2021"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/cheditx/apple-music-rust"
+repository = "https://github.com/egokam/Music"
 
 [workspace.dependencies]
 am-core = { path = "crates/am-core" }
