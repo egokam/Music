@@ -775,6 +775,7 @@ export const HomeScreen = () => {
       const content = await SpotifyCatalogService.getHomeContent();
       if (spotifyRequestId.current !== requestId) return;
       setSpotifyHomeContent(content);
+      setSpotifyError(content.playlistsError ?? '');
     } catch (error) {
       if (spotifyRequestId.current !== requestId) return;
       const stillConnected = await SpotifyAccountAuthService.hasHomeAccess().catch(() => false);
@@ -1099,8 +1100,6 @@ export const HomeScreen = () => {
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
             ) : !spotifyConnected ? (
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
-            ) : spotifyError && spotifyMadeForYouCards.length === 0 ? (
-              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
             ) : spotifyMadeForYouCards.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
                 {spotifyMadeForYouCards.map((card) => (
@@ -1181,8 +1180,6 @@ export const HomeScreen = () => {
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} />
             ) : !spotifyConnected ? (
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked />
-            ) : spotifyError && spotifyHomeContent.topMixes.length === 0 ? (
-              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
             ) : spotifyHomeContent.topMixes.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
                 {spotifyHomeContent.topMixes.map((mix) => (

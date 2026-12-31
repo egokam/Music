@@ -12,6 +12,7 @@ export type SpotifyPlaylist = {
 
 export type SpotifyHomeContent = {
   playlists: SpotifyPlaylist[];
+  playlistsError?: string;
   topTracks: Track[];
   madeForYouTitle: string;
   madeForYou: SpotifyMadeForYouCard[];
@@ -95,6 +96,38 @@ const SPOTIFY_API = 'https://api.spotify.com/v1';
 const SPOTIFY_PATHFINDER = 'https://api-partner.spotify.com/pathfinder/v2/query';
 const SPOTIFY_HOME_QUERY_HASH = 'b15801631eddd11480e2ffff75f2e7e68678c3f2fa4e9893829ee6b7dff1ff0b';
 const HOME_PAGE_SIZE = 24;
+
+const getSpotifyErrorDetail = async (response: Response): Promise<string> => {
+  const body = await response.text().catch(() => '');
+  if (!body) return '';
+  try {
+    const payload = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
+    const detail = typeof payload.error === 'string'
+      ? payload.error
+      : payload.error && typeof payload.error === 'object' && typeof payload.error.message === 'string'
+        ? payload.error.message
+        : typeof payload.message === 'string' ? payload.message : '';
+    return detail.replace(/\s+/g, ' ').trim().slice(0, 180);
+  } catch {
+    return body.replace(/\s+/g, ' ').trim().slice(0, 180);
+  }
+};
+
+const describeSpotifyError = (path: string, status: number, detail: string) => {
+  const endpoint = path.split('?')[0];
+  const normalized = detail.toLowerCase();
+  if (status === 403 && /user may not be registered|not on (?:the )?allowlist|not allowlisted/.test(normalized)) {
+    return 'This Spotify account is not on the app’s tester list. In Spotify Developer Dashboard, open the app → User Management and add the exact email for the account you signed in with, then tap Retry.';
+  }
+  if (status === 403 && /scope|permission|insufficient/.test(normalized)) {
+    return `Spotify denied ${endpoint} because this connection is missing permission. Tap Reconnect Spotify and approve the requested access.${detail ? ` Spotify: ${detail}` : ''}`;
+  }
+  if (status === 403) {
+    return `Spotify denied ${endpoint} (403)${detail ? `: ${detail}` : '.'} Check this account in your app’s Developer Dashboard → User Management. If the Spotify message mentions permission or scope, reconnect and approve access.`;
+  }
+  if (status === 429) return 'Spotify is temporarily rate-limiting requests. Try again shortly.';
+  return `Spotify returned ${status} while loading ${endpoint}${detail ? `: ${detail}` : '.'}`;
+};
 
 const formatDuration = (durationMs: number) => {
   const seconds = Math.max(0, Math.floor(durationMs / 1_000));
@@ -308,11 +341,10 @@ const fetchSpotify = async <T,>(path: string, signal?: AbortSignal): Promise<T> 
     if (!token) throw new Error('Your Spotify session expired. Reconnect Spotify to continue.');
     response = await request(token);
   }
-  if (response.status === 403) {
-    throw new Error('Spotify did not allow this catalog request. Check your app access and try again.');
+  if (!response.ok) {
+    const detail = await getSpotifyErrorDetail(response);
+    throw new Error(describeSpotifyError(path, response.status, detail));
   }
-  if (response.status === 429) throw new Error('Spotify is temporarily rate-limiting requests. Try again shortly.');
-  if (!response.ok) throw new Error(`Spotify returned ${response.status} while loading your music.`);
   return await response.json() as T;
 };
 
@@ -358,14 +390,20 @@ const fetchMystifyHomeFeed = async (): Promise<Pick<SpotifyHomeContent, 'madeFor
 export const SpotifyCatalogService = {
   async getHomeContent(): Promise<SpotifyHomeContent> {
     const query = `?limit=${HOME_PAGE_SIZE}&offset=0`;
-    const [playlistPage, topTrackPage, personalizedHome] = await Promise.all([
-      fetchSpotify<SpotifyPaging<SpotifyPlaylistPayload>>(`/me/playlists${query}`),
+    const [playlistResult, topTrackPage, personalizedHome] = await Promise.all([
+      fetchSpotify<SpotifyPaging<SpotifyPlaylistPayload>>(`/me/playlists${query}`)
+        .then((page) => ({ page, error: '' }))
+        .catch((error: unknown) => ({
+          page: null,
+          error: error instanceof Error ? error.message : 'Spotify playlists could not be loaded.',
+        })),
       fetchSpotify<SpotifyPaging<SpotifyTrackPayload>>('/me/top/tracks?limit=20&time_range=medium_term').catch(() => ({ items: [] })),
       fetchMystifyHomeFeed().catch(() => ({ ...parseSpotifyHomeSections(null) })),
     ]);
 
     return {
-      playlists: (playlistPage.items ?? []).map(mapPlaylist).filter((item): item is SpotifyPlaylist => item !== null),
+      playlists: (playlistResult.page?.items ?? []).map(mapPlaylist).filter((item): item is SpotifyPlaylist => item !== null),
+      playlistsError: playlistResult.error,
       topTracks: (topTrackPage.items ?? []).map((track) => mapTrack(track)).filter((item): item is Track => item !== null),
       ...personalizedHome,
     };

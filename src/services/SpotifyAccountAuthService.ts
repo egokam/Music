@@ -17,6 +17,11 @@ const SPOTIFY_ACCOUNT_SCOPES = [
 const STORAGE_KEY = 'musiqapp-spotify-account-v1';
 const ACCESS_TOKEN_REFRESH_MARGIN_MS = 60_000;
 
+const scopesFromResponse = (scope: string | undefined, fallback: string[]) => {
+  const grantedScopes = scope?.trim().split(/\s+/).filter(Boolean);
+  return grantedScopes?.length ? grantedScopes : [...fallback];
+};
+
 type SpotifyAccountConnection = {
   accessToken: string;
   refreshToken: string;
@@ -81,7 +86,7 @@ const refreshAccessToken = async (forceRefresh = false): Promise<string | null> 
       refreshToken: response.refreshToken ?? connection.refreshToken,
       accessTokenExpiresAt: Date.now() + (response.expiresIn ?? 3_600) * 1_000,
       authorizedAt: connection.authorizedAt,
-      scopes: connection.scopes,
+      scopes: scopesFromResponse(response.scope, connection.scopes),
     };
     await saveConnection(refreshed);
     return response.accessToken;
@@ -136,7 +141,7 @@ export const SpotifyAccountAuthService = {
       refreshToken: response.refreshToken,
       accessTokenExpiresAt: Date.now() + (response.expiresIn ?? 3_600) * 1_000,
       authorizedAt: Date.now(),
-      scopes: [...SPOTIFY_ACCOUNT_SCOPES],
+      scopes: scopesFromResponse(response.scope, SPOTIFY_ACCOUNT_SCOPES),
     });
   },
 
