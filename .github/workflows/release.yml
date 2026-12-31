@@ -135,7 +135,7 @@ jobs:
           install -Dm755 "$program" "$input/apple-music-rust"
           install -Dm644 crates/am-ui/assets/app-icon.png "$input/app-icon.png"
           install -Dm644 packaging/flatpak/$app_id.desktop "$input/$app_id.desktop"
-          flatpak-builder --arch="$flatpak_arch" --force-clean \
+          flatpak-builder --arch="$flatpak_arch" --default-branch=stable --force-clean \
             --repo="$RUNNER_TEMP/flatpak-repo" \
             "$RUNNER_TEMP/flatpak-build" "packaging/flatpak/$app_id.yml"
           flatpak build-bundle \
