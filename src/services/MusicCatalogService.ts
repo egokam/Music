@@ -4,9 +4,8 @@ import type { LyricsAttribution, LyricsFormat, LyricsLookupDiagnostic, LyricLine
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
-import { SpotifyAuthService } from './SpotifyAuthService';
+import { SpotifyAccountAuthService } from './SpotifyAccountAuthService';
 import {
-  isLyricsProviderConfigured,
   LyricsProviderSettingsService,
   type LyricsProviderOrderId,
 } from './LyricsProviderSettingsService';
@@ -1727,7 +1726,7 @@ const searchSpotifyForTrack = async (
   onIssue: (message: string) => void,
 ) => {
   if (!accessToken) {
-    onIssue('Connect Spotify in Providers to search this source.');
+    onIssue('Connect Spotify from Settings to search this source.');
     return null;
   }
   let currentAccessToken = accessToken;
@@ -1742,7 +1741,7 @@ const searchSpotifyForTrack = async (
     } catch (error) {
       if (!(error instanceof Error) || !/HTTP 401\b/.test(error.message) || refreshedAfterUnauthorized) throw error;
       refreshedAfterUnauthorized = true;
-      const renewedToken = await SpotifyAuthService.getAccessToken(true);
+      const renewedToken = await SpotifyAccountAuthService.getAccessToken(true);
       if (!renewedToken) throw error;
       currentAccessToken = renewedToken;
       return request(currentAccessToken);
@@ -2098,10 +2097,10 @@ async function searchLyricsForChecker(
   if (preferences.enabled.unison) searches.push(attempt('Unison', () => searchUnisonForTrack(track, (message) => addIssue('Unison', message))));
   if (preferences.enabled.kugou) searches.push(attempt('Kugou', () => searchKugouForTrack(track, (message) => addIssue('Kugou', message))));
   if (preferences.enabled.netease) searches.push(attempt('NetEase', () => searchNetEaseForTrack(track, (message) => addIssue('NetEase', message))));
-  if (preferences.enabled.spotify && isLyricsProviderConfigured('spotify', preferences.connections)) searches.push(attempt('Spotify', async () => {
-    const accessToken = await SpotifyAuthService.getAccessToken();
+  if (preferences.enabled.spotify) searches.push(attempt('Spotify', async () => {
+    const accessToken = await SpotifyAccountAuthService.getAccessToken();
     if (!accessToken) {
-      addIssue('Spotify', 'Spotify sign-in expired. Reconnect it in Providers.');
+      addIssue('Spotify', 'Connect Spotify from Settings before using this lyrics source.');
       return null;
     }
     return searchSpotifyForTrack(track, accessToken, (message) => addIssue('Spotify', message));

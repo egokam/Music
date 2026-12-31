@@ -59,26 +59,7 @@
           "microphonePermission": false
         }
       ],
-      "./plugins/withMusiqNativeWidget",
       "./plugins/withMusiqYoutubeKit",
-      [
-        "expo-widgets",
-        {
-          "widgets": [
-            {
-              "name": "MusiqNowPlaying",
-              "displayName": "Musiqapp",
-              "description": "See and play the track currently on Musiqapp.",
-              "ios": {
-                "supportedFamilies": [
-                  "systemMedium"
-                ],
-                "contentMarginsDisabled": true
-              }
-            }
-          ]
-        }
-      ],
       "expo-background-task",
       "expo-image",
       [
@@ -102,7 +83,9 @@
         {
           "icons": {
             "ocean": {
-              "ios": { "light": "./assets/icons/ocean.png" },
+              "ios": {
+                "light": "./assets/icons/ocean.png"
+              },
               "android": {
                 "image": "./assets/icons/ocean.png",
                 "foregroundImage": "./assets/icons/ocean.png",
@@ -110,7 +93,9 @@
               }
             },
             "violet": {
-              "ios": { "light": "./assets/icons/violet.png" },
+              "ios": {
+                "light": "./assets/icons/violet.png"
+              },
               "android": {
                 "image": "./assets/icons/violet.png",
                 "foregroundImage": "./assets/icons/violet.png",
@@ -118,7 +103,9 @@
               }
             },
             "amber": {
-              "ios": { "light": "./assets/icons/amber.png" },
+              "ios": {
+                "light": "./assets/icons/amber.png"
+              },
               "android": {
                 "image": "./assets/icons/amber.png",
                 "foregroundImage": "./assets/icons/amber.png",
@@ -126,7 +113,9 @@
               }
             },
             "forest": {
-              "ios": { "light": "./assets/icons/forest.png" },
+              "ios": {
+                "light": "./assets/icons/forest.png"
+              },
               "android": {
                 "image": "./assets/icons/forest.png",
                 "foregroundImage": "./assets/icons/forest.png",
@@ -134,7 +123,9 @@
               }
             },
             "midnight": {
-              "ios": { "light": "./assets/icons/midnight.png" },
+              "ios": {
+                "light": "./assets/icons/midnight.png"
+              },
               "android": {
                 "image": "./assets/icons/midnight.png",
                 "foregroundImage": "./assets/icons/midnight.png",
@@ -142,7 +133,9 @@
               }
             },
             "ios27": {
-              "ios": { "light": "./assets/icons/ios27.png" },
+              "ios": {
+                "light": "./assets/icons/ios27.png"
+              },
               "android": {
                 "image": "./assets/icons/ios27.png",
                 "foregroundImage": "./assets/icons/ios27.png",
@@ -151,13 +144,21 @@
             }
           }
         }
-      ]
+      ],
+      "expo-app-intents"
     ],
     "extra": {
       "eas": {
         "projectId": "d9783c13-3b14-4014-8b3a-57aec87000e9"
       }
     },
-    "owner": "kotmani"
+    "owner": "kotmani",
+    "experiments": {
+      "inlineModules": {
+        "watchedDirectories": [
+          "app-intents"
+        ]
+      }
+    }
   }
 }

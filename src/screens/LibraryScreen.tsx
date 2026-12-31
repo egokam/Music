@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Animated, Easing, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
+import { Alert, Animated, Easing, Image, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
 import { Slider } from '@expo/ui/community/slider';
 import NativePicker from '@expo/ui/community/picker';
 import { Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
 import { pickerStyle, tag, lineLimit, truncationMode, frame } from '@expo/ui/swift-ui/modifiers';
 import { BlurView } from 'expo-blur';
+import { FontAwesome } from '@expo/vector-icons';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
@@ -27,8 +28,8 @@ import type { TrackEditChanges } from '../services/MusicCatalogService';
 import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
 import { OfflineMusicService } from '../services/OfflineMusicService';
-import { isLyricsProviderConfigured, LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
-import { SpotifyAuthService } from '../services/SpotifyAuthService';
+import { LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
+import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
 import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
@@ -588,11 +589,18 @@ const SettingsContent = ({
   const [isEmptyingLibrary, setIsEmptyingLibrary] = useState(false);
   const [preferWordSyncedLyrics, setPreferWordSyncedLyrics] = useState(true);
   const [isSavingWordSyncPreference, setIsSavingWordSyncPreference] = useState(false);
+  const [spotifyConnected, setSpotifyConnected] = useState(false);
+  const [isConnectingSpotify, setIsConnectingSpotify] = useState(false);
   useFocusEffect(useCallback(() => {
     let active = true;
     void refreshAccountSession();
     void LyricsProviderSettingsService.get().then((settings) => {
       if (active) setPreferWordSyncedLyrics(settings.preferWordSynced);
+    });
+    void SpotifyAccountAuthService.hasHomeAccess().then((connected) => {
+      if (active) setSpotifyConnected(connected);
+    }).catch(() => {
+      if (active) setSpotifyConnected(false);
     });
     return () => { active = false; };
   }, [refreshAccountSession]));
@@ -607,6 +615,24 @@ const SettingsContent = ({
     () => Animated.event([{ nativeEvent: { contentOffset: { y: profileScrollY } } }], { useNativeDriver: true }),
     [profileScrollY],
   );
+
+  const connectSpotifyFromSettings = async () => {
+    if (isConnectingSpotify) return;
+    setIsConnectingSpotify(true);
+    try {
+      await SpotifyAccountAuthService.connectAndSave();
+      setSpotifyConnected(true);
+      Alert.alert('Spotify connected', 'Your top mixes and playlists are ready on Home.');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Spotify sign-in could not be completed.';
+      if (!/cancelled/i.test(message)) {
+        Alert.alert('Could not connect Spotify', message);
+      }
+    } finally {
+      setIsConnectingSpotify(false);
+    }
+  };
+
   const appearanceOptions: { mode: AppearanceMode; title: string; icon: 'contrast-outline' | 'sunny-outline' | 'moon-outline' }[] = [
     { mode: 'automatic', title: 'Automatic', icon: 'contrast-outline' },
     { mode: 'light', title: 'Light', icon: 'sunny-outline' },
@@ -736,6 +762,27 @@ const SettingsContent = ({
                     ?? (isAccountSessionPending ? 'Checking your account…' : 'Sign in or create an account for new features')}
                 </Text>
               </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => void connectSpotifyFromSettings()}
+              disabled={isConnectingSpotify}
+              accessibilityRole="button"
+              accessibilityLabel={spotifyConnected ? 'Reconnect Spotify' : 'Connect Spotify'}
+              accessibilityState={{ disabled: isConnectingSpotify }}
+              activeOpacity={0.76}
+              style={{ minHeight: 62, borderRadius: 18, backgroundColor: settingSurface, paddingHorizontal: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: isConnectingSpotify ? 0.72 : 1 }}
+            >
+              <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: isDark ? '#173522' : '#E6F5EB', alignItems: 'center', justifyContent: 'center' }}>
+                <FontAwesome name="spotify" size={21} color="#1ED760" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700' }}>{spotifyConnected ? 'Reconnect Spotify' : 'Connect Spotify'}</Text>
+                <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 3 }}>
+                  {spotifyConnected ? 'Your top mixes and playlists are connected' : 'Show your top mixes and playlists on Home'}
+                </Text>
+              </View>
+              {isConnectingSpotify ? <ActivityIndicator color="#1ED760" size="small" /> : <ThemedIonicons name="chevron-forward" size={20} color={colors.text} />}
             </TouchableOpacity>
 
             <Text style={{ color: colors.text, fontSize: 19, fontWeight: '700', marginTop: 26, marginBottom: 16 }}>
@@ -1144,13 +1191,17 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
   const cardSurface = isDark ? '#0D0D0D' : colors.surface;
   const [settings, setSettings] = useState<LyricsProviderSettings | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [configProvider, setConfigProvider] = useState<'spotify' | null>(null);
-  const [configDraft, setConfigDraft] = useState({ clientId: '' });
+  const [spotifyAccountConnected, setSpotifyAccountConnected] = useState(false);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     void LyricsProviderSettingsService.get().then((saved) => {
       if (active) setSettings(saved);
+    });
+    void SpotifyAccountAuthService.hasHomeAccess().then((connected) => {
+      if (active) setSpotifyAccountConnected(connected);
+    }).catch(() => {
+      if (active) setSpotifyAccountConnected(false);
     });
     return () => { active = false; };
   }, []));
@@ -1169,17 +1220,10 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
     }
   };
 
-  const openProviderConfig = (id: 'spotify') => {
-    const current = resolvedSettings.connections[id];
-    setConfigDraft({ clientId: current?.clientId ?? '' });
-    setConfigProvider(id);
-  };
-
   const resolvedSettings = settings ?? {
     enabled: Object.fromEntries(LYRICS_PROVIDER_DEFINITIONS.map(({ id, defaultEnabled }) => [id, defaultEnabled])) as Record<LyricsProviderId, boolean>,
     order: [...LYRICS_PROVIDER_DEFAULT_ORDER] as LyricsProviderOrderId[],
     preferWordSynced: true,
-    connections: {},
   };
   const orderedProviders = resolvedSettings.order
     .map((id) => LYRICS_PROVIDER_DEFINITIONS.find((provider) => provider.id === id))
@@ -1205,55 +1249,13 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
       },
     }));
   });
-  const configReady = configProvider
-    ? Boolean(configDraft.clientId.trim())
-    : false;
-  const spotifyConnected = isLyricsProviderConfigured('spotify', resolvedSettings.connections);
-
-  const connectSpotify = async () => {
-    if (!configReady || savingKey !== null) return;
-    setSavingKey('spotify-connect');
-    try {
-      const connection = await SpotifyAuthService.connect(configDraft.clientId);
-      const current = await LyricsProviderSettingsService.get();
-      const next: LyricsProviderSettings = {
-        ...current,
-        enabled: { ...current.enabled, spotify: true },
-        connections: { spotify: connection },
-      };
-      await LyricsProviderSettingsService.update(next);
-      setSettings(next);
-      setConfigProvider(null);
-      Alert.alert('Spotify connected', 'Spotify lyrics are enabled. Music will refresh the access token automatically.');
-    } catch (error) {
-      Alert.alert('Could not connect Spotify', error instanceof Error ? error.message : 'Check the Client ID and try again.');
-    } finally {
-      setSavingKey(null);
-    }
-  };
-
-  const disconnectSpotify = async () => {
-    if (savingKey !== null) return;
-    setSavingKey('spotify-disconnect');
-    try {
-      await SpotifyAuthService.disconnect();
-      setSettings(await LyricsProviderSettingsService.get());
-      setConfigProvider(null);
-    } catch {
-      Alert.alert('Could not disconnect Spotify', 'Try again.');
-    } finally {
-      setSavingKey(null);
-    }
-  };
-
   return (
     <AccountSubpageFrame onBack={navigation.goBack} title="Providers">
       <View style={{ marginTop: 30, borderRadius: 16, backgroundColor: cardSurface, paddingHorizontal: 14, overflow: 'hidden' }}>
         {orderedProviders.map((provider, index) => {
-          const configure = provider.id === 'spotify'
-            ? () => openProviderConfig('spotify')
-            : undefined;
-          const isConfigured = isLyricsProviderConfigured(provider.id, resolvedSettings.connections);
+          const isConfigured = provider.id === 'spotify'
+            ? spotifyAccountConnected
+            : true;
           const isEnabled = resolvedSettings.enabled[provider.id] && isConfigured;
           return (
             <View key={provider.id} style={{ minHeight: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
@@ -1276,16 +1278,7 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
                 </View>
               </View>
               <Text numberOfLines={1} style={{ flex: 1, marginLeft: 12, color: colors.text, fontSize: 16, fontWeight: '500' }}>{provider.name}</Text>
-              {configure ? (
-                <TouchableOpacity
-                  onPress={configure}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Configure ${provider.name}`}
-                  style={{ width: 42, height: 48, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <ThemedIonicons name="settings-outline" size={22} color={isConfigured ? colors.secondaryText : colors.mutedText} />
-                </TouchableOpacity>
-              ) : <View style={{ width: 42, height: 48 }} />}
+              <View style={{ width: 42, height: 48 }} />
               <View style={{ width: 60, alignItems: 'flex-end', justifyContent: 'center' }}>
                 <Switch
                   value={isEnabled}
@@ -1312,55 +1305,8 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
         })}
       </View>
       <Text style={{ color: colors.secondaryText, fontSize: 12, lineHeight: 17, marginTop: 12, marginHorizontal: 2 }}>
-        Disabled providers are skipped by LRC Checker. Connect Spotify before enabling it.
+        Spotify account sign-in is separate from lyric provider settings. Connect from Home or your profile settings, then enable Spotify here if you want it included in lyric searches.
       </Text>
-      <Modal visible={configProvider !== null} transparent animationType="fade" onRequestClose={() => setConfigProvider(null)}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={-190}
-        >
-          <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(0,0,0,0.66)' }}>
-            <View style={{ borderRadius: 22, padding: 20, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.separator }}>
-              <Text style={{ color: colors.text, fontSize: 20, fontWeight: '800', marginBottom: 6 }}>
-                Spotify connection
-              </Text>
-              <Text style={{ color: colors.secondaryText, fontSize: 13, lineHeight: 19, marginBottom: 15 }}>
-                Sign in once. Music renews short-lived access tokens automatically; Spotify may ask you to sign in again after six months.
-              </Text>
-              <TextInput
-                value={configDraft.clientId}
-                onChangeText={(clientId) => setConfigDraft((current) => ({ ...current, clientId }))}
-                placeholder="Spotify Client ID"
-                placeholderTextColor={colors.secondaryText}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={{ color: colors.text, backgroundColor: cardSurface, borderRadius: 13, minHeight: 48, paddingHorizontal: 13, marginBottom: 9 }}
-              />
-              <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 16, marginBottom: 8 }}>
-                Add this redirect URI in your Spotify Developer app: {SpotifyAuthService.redirectUri}
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-                <TouchableOpacity onPress={() => setConfigProvider(null)} style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: cardSurface }}>
-                  <Text style={{ color: colors.text, fontWeight: '700' }}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  disabled={!configReady || savingKey !== null}
-                  onPress={() => void connectSpotify()}
-                  style={{ flex: 1, minHeight: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FA243C', opacity: !configReady || savingKey !== null ? 0.6 : 1 }}
-                >
-                  <Text style={{ color: 'white', fontWeight: '700' }}>{savingKey === 'spotify-connect' ? 'Connecting…' : spotifyConnected ? 'Reconnect' : 'Connect Spotify'}</Text>
-                </TouchableOpacity>
-              </View>
-              {spotifyConnected ? (
-                <TouchableOpacity onPress={() => void disconnectSpotify()} disabled={savingKey !== null} style={{ alignSelf: 'center', paddingTop: 15, paddingBottom: 2 }}>
-                  <Text style={{ color: colors.secondaryText, fontWeight: '600' }}>{savingKey === 'spotify-disconnect' ? 'Disconnecting…' : 'Disconnect Spotify'}</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
     </AccountSubpageFrame>
   );
 };

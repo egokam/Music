@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Animated, AppState, Easing, Linking, NativeModules, StatusBar } from 'react-native';
+import { Alert, Animated, AppState, Easing, NativeModules, StatusBar } from 'react-native';
 import { NavigationContainer, useFocusEffect } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -22,7 +22,6 @@ import {
 } from './src/services/PlayerStatusStore';
 import { LibrarySelectionBarContext, PlaybackContext, RadioPlaybackStatusContext, type LibrarySelectionBarState } from './src/contexts/PlaybackContext';
 import { AppearanceThemeProvider, useAppearanceTheme } from './src/contexts/AppearanceThemeContext';
-import { NowPlayingWidgetService } from './src/services/NowPlayingWidgetService';
 import { AndroidUpdatePrompt } from './src/components/updates/AndroidUpdatePrompt';
 import { AUDIO_MIXES, AudiusCatalogService, type AudiusMixId } from './src/services/AudiusCatalogService';
 import { HomeScreen } from './src/screens/HomeScreen';
@@ -34,6 +33,8 @@ import { LrcCheckerService } from './src/services/LrcCheckerService';
 import { OfflineMusicService } from './src/services/OfflineMusicService';
 import { Id3SynchronizedLyricsService } from './src/services/Id3SynchronizedLyricsService';
 import { PlaylistStorageService } from './src/services/PlaylistStorageService';
+import { SpotifyCatalogService } from './src/services/SpotifyCatalogService';
+import { SpotifyPlaybackService } from './src/services/SpotifyPlaybackService';
 import type { PlaylistCoverSelection, PlaylistSummary, Track } from './src/types';
 import './styles.css';
 
@@ -234,49 +235,15 @@ const getNativePlaylistLoopMode = (
   return repeatMode === 'all' && nativeQueueMatches ? 'all' : 'none';
 };
 
-type WidgetLaunchAction = 'play' | 'toggle' | 'next' | 'previous';
-type WidgetLaunchRequest = {
-  action: WidgetLaunchAction;
-  trackId: string | null;
-  sequence: number;
-};
-
-const getWidgetLaunchRequest = (url: string): Omit<WidgetLaunchRequest, 'sequence'> | null => {
-  const prefix = 'musiqapp://widget/';
-  if (!url.startsWith(prefix)) return null;
-
-  const [route, query = ''] = url.slice(prefix.length).split('?', 2);
-  const getQueryValue = (key: string) => {
-    for (const pair of query.split('&')) {
-      const separator = pair.indexOf('=');
-      const rawKey = separator < 0 ? pair : pair.slice(0, separator);
-      if (rawKey !== key) continue;
-      const rawValue = separator < 0 ? '' : pair.slice(separator + 1);
-      try {
-        return decodeURIComponent(rawValue.replace(/\+/g, ' '));
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  };
-
-  const trackId = getQueryValue('trackId');
-  if (route === 'play' && trackId) return { action: 'play', trackId };
-  if (route !== 'action') return null;
-
-  const action = getQueryValue('action');
-  if (action !== 'toggle' && action !== 'next' && action !== 'previous') return null;
-  return { action, trackId };
-};
-
 const PlayerStatusBridge = ({
   playlist,
+  enabled,
   onStatus,
   onTrackIndexChange,
   getTrackIdForIndex,
 }: {
   playlist: AudioPlaylist;
+  enabled: boolean;
   onStatus: (status: PlayerPlaybackStatus) => void;
   onTrackIndexChange: (index: number) => void;
   getTrackIdForIndex: (index: number) => string | null;
@@ -291,6 +258,7 @@ const PlayerStatusBridge = ({
   }, [onTrackIndexChange]);
 
   useEffect(() => {
+    if (!enabled) return;
     const nextStatus = {
       trackId: getTrackIdForIndex(status.currentIndex),
       currentTime: status.currentTime,
@@ -301,20 +269,22 @@ const PlayerStatusBridge = ({
     };
     publishPlayerPlaybackStatus(nextStatus);
     onStatus(nextStatus);
-  }, [getTrackIdForIndex, onStatus, status]);
+  }, [enabled, getTrackIdForIndex, onStatus, status]);
 
   // trackChanged is the immediate signal. Reconcile from playlist status too,
   // so a missed native event cannot leave the UI and lock-screen metadata stale.
   useEffect(() => {
+    if (!enabled) return;
     reportTrackIndexChange(status.currentIndex);
-  }, [reportTrackIndexChange, status.currentIndex]);
+  }, [enabled, reportTrackIndexChange, status.currentIndex]);
 
   useEffect(() => {
+    if (!enabled) return;
     const subscription = playlist.addListener('trackChanged', ({ currentIndex }) => {
       reportTrackIndexChange(currentIndex);
     });
     return () => subscription.remove();
-  }, [playlist, reportTrackIndexChange]);
+  }, [enabled, playlist, reportTrackIndexChange]);
 
   return null;
 };
@@ -390,8 +360,6 @@ function AppContent() {
   const playerChromeHideProgress = useState(
     () => new Animated.Value(isLibraryChromeHidden ? 1 : 0),
   )[0];
-  const [widgetLaunchRequest, setWidgetLaunchRequest] = useState<WidgetLaunchRequest | null>(null);
-  const widgetLaunchSequenceRef = useRef(0);
   const [playbackQueue, setPlaybackQueue] = useState<Track[]>([]);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
@@ -659,25 +627,6 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    let mounted = true;
-    const handleURL = (url: string) => {
-      const request = getWidgetLaunchRequest(url);
-      if (!request) return;
-      widgetLaunchSequenceRef.current += 1;
-      setWidgetLaunchRequest({ ...request, sequence: widgetLaunchSequenceRef.current });
-    };
-    const subscription = Linking.addEventListener('url', ({ url }) => handleURL(url));
-    void Linking.getInitialURL().then((url) => {
-      if (mounted && url) handleURL(url);
-    }).catch(() => undefined);
-
-    return () => {
-      mounted = false;
-      subscription.remove();
-    };
-  }, []);
-
-  useEffect(() => {
     const manager = systemVolumeManager.current;
     if (!manager) return;
 
@@ -706,12 +655,8 @@ function AppContent() {
       }
       tracksRef.current = merged;
       setTracks(merged);
-      if (!query.trim()) {
-        void NowPlayingWidgetService.initialize(merged).catch(() => undefined);
-      }
     } catch (error) {
       if (generation === searchGeneration.current) {
-        void NowPlayingWidgetService.initialize(downloadsRef.current).catch(() => undefined);
         setLoadError(error instanceof Error ? error.message : 'Could not load the local music library.');
       }
     } finally {
@@ -729,7 +674,6 @@ function AppContent() {
     downloadsRef.current = merged;
     setTracks(merged);
     setDownloadedTracks(merged);
-    void NowPlayingWidgetService.initialize(merged).catch(() => undefined);
     return merged;
   }, []);
 
@@ -827,19 +771,6 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    // Register the widget layout as soon as the app starts. Keep this independent
-    // from library/storage hydration so an unrelated startup failure cannot leave
-    // WidgetKit without a layout in the shared app-group container.
-    void NowPlayingWidgetService.initialize().catch((error) => {
-      console.warn('[NowPlayingWidget] Initialization failed:', error);
-    });
-  }, []);
-
-  useEffect(() => {
-    NowPlayingWidgetService.setAppearance(isDark);
-  }, [isDark]);
-
-  useEffect(() => {
     for (const key of [
       'musiqapp-spicy-lyrics-enabled',
       'musiqapp-spicy-lyrics-over-cellular',
@@ -903,7 +834,6 @@ function AppContent() {
         void searchTracks();
         void loadPlaylists().catch(() => undefined);
         void LrcCheckerService.hydrate().catch(() => undefined);
-        void NowPlayingWidgetService.initialize(savedTracks).catch(() => undefined);
       }, 100);
     }).catch(() => {
       if (mounted) {
@@ -1066,15 +996,50 @@ function AppContent() {
   const playSelectedTrack = useCallback((track: Track, nextQueue: Track[]) => {
     const offlineTrack = downloadsRef.current.find((saved) => saved.id === track.id);
     const selectedTrack = offlineTrack ?? track;
+    const queueWithSelectedTrack = nextQueue.some((item) => item.id === selectedTrack.id)
+      ? nextQueue
+      : [selectedTrack, ...nextQueue];
+
+    if (selectedTrack.provider === 'spotify' && selectedTrack.providerId && !selectedTrack.localUri) {
+      activateTrack(selectedTrack);
+      updatePlaybackQueue(queueWithSelectedTrack);
+      rebuildNativeQueue([selectedTrack], selectedTrack.id, false);
+      playerCurrentTimeRef.current = 0;
+      playerDurationRef.current = selectedTrack.durationSeconds ?? 0;
+      playerPlayingRef.current = true;
+      setPlayerDuration(selectedTrack.durationSeconds ?? 0);
+      setPlayerIsPlaying(true);
+      publishPlayerPlaybackStatus({
+        trackId: selectedTrack.id,
+        currentTime: 0,
+        duration: selectedTrack.durationSeconds ?? 0,
+        playing: true,
+        didJustFinish: false,
+        playbackRate: 1,
+      });
+      void SpotifyPlaybackService.playTrack(selectedTrack.providerId).catch((error) => {
+        if (activeTrackRef.current?.id !== selectedTrack.id) return;
+        playerPlayingRef.current = false;
+        setPlayerIsPlaying(false);
+        publishPlayerPlaybackStatus({
+          trackId: selectedTrack.id,
+          currentTime: playerCurrentTimeRef.current,
+          duration: playerDurationRef.current,
+          playing: false,
+          didJustFinish: false,
+          playbackRate: 1,
+        });
+        Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'Spotify could not start playback.');
+      });
+      return;
+    }
+
     const audioUri = selectedTrack.localUri ?? selectedTrack.streamUrl;
     if (!audioUri) {
       Alert.alert('Track unavailable', 'This file does not have a playable audio source.');
       return;
     }
 
-    const queueWithSelectedTrack = nextQueue.some((item) => item.id === selectedTrack.id)
-      ? nextQueue
-      : [selectedTrack, ...nextQueue];
     activateTrack(selectedTrack);
     updatePlaybackQueue(queueWithSelectedTrack);
     rebuildNativeQueue(queueWithSelectedTrack, selectedTrack.id, false);
@@ -1223,21 +1188,6 @@ function AppContent() {
     playSelectedTrack(track, queue);
   }, [playSelectedTrack]);
 
-  useEffect(() => {
-    if (!activeTrack) return;
-    // WidgetKit reloads are budgeted by iOS. This widget has no progress UI,
-    // so publish only on track, playback, or appearance changes instead of
-    // requesting a timeline reload every two seconds while music is playing.
-    void NowPlayingWidgetService.update(
-      activeTrack,
-      playerPlayingRef.current,
-      playerCurrentTimeRef.current,
-      playerDurationRef.current,
-    ).catch((error) => {
-      console.warn('[NowPlayingWidget] Could not publish playback state:', error);
-    });
-  }, [activeTrack, isDark, playerIsPlaying]);
-
   const loadMoreAudiusMixTracks = useCallback(async (mixId: string) => {
     if (!AUDIO_MIXES.some((mix) => mix.id === mixId) || loadingAudiusMixPages.current.has(mixId)) return;
     loadingAudiusMixPages.current.add(mixId);
@@ -1290,6 +1240,17 @@ function AppContent() {
   }, [activateTrack, loadMoreAudiusMixTracks, player]);
 
   const togglePlayback = useCallback(() => {
+    if (activeTrackRef.current?.provider === 'spotify') {
+      const shouldResume = !playerPlayingRef.current;
+      playerPlayingRef.current = shouldResume;
+      setPlayerIsPlaying(shouldResume);
+      void (shouldResume ? SpotifyPlaybackService.resume() : SpotifyPlaybackService.pause()).catch((error) => {
+        playerPlayingRef.current = !shouldResume;
+        setPlayerIsPlaying(!shouldResume);
+        Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'Spotify could not change playback.');
+      });
+      return;
+    }
     if (playerPlayingRef.current) player.pause();
     else player.play();
   }, [player]);
@@ -1303,6 +1264,10 @@ function AppContent() {
   }, []);
 
   const beginFastForward = useCallback(() => {
+    if (activeTrackRef.current?.provider === 'spotify') {
+      void SpotifyPlaybackService.seek(playerCurrentTimeRef.current + 5).catch(() => undefined);
+      return;
+    }
     playerPlaybackRateRef.current = 2;
     player.setPlaybackRate(2, 'high');
   }, [player]);
@@ -1368,8 +1333,12 @@ function AppContent() {
     }
 
     if (trackFinished && repeatMode === 'one' && activeTrackRef.current) {
-      void player.seekTo(0);
-      player.play();
+      if (activeTrackRef.current.provider === 'spotify') {
+        void SpotifyPlaybackService.seek(0).then(() => SpotifyPlaybackService.resume()).catch(() => undefined);
+      } else {
+        void player.seekTo(0);
+        player.play();
+      }
       return;
     }
 
@@ -1428,6 +1397,68 @@ function AppContent() {
       advanceQueue(true);
     }
   }, [advanceQueue]);
+
+  useEffect(() => {
+    if (activeTrack?.provider !== 'spotify' || !activeTrack.providerId) return undefined;
+    let mounted = true;
+    let polling = false;
+
+    const refreshSpotifyPlayback = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const state = await SpotifyPlaybackService.getPlaybackState();
+        if (!mounted) return;
+        const currentTrack = activeTrackRef.current;
+        if (!currentTrack || currentTrack.provider !== 'spotify') return;
+
+        if (state?.trackId && currentTrack.providerId !== state.trackId) {
+          const queuedTrack = queueRef.current.find((track) => (
+            track.provider === 'spotify' && track.providerId === state.trackId
+          ));
+          if (queuedTrack) {
+            activateTrack(queuedTrack);
+            return;
+          }
+          const changedTrack = await SpotifyCatalogService.getTrackById(state.trackId).catch(() => null);
+          if (!mounted || activeTrackRef.current?.id !== currentTrack.id || !changedTrack) return;
+          updatePlaybackQueue([changedTrack]);
+          activateTrack(changedTrack);
+          return;
+        }
+
+        const duration = state?.durationSeconds ?? currentTrack.durationSeconds ?? 0;
+        const currentTime = state?.progressSeconds ?? playerCurrentTimeRef.current;
+        const finished = Boolean(
+          state
+          && !state.isPlaying
+          && duration > 0
+          && currentTime >= duration - 1.5,
+        );
+        const status: PlayerPlaybackStatus = {
+          trackId: currentTrack.id,
+          currentTime,
+          duration,
+          playing: state?.isPlaying ?? false,
+          didJustFinish: finished,
+          playbackRate: 1,
+        };
+        publishPlayerPlaybackStatus(status);
+        handlePlayerStatus(status);
+      } catch {
+        // Keep the last remote player status if Spotify is briefly unreachable.
+      } finally {
+        polling = false;
+      }
+    };
+
+    void refreshSpotifyPlayback();
+    const interval = setInterval(() => { void refreshSpotifyPlayback(); }, 2_000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, [activeTrack?.id, activeTrack?.provider, activeTrack?.providerId, activateTrack, handlePlayerStatus, updatePlaybackQueue]);
 
   const skipNext = useCallback(() => advanceQueue(false), [advanceQueue]);
 
@@ -1491,6 +1522,19 @@ function AppContent() {
       return;
     }
 
+    if (activeTrack?.provider === 'spotify') {
+      if (playerCurrentTimeRef.current > 3) {
+        void SpotifyPlaybackService.seek(0).catch(() => undefined);
+        return;
+      }
+      const currentQueue = queueRef.current.length > 0 ? queueRef.current : tracksRef.current;
+      const currentIndex = currentQueue.findIndex((track) => track.id === activeTrack.id);
+      const previousTrack = currentIndex > 0 ? currentQueue[currentIndex - 1] : null;
+      if (previousTrack) playSelectedTrack(previousTrack, currentQueue);
+      else void SpotifyPlaybackService.previous().catch(() => undefined);
+      return;
+    }
+
     if (!pendingPlaylistTrackIdRef.current && playerCurrentTimeRef.current > 3) {
       void player.seekTo(0);
       return;
@@ -1505,85 +1549,19 @@ function AppContent() {
     }
   }, [navigateNativeQueueToTrack, playSelectedTrack, player]);
 
-  // Widget actions reuse the app's existing playback callbacks, which mutate the native playlist.
-  // eslint-disable-next-line react-hooks/immutability
-  useEffect(() => {
-    const request = widgetLaunchRequest;
-    if (!request || apiInitializing) return;
-    let cancelled = false;
-
-    const clearRequest = () => {
-      setWidgetLaunchRequest((current) => (
-        current?.sequence === request.sequence ? null : current
-      ));
-    };
-
-    const handleWidgetAction = async () => {
-      const active = activeTrackRef.current;
-      const findWidgetTrack = async (trackId: string | null) => {
-        if (!trackId) return null;
-        const libraryTrack = tracksRef.current.find((track) => track.id === trackId);
-        if (libraryTrack) return libraryTrack;
-        const savedTrack = await NowPlayingWidgetService.getSavedTrack();
-        return savedTrack?.id === trackId ? savedTrack : null;
-      };
-
-      if (request.action === 'next' || request.action === 'previous') {
-        if (active) {
-          if (request.action === 'next') skipNext();
-          else skipPrevious();
-          clearRequest();
-          return;
-        }
-
-        const anchorTrack = await findWidgetTrack(request.trackId);
-        if (cancelled) return;
-        if (anchorTrack) {
-          const queue = queueRef.current.length > 0 ? [...queueRef.current] : [...tracksRef.current];
-          let anchorIndex = queue.findIndex((track) => track.id === anchorTrack.id);
-          if (anchorIndex < 0) {
-            queue.push(anchorTrack);
-            anchorIndex = queue.length - 1;
-          }
-          const direction = request.action === 'next' ? 1 : -1;
-          const targetIndex = queue.length > 1
-            ? (anchorIndex + direction + queue.length) % queue.length
-            : anchorIndex;
-          playTrack(queue[targetIndex], queue);
-        }
-        clearRequest();
-        return;
-      }
-
-      const selectedTrack = await findWidgetTrack(request.trackId);
-      if (cancelled) return;
-
-      if (selectedTrack && activeTrackRef.current?.id === selectedTrack.id) {
-        togglePlayback();
-      } else if (selectedTrack) {
-        const queue = tracksRef.current.some((track) => track.id === selectedTrack.id)
-          ? tracksRef.current
-          : [selectedTrack, ...tracksRef.current];
-        playTrack(selectedTrack, queue);
-      } else if (request.action === 'toggle' && activeTrackRef.current) {
-        togglePlayback();
-      }
-      clearRequest();
-    };
-
-    void handleWidgetAction().catch(() => {
-      clearRequest();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [apiInitializing, playTrack, skipNext, skipPrevious, togglePlayback, tracks, widgetLaunchRequest]);
-
   const seekTo = useCallback((seconds: number) => {
+    if (activeTrackRef.current?.provider === 'spotify') {
+      void SpotifyPlaybackService.seek(seconds).catch(() => undefined);
+      return;
+    }
     void player.seekTo(Math.max(0, seconds));
   }, [player]);
 
   const beginRewind = useCallback(() => {
+    if (activeTrackRef.current?.provider === 'spotify') {
+      void SpotifyPlaybackService.seek(Math.max(0, playerCurrentTimeRef.current - 5)).catch(() => undefined);
+      return;
+    }
     if (rewindSeekIntervalRef.current) clearInterval(rewindSeekIntervalRef.current);
     const startPosition = playerCurrentTimeRef.current;
     const startedAt = Date.now();
@@ -1615,6 +1593,11 @@ function AppContent() {
     const nextVolume = Math.max(0, Math.min(1, volume));
     playerVolumeRef.current = nextVolume;
     setPlayerVolumeState(nextVolume);
+
+    if (activeTrackRef.current?.provider === 'spotify') {
+      void SpotifyPlaybackService.setVolume(nextVolume).catch(() => undefined);
+      return;
+    }
 
     const manager = systemVolumeManager.current;
     if (manager) {
@@ -2085,7 +2068,6 @@ function AppContent() {
     const nextTracks = [trackWithFavoriteState, ...tracksRef.current.filter((item) => item.id !== updated.id)];
     tracksRef.current = nextTracks;
     setTracks(nextTracks);
-    void NowPlayingWidgetService.initialize(nextTracks).catch(() => undefined);
     return trackWithFavoriteState;
   }, [player, rebuildNativeQueue, updateTrackWithLyrics]);
 
@@ -2177,7 +2159,6 @@ function AppContent() {
     const nextTracks = [importedTrack, ...tracksRef.current.filter((track) => track.id !== importedTrack.id)];
     tracksRef.current = nextTracks;
     setTracks(nextTracks);
-    void NowPlayingWidgetService.initialize(nextTracks).catch(() => undefined);
     return importedTrack;
   }, []);
 
@@ -2194,7 +2175,6 @@ function AppContent() {
     const nextTracks = [importedTrack, ...tracksRef.current.filter((track) => track.id !== importedTrack.id)];
     tracksRef.current = nextTracks;
     setTracks(nextTracks);
-    void NowPlayingWidgetService.initialize(nextTracks).catch(() => undefined);
     return importedTrack;
   }, []);
 
@@ -2226,7 +2206,6 @@ function AppContent() {
     const nextTracks = localTracks.map((track) => ({ ...track, isFavorite: favoriteIds.has(track.id) }));
     tracksRef.current = nextTracks;
     setTracks(nextTracks);
-    void NowPlayingWidgetService.initialize(nextTracks).catch(() => undefined);
     return result;
   }, []);
 
@@ -2369,6 +2348,7 @@ function AppContent() {
           <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} animated />
           <PlayerStatusBridge
             playlist={expoPlaylist}
+            enabled={activeTrack?.provider !== 'spotify'}
             onStatus={handlePlayerStatus}
             onTrackIndexChange={handlePlaylistTrackIndexChange}
             getTrackIdForIndex={getPlaylistTrackId}

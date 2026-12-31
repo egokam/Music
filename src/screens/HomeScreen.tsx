@@ -16,7 +16,7 @@ import {
   type View as NativeView,
   type ViewStyle,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
@@ -28,7 +28,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SkeletonBlock, SkeletonPulse } from '../components/Skeleton';
 import { usePlaybackActions } from '../contexts/PlaybackContext';
 import { NativeBackButton } from '../components/songs/SongsHeader';
-import { AUDIO_MIXES, GENRE_MIXES, AudiusCatalogService, type AudiusMixDefinition, type AudiusMixId, type GenreMixId } from '../services/AudiusCatalogService';
+import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
+import { SpotifyCatalogService, type SpotifyHomeContent, type SpotifyMadeForYouCard, type SpotifyPlaylist } from '../services/SpotifyCatalogService';
 import type { Track } from '../types';
 
 type HomeNavigation = BottomTabNavigationProp<{
@@ -49,7 +50,6 @@ type RadioStation = {
   lastcheckok?: number | boolean;
 };
 
-type MixTracks = Record<AudiusMixId, Track[]>;
 type QuranSurah = {
   number: number;
   englishName: string;
@@ -63,16 +63,6 @@ type QuranReciter = {
   arabicName?: string;
   artwork?: string;
 };
-type GenreMixTracks = Record<GenreMixId, Track[]>;
-
-const emptyGenreMixTracks = (): GenreMixTracks => ({
-  lofi: [],
-  afrohouse: [],
-  'trip-hop': [],
-  chillpop: [],
-});
-
-const GENRE_MIX_QUEUE_SIZE = 18;
 const QURAN_SURAHS_URL = 'https://api.alquran.cloud/v1/surah';
 const QURAN_AUDIO_URL = 'https://cdn.islamic.network/quran/audio-surah';
 const SUDAIS_SHURAIM_ARABIC_AUDIO_URL = 'https://www.quranurdu.com/Quran_PDF/Quran/Sudais';
@@ -329,14 +319,6 @@ const RADIO_DIRECTORY_MIRRORS = [
 const PAYPAL_DONATION_URL = 'https://paypal.me/kotmanii';
 const PAYPAL_ME_SETUP_URL = 'https://www.paypal.com/paypalme/';
 
-const emptyMixTracks = (): MixTracks => ({
-  arabic: [],
-  morocco: [],
-  english: [],
-  'mix-2026': [],
-  'golden-2017': [],
-});
-
 const getStationStreamUrl = (station: RadioStation) => {
   const url = station.url_resolved?.trim() || station.url?.trim() || '';
   return url.startsWith('https://') ? url : '';
@@ -443,125 +425,116 @@ const DiscoveryCardSkeleton = () => (
   </SkeletonPulse>
 );
 
-const NonStopMixCard = memo(({
-  mix,
-  tracks,
-  loading,
+const SpotifyShelfCard = memo(({
+  title,
+  subtitle,
+  artwork,
   width,
   onPress,
 }: {
-  mix: AudiusMixDefinition;
-  tracks: Track[];
-  loading: boolean;
+  title: string;
+  subtitle: string;
+  artwork: string;
   width: number;
   onPress: () => void;
 }) => {
   const [failedArtwork, setFailedArtwork] = useState('');
-  const artwork = tracks[0]?.artwork;
   const artworkFailed = Boolean(artwork) && failedArtwork === artwork;
 
   return (
     <PressableCard
       style={{ width, marginRight: 13 }}
       onPress={onPress}
-      accessibilityLabel={tracks.length ? `Play the ${mix.title} non-stop mix` : `Refresh the ${mix.title} mix`}
+      accessibilityLabel={`Open ${title} in Spotify`}
     >
       <View style={{ width, height: width, borderRadius: 20, overflow: 'hidden', backgroundColor: '#161619', borderWidth: 1, borderColor: '#28282D', justifyContent: 'center', alignItems: 'center' }}>
         {artwork && !artworkFailed ? (
-          <Image source={{ uri: artwork }} onError={() => setFailedArtwork(artwork ?? '')} resizeMode="cover" style={{ position: 'absolute', width: '100%', height: '100%' }} />
+          <ExpoImage source={{ uri: artwork }} onError={() => setFailedArtwork(artwork)} contentFit="cover" transition={180} style={{ position: 'absolute', width: '100%', height: '100%' }} />
         ) : (
           <LinearGradient colors={['#282027', '#111114', '#09090A']} style={{ position: 'absolute', width: '100%', height: '100%' }} />
         )}
-        <LinearGradient
-          colors={['rgba(0,0,0,0.25)', 'rgba(0,0,0,0.54)', 'rgba(0,0,0,0.82)']}
-          locations={[0, 0.52, 1]}
-          style={{ position: 'absolute', width: '100%', height: '100%' }}
-        />
-        <View style={{ position: 'absolute', top: 13, flexDirection: 'row', alignItems: 'center', gap: 5, opacity: 0.92 }}>
-          <Ionicons name="infinite" size={15} color="white" />
-          <Text style={{ color: 'white', fontSize: 10, fontWeight: '800', letterSpacing: 1.15, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 3 }}>NON-STOP</Text>
-        </View>
-        <Text
-          numberOfLines={2}
-          style={{ color: 'white', fontSize: mix.id === 'golden-2017' ? 23 : 25, lineHeight: 29, fontWeight: '800', letterSpacing: -0.55, textAlign: 'center', paddingHorizontal: 13, textShadowColor: mix.glow, textShadowRadius: 17, textShadowOffset: { width: 0, height: 0 } }}
-        >
-          {mix.title}
-        </Text>
-        <View style={{ position: 'absolute', bottom: 12, right: 12, width: 31, height: 31, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.58)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}>
-          {loading && tracks.length === 0 ? <ActivityIndicator size="small" color="white" /> : (
-            <Ionicons name={tracks.length ? 'play' : 'refresh'} size={15} color="white" />
-          )}
-        </View>
-        {loading && tracks.length === 0 ? <DiscoveryCardSkeleton /> : null}
-      </View>
-      <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700', marginTop: 10 }}>{mix.title}</Text>
-      <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
-        {tracks.length ? `Audius · ${tracks.length} tracks` : loading ? 'Finding your mix…' : 'Tap to try again'}
-      </Text>
-    </PressableCard>
-  );
-});
-NonStopMixCard.displayName = 'NonStopMixCard';
-
-const GenreMixCard = memo(({
-  genreMix,
-  tracks,
-  loading,
-  width,
-  onPress,
-}: {
-  genreMix: (typeof GENRE_MIXES)[number];
-  tracks: Track[];
-  loading: boolean;
-  width: number;
-  onPress: () => void;
-}) => {
-  const [failedArtwork, setFailedArtwork] = useState('');
-  const artwork = tracks[0]?.artwork;
-  const artworkFailed = Boolean(artwork) && failedArtwork === artwork;
-
-  return (
-    <PressableCard
-      style={{ width, marginRight: 13 }}
-      onPress={onPress}
-      accessibilityLabel={tracks.length ? `Play the ${genreMix.title} mix` : `Refresh the ${genreMix.title} mix`}
-    >
-      <View style={{ width, height: width, borderRadius: 20, overflow: 'hidden', backgroundColor: '#161619', borderWidth: 1, borderColor: '#302735', justifyContent: 'center', alignItems: 'center' }}>
-        {artwork && !artworkFailed ? (
-          <Image source={{ uri: artwork }} onError={() => setFailedArtwork(artwork ?? '')} resizeMode="cover" style={{ position: 'absolute', width: '100%', height: '100%' }} />
-        ) : (
-          <LinearGradient colors={['#392A3C', '#19141C', '#09090A']} style={{ position: 'absolute', width: '100%', height: '100%' }} />
-        )}
-        <LinearGradient
-          colors={['rgba(0,0,0,0.22)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.84)']}
-          locations={[0, 0.52, 1]}
-          style={{ position: 'absolute', width: '100%', height: '100%' }}
-        />
+        <LinearGradient colors={['rgba(0,0,0,0.12)', 'rgba(0,0,0,0.68)']} locations={[0.12, 1]} style={{ position: 'absolute', width: '100%', height: '100%' }} />
         <View style={{ position: 'absolute', top: 13, flexDirection: 'row', alignItems: 'center', gap: 5, opacity: 0.94 }}>
-          <Ionicons name="sparkles" size={14} color="#E4C5F0" />
-          <Text style={{ color: 'white', fontSize: 10, fontWeight: '800', letterSpacing: 1.15, textShadowColor: 'rgba(0,0,0,0.85)', textShadowRadius: 3 }}>GENRE MIX</Text>
+          <FontAwesome name="spotify" size={14} color="#1ED760" />
+          <Text style={{ color: 'white', fontSize: 10, fontWeight: '800', letterSpacing: 1.1 }}>SPOTIFY</Text>
         </View>
-        <Text
-          numberOfLines={2}
-          style={{ color: 'white', fontSize: 25, lineHeight: 29, fontWeight: '800', letterSpacing: -0.55, textAlign: 'center', paddingHorizontal: 13, textShadowColor: '#D4B2E4', textShadowRadius: 17, textShadowOffset: { width: 0, height: 0 } }}
-        >
-          {genreMix.title}
-        </Text>
+        <Text numberOfLines={2} style={{ color: 'white', fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.45, textAlign: 'center', paddingHorizontal: 13, textShadowColor: 'rgba(0,0,0,0.9)', textShadowRadius: 8 }}>{title}</Text>
         <View style={{ position: 'absolute', bottom: 12, right: 12, width: 31, height: 31, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.58)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}>
-          {loading && tracks.length === 0 ? <ActivityIndicator size="small" color="white" /> : (
-            <Ionicons name={tracks.length ? 'play' : 'refresh'} size={15} color="white" />
-          )}
+          <Ionicons name="open-outline" size={15} color="white" />
         </View>
-        {loading && tracks.length === 0 ? <DiscoveryCardSkeleton /> : null}
       </View>
-      <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700', marginTop: 10 }}>{genreMix.title}</Text>
-      <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
-        {tracks.length ? `Audius · ${tracks.length} tracks` : loading ? `Finding ${genreMix.title} tracks…` : 'Tap to try again'}
-      </Text>
+      <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700', marginTop: 10 }}>{title}</Text>
+      <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>{subtitle}</Text>
     </PressableCard>
   );
 });
-GenreMixCard.displayName = 'GenreMixCard';
+SpotifyShelfCard.displayName = 'SpotifyShelfCard';
+
+const SpotifyShelfSkeleton = ({
+  width,
+  onConnect,
+  locked,
+  showConnect = true,
+}: {
+  width: number;
+  onConnect: () => void;
+  locked: boolean;
+  showConnect?: boolean;
+}) => (
+  <View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
+      {[0, 1].map((item) => (
+        <View key={item} style={{ width, marginRight: 13 }}>
+          <View style={{ width, height: width, borderRadius: 20, overflow: 'hidden', backgroundColor: '#121214', borderWidth: 1, borderColor: '#28282D', alignItems: 'center', justifyContent: 'center' }}>
+            <SkeletonPulse style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
+              <SkeletonBlock style={{ width: '100%', height: '100%', backgroundColor: '#1B1B1F', borderRadius: 19 }} />
+              <SkeletonBlock style={{ position: 'absolute', top: 15, left: 15, width: 68, height: 9, borderRadius: 5 }} />
+              <SkeletonBlock style={{ position: 'absolute', bottom: 17, left: 15, width: '67%', height: 13, borderRadius: 7 }} />
+            </SkeletonPulse>
+            <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}>
+              {locked ? <Ionicons name="lock-closed" size={17} color="#B5B5BC" /> : <ActivityIndicator size="small" color="#B5B5BC" />}
+            </View>
+          </View>
+          <SkeletonBlock style={{ width: '70%', height: 14, borderRadius: 7, marginTop: 10 }} />
+          <SkeletonBlock style={{ width: '48%', height: 11, borderRadius: 6, marginTop: 7 }} />
+        </View>
+      ))}
+    </ScrollView>
+    {locked && showConnect ? (
+      <View style={{ alignItems: 'center', paddingTop: 12, paddingBottom: 2 }}>
+        <Text style={{ color: '#A1A1A6', fontSize: 13, fontWeight: '600', textAlign: 'center', marginBottom: 12 }}>Connect Spotify to unlock your music</Text>
+        <TouchableOpacity onPress={onConnect} activeOpacity={0.82} accessibilityRole="button" accessibilityLabel="Connect Spotify" style={{ minHeight: 46, minWidth: 180, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 19, backgroundColor: '#FA243C' }}>
+          <FontAwesome name="spotify" size={19} color="white" />
+          <Text style={{ color: 'white', fontSize: 14, fontWeight: '800' }}>Connect Spotify</Text>
+        </TouchableOpacity>
+      </View>
+    ) : null}
+  </View>
+);
+
+const SpotifyShelfError = ({
+  message,
+  accent,
+  onRetry,
+  onReconnect,
+}: {
+  message: string;
+  accent: string;
+  onRetry: () => void;
+  onReconnect: () => void;
+}) => (
+  <View style={{ minHeight: 122, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 15 }}>
+    <Text style={{ color: '#A1A1A6', fontSize: 12, fontWeight: '600', textAlign: 'center' }}>{message}</Text>
+    <View style={{ flexDirection: 'row', gap: 9, marginTop: 13 }}>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Retry Spotify loading" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#252529' }}>
+        <Text style={{ color: 'white', fontSize: 12, fontWeight: '700' }}>Retry</Text>
+      </TouchableOpacity>
+      <TouchableOpacity onPress={onReconnect} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Reconnect Spotify" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: accent }}>
+        <Text style={{ color: 'white', fontSize: 12, fontWeight: '800' }}>Reconnect Spotify</Text>
+      </TouchableOpacity>
+    </View>
+  </View>
+);
 
 const QuranReciterCard = memo(({
   reciter,
@@ -705,7 +678,21 @@ export const HomeScreen = () => {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const { activeTrack, playTrack, togglePlayback } = usePlaybackActions();
   const { isDark, colors } = useAppearanceTheme();
-  const [mixTracks, setMixTracks] = useState<MixTracks>(emptyMixTracks);
+  const [spotifyHomeContent, setSpotifyHomeContent] = useState<SpotifyHomeContent>({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
+  const [spotifyConnected, setSpotifyConnected] = useState(false);
+  const [spotifyConnectionChecked, setSpotifyConnectionChecked] = useState(false);
+  const [spotifyLoading, setSpotifyLoading] = useState(true);
+  const [spotifyError, setSpotifyError] = useState('');
+  const spotifyRequestId = useRef(0);
+  const spotifyMadeForYouCards = useMemo<SpotifyMadeForYouCard[]>(() => (
+    spotifyHomeContent.madeForYou.length ? spotifyHomeContent.madeForYou : spotifyHomeContent.topTracks.map((track) => ({
+      id: track.id,
+      title: track.title,
+      subtitle: `${track.artist} · ${track.album}`,
+      artwork: track.artwork,
+      url: track.shareUrl || `https://open.spotify.com/track/${encodeURIComponent(track.providerId ?? '')}`,
+    }))
+  ), [spotifyHomeContent.madeForYou, spotifyHomeContent.topTracks]);
   const [quranSurahs, setQuranSurahs] = useState<QuranSurah[]>([]);
   const [quranLoading, setQuranLoading] = useState(true);
   const [quranUnavailable, setQuranUnavailable] = useState(false);
@@ -726,19 +713,12 @@ export const HomeScreen = () => {
     extrapolate: 'clamp',
   }), [quranSheetHeight, quranSheetTranslateY]);
   const [quranSheetClosing, setQuranSheetClosing] = useState(false);
-  const [genreRetryKey, setGenreRetryKey] = useState(0);
-  const [genreTracks, setGenreTracks] = useState<GenreMixTracks>(emptyGenreMixTracks);
-  const [genreLoading, setGenreLoading] = useState(true);
-  const [genreUnavailable, setGenreUnavailable] = useState(false);
-  const genreRequestId = useRef(0);
   const quranReciterCatalogRequest = useRef(false);
   const pinnedQuranRecitersRef = useRef<QuranReciter[]>([...QURAN_RECITERS]);
   const editedQuranReciterPins = useRef(false);
   const quranBlurTarget = useRef<ElementRef<typeof NativeView> | null>(null);
   const [stations, setStations] = useState<RadioStation[]>([]);
-  const [mixLoading, setMixLoading] = useState(true);
   const [radioLoading, setRadioLoading] = useState(true);
-  const [mixUnavailable, setMixUnavailable] = useState(false);
   const [radioUnavailable, setRadioUnavailable] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const topInsetCompensation = Math.max(0, insets.top - 24);
@@ -779,30 +759,48 @@ export const HomeScreen = () => {
     return () => intro.stop();
   }, [introOpacity, introY]);
 
+  const loadSpotifyHome = useCallback(async () => {
+    const requestId = ++spotifyRequestId.current;
+    setSpotifyLoading(true);
+    setSpotifyError('');
+    try {
+      const connected = await SpotifyAccountAuthService.hasHomeAccess();
+      if (spotifyRequestId.current !== requestId) return;
+      setSpotifyConnected(connected);
+      setSpotifyConnectionChecked(true);
+      if (!connected) {
+        setSpotifyHomeContent({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
+        return;
+      }
+      const content = await SpotifyCatalogService.getHomeContent();
+      if (spotifyRequestId.current !== requestId) return;
+      setSpotifyHomeContent(content);
+    } catch (error) {
+      if (spotifyRequestId.current !== requestId) return;
+      const stillConnected = await SpotifyAccountAuthService.hasHomeAccess().catch(() => false);
+      if (spotifyRequestId.current !== requestId) return;
+      setSpotifyConnected(stillConnected);
+      setSpotifyConnectionChecked(true);
+      if (!stillConnected) setSpotifyHomeContent({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
+      setSpotifyError(error instanceof Error ? error.message : 'Spotify music could not be loaded.');
+    } finally {
+      if (spotifyRequestId.current === requestId) setSpotifyLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    void loadSpotifyHome();
+    return () => { spotifyRequestId.current += 1; };
+  }, [loadSpotifyHome]));
+
   useEffect(() => {
     let mounted = true;
-    void Promise.all([
-      Promise.all(AUDIO_MIXES.map(async (mix) => {
-        try {
-          return { id: mix.id, tracks: await AudiusCatalogService.getMixTracks(mix.id) };
-        } catch {
-          return { id: mix.id, tracks: [] as Track[] };
-        }
-      })),
-      loadHomeStations().catch(() => null),
-    ]).then(([results, radioStations]) => {
+    void loadHomeStations().catch(() => null).then((radioStations) => {
       if (!mounted) return;
-      const nextMixes = emptyMixTracks();
-      results.forEach(({ id, tracks }) => { nextMixes[id] = tracks; });
-      setMixTracks(nextMixes);
-      setMixUnavailable(!results.some(({ tracks }) => tracks.length > 0));
       setStations(radioStations ?? []);
       setRadioUnavailable(!radioStations);
     }).finally(() => {
-      if (mounted) {
-        setMixLoading(false);
-        setRadioLoading(false);
-      }
+      if (mounted) setRadioLoading(false);
     });
 
     return () => { mounted = false; };
@@ -836,30 +834,6 @@ export const HomeScreen = () => {
 
     return () => { mounted = false; };
   }, [quranRetryKey]);
-
-  useEffect(() => {
-    const requestId = ++genreRequestId.current;
-
-    void Promise.all(GENRE_MIXES.map(async (genreMix) => {
-      try {
-        return { genreMixId: genreMix.id, tracks: await AudiusCatalogService.getGenreMixTracks(genreMix.id, 0, GENRE_MIX_QUEUE_SIZE) };
-      } catch {
-        return { genreMixId: genreMix.id, tracks: [] as Track[] };
-      }
-    })).then((results) => {
-      if (genreRequestId.current !== requestId) return;
-      const nextGenreTracks = emptyGenreMixTracks();
-      results.forEach(({ genreMixId, tracks }) => { nextGenreTracks[genreMixId] = tracks; });
-      setGenreTracks(nextGenreTracks);
-      setGenreUnavailable(!results.some(({ tracks }) => tracks.length > 0));
-    }).finally(() => {
-      if (genreRequestId.current === requestId) setGenreLoading(false);
-    });
-
-    return () => {
-      if (genreRequestId.current === requestId) genreRequestId.current += 1;
-    };
-  }, [refreshKey, genreRetryKey]);
 
   const radioTracks = useMemo(() => stations.map(toStationTrack), [stations]);
   const retryQuranCatalog = useCallback(() => {
@@ -995,27 +969,12 @@ export const HomeScreen = () => {
   }, [availableQuranReciters, reciterSearch]);
 
   const refreshDiscovery = useCallback(() => {
-    setMixLoading(true);
     setRadioLoading(true);
-    setGenreLoading(true);
-    setMixUnavailable(false);
     setRadioUnavailable(false);
-    setGenreUnavailable(false);
     retryQuranCatalog();
     setRefreshKey((current) => current + 1);
-  }, [retryQuranCatalog]);
-
-  const refreshGenres = useCallback(() => {
-    setGenreLoading(true);
-    setGenreUnavailable(false);
-    setGenreRetryKey((current) => current + 1);
-  }, []);
-
-  const playMix = useCallback((mixId: AudiusMixId) => {
-    const queue = mixTracks[mixId];
-    if (queue.length > 0) playTrack(queue[0], queue);
-    else if (!mixLoading) refreshDiscovery();
-  }, [mixLoading, mixTracks, playTrack, refreshDiscovery]);
+    void loadSpotifyHome();
+  }, [loadSpotifyHome, retryQuranCatalog]);
 
   const playQuranSurah = useCallback((reciter: QuranReciter, startingSurahNumber = 1) => {
     if (quranLoading) return;
@@ -1045,19 +1004,23 @@ export const HomeScreen = () => {
     else playTrack(selectedTrack, queue);
   }, [activeTrack?.id, playTrack, quranLoading, quranSurahs, quranUnavailable, retryQuranCatalog, togglePlayback]);
 
-  const playGenreMix = useCallback((genreMixId: GenreMixId) => {
-    const queue = genreTracks[genreMixId];
-    const firstTrack = queue[0];
-    if (!firstTrack) {
-      if (genreLoading) return;
-      setGenreLoading(true);
-      setGenreUnavailable(false);
-      setGenreRetryKey((current) => current + 1);
-      return;
+  const connectSpotify = useCallback(async () => {
+    try {
+      await SpotifyAccountAuthService.connectAndSave();
+      await loadSpotifyHome();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Spotify sign-in could not be completed.';
+      if (!/cancelled/i.test(message)) Alert.alert('Could not connect Spotify', message);
     }
-    if (activeTrack?.id === firstTrack.id) togglePlayback();
-    else playTrack(firstTrack, queue);
-  }, [activeTrack?.id, genreLoading, genreTracks, playTrack, togglePlayback]);
+  }, [loadSpotifyHome]);
+
+  const openSpotifyUrl = useCallback(async (url: string) => {
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert('Could not open Spotify', 'Try opening this item from Spotify again.');
+    }
+  }, []);
 
   const playStation = useCallback((station: RadioStation) => {
     const track = toStationTrack(station);
@@ -1097,7 +1060,7 @@ export const HomeScreen = () => {
         <Animated.ScrollView
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={mixLoading || radioLoading || quranLoading || genreLoading} onRefresh={refreshDiscovery} tintColor="#FA5265" colors={['#FA5265']} />}
+          refreshControl={<RefreshControl refreshing={spotifyLoading || radioLoading || quranLoading} onRefresh={refreshDiscovery} tintColor="#FA5265" colors={['#FA5265']} />}
           onScroll={homeScrollHandler}
           scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12 + topInsetCompensation, paddingBottom: 190 }}
@@ -1120,35 +1083,43 @@ export const HomeScreen = () => {
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15 }}>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Non-Stop Music</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>Fresh independent mixes, ready to keep playing</Text>
+                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>{spotifyHomeContent.madeForYouTitle || 'Made for you'}</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
+                  {spotifyConnected ? (spotifyHomeContent.madeForYou.length ? 'Personalized Spotify mixes and picks' : 'Based on your Spotify listening') : 'Personalized Spotify picks, ready when you connect'}
+                </Text>
               </View>
-              {mixLoading ? <ActivityIndicator color="#FA5265" size="small" /> : (
-                <TouchableOpacity onPress={refreshDiscovery} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh Home music" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
+              {spotifyConnected ? (spotifyLoading ? <ActivityIndicator color="#FA5265" size="small" /> : (
+                <TouchableOpacity onPress={() => void loadSpotifyHome()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh Spotify recommendations" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
                   <Ionicons name="refresh" size={17} color="#B7B7BC" />
                 </TouchableOpacity>
-              )}
+              )) : null}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
-              {AUDIO_MIXES.map((mix) => (
-                <NonStopMixCard
-                  key={mix.id}
-                  mix={mix}
-                  tracks={mixTracks[mix.id]}
-                  loading={mixLoading}
-                  width={cardWidth}
-                  onPress={() => playMix(mix.id)}
-                />
-              ))}
-            </ScrollView>
-
-            {mixUnavailable && !mixLoading ? (
-              <TouchableOpacity onPress={refreshDiscovery} activeOpacity={0.75} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 9, paddingVertical: 8 }}>
-                <Ionicons name="cloud-offline-outline" size={16} color="#FA5265" />
-                <Text style={{ color: '#A1A1A6', fontSize: 12, marginLeft: 7 }}>Couldn’t load mixes. Tap to retry.</Text>
-              </TouchableOpacity>
-            ) : null}
+            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyMadeForYouCards.length === 0) ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
+            ) : !spotifyConnected ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
+            ) : spotifyError && spotifyMadeForYouCards.length === 0 ? (
+              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
+            ) : spotifyMadeForYouCards.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
+                {spotifyMadeForYouCards.map((card) => (
+                  <SpotifyShelfCard
+                    key={card.id}
+                    title={card.title}
+                    subtitle={card.subtitle}
+                    artwork={card.artwork}
+                    width={cardWidth}
+                    onPress={() => void openSpotifyUrl(card.url)}
+                  />
+                ))}
+              </ScrollView>
+            ) : (
+              <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>Your picks are still taking shape</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>Listen to more music on Spotify and your personalized picks will appear here.</Text>
+              </View>
+            )}
 
             <View style={{ marginTop: 37, marginBottom: 15 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -1191,38 +1162,77 @@ export const HomeScreen = () => {
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 37, marginBottom: 15 }}>
               <View style={{ width: 37, height: 37, borderRadius: 19, backgroundColor: '#211925', alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
-                <Ionicons name="sparkles" size={19} color="#D4B2E4" />
+                <FontAwesome name="spotify" size={17} color="#1ED760" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Genres</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>Explore genre mixes and let them play</Text>
+                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>{spotifyHomeContent.topMixesTitle || 'Your top mixes'}</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
+                  {spotifyConnected ? 'Daily mixes and personalized genre mixes from Spotify' : 'Your personalized Spotify mixes, ready when you connect'}
+                </Text>
               </View>
-              {genreLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : (
-                <TouchableOpacity onPress={refreshGenres} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh genre mixes" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
+              {spotifyConnected ? (spotifyLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : (
+                <TouchableOpacity onPress={() => void loadSpotifyHome()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh Spotify top mixes" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
                   <Ionicons name="refresh" size={17} color="#B7B7BC" />
                 </TouchableOpacity>
-              )}
+              )) : null}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
-              {GENRE_MIXES.map((genreMix) => (
-                <GenreMixCard
-                  key={genreMix.id}
-                  genreMix={genreMix}
-                  tracks={genreTracks[genreMix.id]}
-                  loading={genreLoading}
-                  width={cardWidth}
-                  onPress={() => playGenreMix(genreMix.id)}
-                />
-              ))}
-            </ScrollView>
+            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyHomeContent.topMixes.length === 0) ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} />
+            ) : !spotifyConnected ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked />
+            ) : spotifyError && spotifyHomeContent.topMixes.length === 0 ? (
+              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
+            ) : spotifyHomeContent.topMixes.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
+                {spotifyHomeContent.topMixes.map((mix) => (
+                  <SpotifyShelfCard
+                    key={mix.id}
+                    title={mix.title}
+                    subtitle={mix.subtitle}
+                    artwork={mix.artwork}
+                    width={cardWidth}
+                    onPress={() => void openSpotifyUrl(mix.url)}
+                  />
+                ))}
+              </ScrollView>
+            ) : (
+              <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>Your mixes are still taking shape</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>Spotify will show your Daily Mixes and genre mixes here when they’re available.</Text>
+              </View>
+            )}
 
-            {genreUnavailable && !genreLoading ? (
-              <TouchableOpacity onPress={refreshGenres} activeOpacity={0.75} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 9, paddingVertical: 8 }}>
-                <Ionicons name="cloud-offline-outline" size={16} color="#D4B2E4" />
-                <Text style={{ color: '#A1A1A6', fontSize: 12, marginLeft: 7 }}>Couldn’t load genre mixes. Tap to retry.</Text>
-              </TouchableOpacity>
-            ) : null}
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 37, marginBottom: 15 }}>
+              <Text style={{ flex: 1, color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Your Spotify Playlists</Text>
+              {spotifyConnected && spotifyLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : null}
+            </View>
+
+            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyHomeContent.playlists.length === 0) ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
+            ) : !spotifyConnected ? (
+              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
+            ) : spotifyError && spotifyHomeContent.playlists.length === 0 ? (
+              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
+            ) : spotifyHomeContent.playlists.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
+                {spotifyHomeContent.playlists.map((playlist: SpotifyPlaylist) => (
+                  <SpotifyShelfCard
+                    key={playlist.id}
+                    title={playlist.name}
+                    subtitle={`${playlist.owner} · ${playlist.trackCount} tracks`}
+                    artwork={playlist.artwork}
+                    width={cardWidth}
+                    onPress={() => void openSpotifyUrl(playlist.url)}
+                  />
+                ))}
+              </ScrollView>
+            ) : (
+              <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>No playlists to show</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5 }}>Follow or create playlists in Spotify.</Text>
+              </View>
+            )}
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 37, marginBottom: 15 }}>
               <Text style={{ flex: 1, color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Live Radio Stations</Text>
