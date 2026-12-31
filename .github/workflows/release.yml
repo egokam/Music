@@ -75,7 +75,8 @@ jobs:
         run: |
           sudo flatpak remote-add --if-not-exists --system flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
-          sudo flatpak install --system --noninteractive --assumeyes flathub \
+          sudo flatpak install --system --noninteractive --assumeyes \
+            --arch "${{ matrix.flatpak_arch }}" flathub \
             org.freedesktop.Platform//26.08 \
             org.freedesktop.Sdk//26.08
 
@@ -130,15 +131,15 @@ jobs:
           app_id="io.github.egokam.Music"
           input="packaging/flatpak/input"
           program="target/${{ matrix.target }}/release/apple-music-rust"
+          flatpak_arch="${{ matrix.flatpak_arch }}"
           install -Dm755 "$program" "$input/apple-music-rust"
           install -Dm644 crates/am-ui/assets/app-icon.png "$input/app-icon.png"
           install -Dm644 packaging/flatpak/$app_id.desktop "$input/$app_id.desktop"
-          sed -i "s/^runtime-arch:.*/runtime-arch: ${{ matrix.flatpak_arch }}/" \
-            "packaging/flatpak/$app_id.yml"
-          flatpak-builder --force-clean \
+          flatpak-builder --arch="$flatpak_arch" --force-clean \
             --repo="$RUNNER_TEMP/flatpak-repo" \
             "$RUNNER_TEMP/flatpak-build" "packaging/flatpak/$app_id.yml"
           flatpak build-bundle \
+            --arch="$flatpak_arch" \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             "$RUNNER_TEMP/flatpak-repo" \
             "dist/apple-music-rust-${{ matrix.name }}.flatpak" \

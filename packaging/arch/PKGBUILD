@@ -5,6 +5,7 @@ pkgdesc='Lossless Apple Music desktop player'
 arch=('x86_64')
 url='https://github.com/egokam/Music'
 license=('MIT' 'Apache' 'AGPL-3.0-only')
+options=('!debug')
 depends=('alsa-lib' 'gcc-libs' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxkbcommon' 'libxrandr' 'vulkan-icd-loader' 'wayland')
 source=()
 sha256sums=()

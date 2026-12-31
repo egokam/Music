@@ -1,7 +1,6 @@
 app-id: io.github.egokam.Music
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
-runtime-arch: x86_64
 sdk: org.freedesktop.Sdk
 command: apple-music-rust
 finish-args:

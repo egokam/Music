@@ -3,7 +3,6 @@
 //! words that light up as they are sung.
 
 use crate::lang::tr;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -132,18 +131,14 @@ type Part = (String, bool, Option<(f64, f64)>);
 /// A syllable placed inside its line.
 struct Glyphs {
     layout: Rc<TextLayout>,
-    text: String,
     at: Vec2,
     timing: Option<(f64, f64)>,
-    spoken: usize,
 }
 
 struct Block {
     words: Vec<Glyphs>,
     background: Vec<Glyphs>,
-    translation: Vec<Glyphs>,
     height: f32,
-    line_start: f64,
 }
 
 /// Where each syllable of a line goes: greedy wrapping that never splits a word.
@@ -161,17 +156,14 @@ fn flow(
     let mut placed: Vec<Glyphs> = Vec::new();
     let (mut x, mut y, mut row_start) = (0.0_f32, top, 0);
     let mut index = 0;
-    let mut spoken = 0;
     while index < parts.len() {
-        let word_spoken = spoken;
-        spoken += 1;
         let mut word = Vec::new();
         let mut word_width = 0.0;
         while let Some((text, space_after, timing)) = parts.get(index) {
             index += 1;
             let layout = ui.layout_text(text, &style);
             word_width += layout.size.x;
-            word.push((layout, text.clone(), *timing));
+            word.push((layout, *timing));
             if *space_after {
                 break;
             }
@@ -182,14 +174,12 @@ fn flow(
             }
             (x, y, row_start) = (0.0, y + row_height, placed.len());
         }
-        for (layout, text, timing) in word {
+        for (layout, timing) in word {
             let advance = layout.size.x;
             placed.push(Glyphs {
                 layout,
-                text,
                 at: vec2(x, y),
                 timing,
-                spoken: word_spoken,
             });
             x += advance;
         }
@@ -221,47 +211,12 @@ fn timed_parts(syllables: &[Syllable]) -> Vec<Part> {
         .collect()
 }
 
-/// Give line-synced lyrics a smooth karaoke sweep too. The provider only gives
-/// the line onset, so divide its time window between words by their text length.
-fn line_timed_parts(text: &str, begin: f64, end: f64) -> Vec<Part> {
-    let words = text.split_whitespace().collect::<Vec<_>>();
-    if words.is_empty() || end <= begin {
-        return Vec::new();
-    }
-    let total = words
-        .iter()
-        .map(|word| word.chars().count().max(1))
-        .sum::<usize>() as f64;
-    let span = end - begin;
-    let mut consumed = 0usize;
-    words
-        .into_iter()
-        .map(|word| {
-            let start = begin + span * consumed as f64 / total;
-            consumed += word.chars().count().max(1);
-            let finish = begin + span * consumed as f64 / total;
-            (word.to_string(), true, Some((start, finish)))
-        })
-        .collect()
-}
-
-fn block(
-    ui: &mut Ui,
-    line: &LyricLine,
-    karaoke: Option<(f64, f64)>,
-    size: f32,
-    width: f32,
-) -> Block {
+fn block(ui: &mut Ui, line: &LyricLine, size: f32, width: f32) -> Block {
     let lead = if line.syllables.is_empty() {
-        karaoke.map_or_else(
-            || {
-                line.text
-                    .split_whitespace()
-                    .map(|word| (word.to_string(), true, None))
-                    .collect()
-            },
-            |(begin, end)| line_timed_parts(&line.text, begin, end),
-        )
+        line.text
+            .split_whitespace()
+            .map(|word| (word.to_string(), true, None))
+            .collect()
     } else {
         timed_parts(&line.syllables)
     };
@@ -279,30 +234,10 @@ fn block(
     } else {
         0.0
     };
-    let mut total_height = height + extra;
-    let translation = line
-        .translation
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(|text| {
-            let parts = text
-                .split_whitespace()
-                .map(|word| (word.to_string(), true, None))
-                .collect::<Vec<_>>();
-            let top = total_height + size * 0.1;
-            let (translated, translated_height) =
-                flow(ui, &parts, size * 0.52, width, line.opposite, top);
-            total_height = top + translated_height;
-            translated
-        })
-        .unwrap_or_default();
     Block {
         words,
         background,
-        translation,
-        height: total_height,
-        line_start: line.begin,
+        height: height + extra,
     }
 }
 
@@ -316,287 +251,9 @@ fn interlude(lines: &[LyricLine], index: usize) -> Option<(f64, f64)> {
     (to - from >= INTERLUDE).then_some((from, to))
 }
 
-#[derive(Clone, Copy)]
-struct TimedWord {
-    spoken: usize,
-    row: u32,
-    y: f32,
-    left: f32,
-    right: f32,
-    begin: f64,
-    end: f64,
-    held: f64,
-    letters: usize,
-}
-
-#[derive(Clone, Copy)]
-struct RowSweep {
-    x: f32,
-    width: f32,
-    y: f32,
-    fade: f32,
-}
-
-/// Collapses shaped syllables back into spoken words for Sonora's timing
-/// windows, while keeping each original shaped fragment available to draw.
-fn timed_words(words: &[Glyphs]) -> Vec<TimedWord> {
-    let mut out = Vec::new();
-    let mut index = 0;
-    while index < words.len() {
-        let spoken = words[index].spoken;
-        let first = index;
-        let mut begin = f64::INFINITY;
-        let mut end = f64::NEG_INFINITY;
-        let mut held: f64 = 0.0;
-        let mut letters = 0;
-        let left = words[first].at.x;
-        let y = words[first].at.y;
-        let row = y.to_bits();
-        let mut right = left;
-        let mut timed = false;
-        while index < words.len() && words[index].spoken == spoken {
-            let glyph = &words[index];
-            right = right.max(glyph.at.x + glyph.layout.size.x);
-            letters += glyph.text.trim().chars().count();
-            if let Some((from, to)) = glyph.timing {
-                timed = true;
-                begin = begin.min(from);
-                end = end.max(to);
-                held = held.max((to - from).max(0.0));
-            }
-            index += 1;
-        }
-        if timed && begin.is_finite() && end.is_finite() {
-            out.push(TimedWord {
-                spoken,
-                row,
-                y,
-                left,
-                right,
-                begin,
-                end: end.max(begin),
-                held,
-                letters: letters.max(1),
-            });
-        }
-    }
-    out
-}
-
-/// The start and end of each word's sweep, paced like Sonora. Badly short
-/// timing windows borrow a little time from following words instead of flashing.
-fn karaoke_windows(words: &[TimedWord], line_start: f64, pace: f32) -> Vec<(f64, f64)> {
-    let raw = words
-        .iter()
-        .enumerate()
-        .map(|(index, word)| {
-            let start = if index == 0 {
-                line_start.min(word.begin)
-            } else {
-                word.begin
-            };
-            let sung = word.end.max(start);
-            let end = match words.get(index + 1) {
-                Some(next) if sung > start => next.begin.max(start).min(sung),
-                Some(next) => next.begin.max(start),
-                None => sung,
-            };
-            (start, end)
-        })
-        .collect::<Vec<_>>();
-    if !pace.is_finite() {
-        return raw;
-    }
-
-    let mut free = 0.0_f64;
-    raw.into_iter()
-        .zip(words)
-        .map(|((start, end), word)| {
-            let begin = start.max(free).min(start + 0.4);
-            let least = word.letters as f64 / f64::from(pace);
-            let finish = (begin + least).min(end + 0.4).max(end).max(begin);
-            free = finish;
-            (begin, finish)
-        })
-        .collect()
-}
-
-/// Sonora's row-wide monotone sweep. One shared front crosses the entire row;
-/// individual word clips caused the small restarts visible at word boundaries.
-fn row_sweeps(
-    words: &[TimedWord],
-    windows: &[(f64, f64)],
-    position: f64,
-    size: f32,
-    rtl: bool,
-) -> HashMap<u32, RowSweep> {
-    let mut rows: HashMap<u32, Vec<(usize, TimedWord)>> = HashMap::new();
-    for (index, word) in words.iter().copied().enumerate() {
-        rows.entry(word.row).or_default().push((index, word));
-    }
-
-    rows.into_iter()
-        .filter_map(|(row, mut words)| {
-            words.sort_by(|(_, a), (_, b)| match rtl {
-                true => b.right.total_cmp(&a.right),
-                false => a.left.total_cmp(&b.left),
-            });
-            let left = words
-                .iter()
-                .map(|(_, word)| word.left)
-                .fold(f32::INFINITY, f32::min);
-            let right = words
-                .iter()
-                .map(|(_, word)| word.right)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let extent = (right - left).max(0.0);
-            let mut keys: Vec<(f32, f32)> = Vec::with_capacity(words.len() * 2);
-            let mut key = |at: f32, reach: f32| match keys.last_mut() {
-                Some(last) if at <= last.0 => last.1 = last.1.max(reach),
-                _ => keys.push((at, keys.last().map_or(0.0, |last| last.1).max(reach))),
-            };
-            for (index, word) in words.iter().copied() {
-                let Some(&(start, end)) = windows.get(index) else {
-                    continue;
-                };
-                let (near, far) = match rtl {
-                    true => (right - word.right, right - word.left),
-                    false => (word.left - left, word.right - left),
-                };
-                let span = (end - start.min(end)) as f32;
-                key(start as f32 + span * 0.0, near);
-                key(start as f32 + span, far);
-            }
-            drop(key);
-            if keys.is_empty() || extent <= 0.0 {
-                return None;
-            }
-            let fade = size * 1.2;
-            let front = monotone(&keys, position as f32);
-            let width = front * ((extent + fade) / extent);
-            Some((
-                row,
-                RowSweep {
-                    x: if rtl { right - width } else { left },
-                    width,
-                    y: words_y(&words),
-                    fade,
-                },
-            ))
-        })
-        .collect()
-}
-
-fn words_y(words: &[(usize, TimedWord)]) -> f32 {
-    words.first().map_or(0.0, |(_, word)| word.y)
-}
-
-fn pace_limit(blocks: &[Block]) -> f32 {
-    let mut paces = Vec::new();
-    for block in blocks {
-        let words = timed_words(&block.words);
-        let windows = karaoke_windows(&words, block.line_start, f32::INFINITY);
-        paces.extend(
-            words
-                .iter()
-                .zip(windows)
-                .map(|(word, (start, end))| word.letters as f32 / (end - start).max(0.01) as f32),
-        );
-    }
-    if paces.is_empty() {
-        return f32::INFINITY;
-    }
-    let middle = paces.len() / 2;
-    let (_, median, _) = paces.select_nth_unstable_by(middle, f32::total_cmp);
-    (*median * 2.0).max(10.0)
-}
-
-/// Smooth cubic easing used by the letter rise, glow and swell.
-fn ease_in_out(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    value * value * (3.0 - 2.0 * value)
-}
-
-fn progress_between(start: f64, end: f64, position: f64) -> f32 {
-    if position < start {
-        return 0.0;
-    }
-    if position >= end {
-        return 1.0;
-    }
-    ((position - start) / (end - start).max(f64::EPSILON)) as f32
-}
-
-fn rising(start: f64, end: f64, position: f64) -> f32 {
-    let span = (end - start).max(1.1);
-    let progress = progress_between(start, start + span, position);
-    1.0 - (1.0 - progress) * (1.0 - progress)
-}
-
-fn glowing(start: f64, end: f64, held: f64, position: f64) -> f32 {
-    let weight = ((held - 0.6) / (1.2 - 0.6)).clamp(0.0, 1.0) as f32;
-    if weight <= 0.0 || position < start {
-        return 0.0;
-    }
-    let sung = (end - start).max(0.0);
-    let fade = (sung / 3.0).min(0.4);
-    let gone = ease_in_out(progress_between(end, end + fade, position));
-    let longer = ease_in_out(((held - 1.2) / (2.2 - 1.2)) as f32);
-    let swell = ease_in_out(progress_between(start, start + sung / 2.0, position));
-    (0.25 * weight + (0.35 - 0.25) * longer * swell) * (1.0 - gone)
-}
-
-fn swelling(start: f64, end: f64, held: f64, position: f64, along: f32) -> f32 {
-    let weight = ease_in_out(((held - 1.5) / (2.5 - 1.5)) as f32);
-    if weight <= 0.0 {
-        return 0.0;
-    }
-    let sung = (end - start).max(0.0);
-    let from = start + sung * 0.35 * f64::from(along);
-    let grow = ease_in_out(progress_between(from, from + sung * 0.5, position));
-    let settle_from = end + 0.15 * f64::from(along);
-    let settle = ease_in_out(progress_between(settle_from, settle_from + 0.7, position));
-    0.1 * weight * grow * (1.0 - settle)
-}
-
-fn monotone(keys: &[(f32, f32)], at: f32) -> f32 {
-    let (Some(&(first, _)), Some(&(end, last))) = (keys.first(), keys.last()) else {
-        return 0.0;
-    };
-    if at <= first {
-        return 0.0;
-    }
-    if at >= end {
-        return last;
-    }
-    let segment = keys.windows(2).position(|pair| at < pair[1].0).unwrap_or(0);
-    let slope = |index: usize| {
-        let (t0, x0) = keys[index];
-        let (t1, x1) = keys[index + 1];
-        (x1 - x0) / (t1 - t0).max(f32::EPSILON)
-    };
-    let span = |index: usize| keys[index + 1].0 - keys[index].0;
-    let tangent = |index: usize| {
-        if index == 0 || index + 1 >= keys.len() {
-            return 0.0;
-        }
-        let (before, after) = (slope(index - 1), slope(index));
-        if before <= 0.0 || after <= 0.0 {
-            return 0.0;
-        }
-        let (left, right) = (span(index - 1), span(index));
-        let (w1, w2) = (2.0 * right + left, right + 2.0 * left);
-        (w1 + w2) / (w1 / before + w2 / after)
-    };
-    let (t0, x0) = keys[segment];
-    let (_, x1) = keys[segment + 1];
-    let h = span(segment).max(f32::EPSILON);
-    let s = ((at - t0) / h).clamp(0.0, 1.0);
-    let (s2, s3) = (s * s, s * s * s);
-    (2.0 * s3 - 3.0 * s2 + 1.0) * x0
-        + (s3 - 2.0 * s2 + s) * h * tangent(segment)
-        + (-2.0 * s3 + 3.0 * s2) * x1
-        + (s3 - s2) * h * tangent(segment + 1)
+/// How much of a syllable has been sung, from 0 to 1.
+fn progress((begin, end): (f64, f64), position: f64) -> f32 {
+    ((position - begin) / (end - begin).max(0.05)).clamp(0.0, 1.0) as f32
 }
 
 /// How one line looks this frame.
@@ -611,18 +268,9 @@ struct Look {
     position: f64,
     origin: Vec2,
     mask: u32,
-    rtl: bool,
 }
 
-fn draw_words(
-    painter: &mut Painter<'_>,
-    words: &[Glyphs],
-    base: Vec2,
-    strength: f32,
-    line_start: f64,
-    pace: f32,
-    look: &Look,
-) {
+fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength: f32, look: &Look) {
     let Look {
         emphasis,
         resting,
@@ -631,39 +279,11 @@ fn draw_words(
         position,
         origin,
         mask,
-        rtl,
     } = *look;
     let scale = 0.955 + 0.045 * emphasis;
-    let timed = timed_words(words);
-    let windows = karaoke_windows(&timed, line_start, pace);
-    let sweeps = (emphasis > 0.01)
-        .then(|| row_sweeps(&timed, &windows, position, size, rtl))
-        .unwrap_or_default();
-    let timings: HashMap<usize, (f64, f64, f64)> = timed
-        .iter()
-        .zip(windows)
-        .map(|(word, (begin, end))| (word.spoken, (begin, end, word.held)))
-        .collect();
-    let counts: HashMap<usize, usize> = timed
-        .iter()
-        .map(|word| (word.spoken, word.letters))
-        .collect();
-    let mut passed: HashMap<usize, usize> = HashMap::new();
-    let alongs = words
-        .iter()
-        .map(|word| {
-            let count = word.text.trim().chars().count().max(1);
-            let before = passed.entry(word.spoken).or_default();
-            let along = *before as f32 / counts.get(&word.spoken).copied().unwrap_or(1) as f32;
-            *before += count;
-            along.clamp(0.0, 1.0)
-        })
-        .collect::<Vec<_>>();
-
-    for (index, word) in words.iter().enumerate() {
-        let mut at = base + word.at;
-        let Some(&(begin, end, held)) = timings.get(&word.spoken).filter(|_| emphasis > 0.01)
-        else {
+    for word in words {
+        let at = base + word.at;
+        let Some(timing) = word.timing.filter(|_| emphasis > 0.01) else {
             let alpha = (resting + (1.0 - resting) * emphasis) * strength;
             if blur > 0.2 {
                 painter.text_soft(at, &word.layout, Color::white(alpha), scale, origin, blur);
@@ -672,75 +292,44 @@ fn draw_words(
             }
             continue;
         };
-        let rise = rising(begin, end, position);
-        let swell = swelling(begin, end, held, position, alongs[index]);
-        let glyph_scale = scale * (1.0 + swell);
-        at.y -= size * 0.07 * rise * emphasis;
+        let sung = progress(timing, position);
         let waiting = (resting + (0.4 - resting) * emphasis) * strength;
-        painter.text_scaled(at, &word.layout, Color::white(waiting), glyph_scale, origin);
-        let glow = glowing(begin, end, held, position);
-        if glow > 0.0 {
-            painter.text_soft(
-                at,
-                &word.layout,
-                Color::white(glow * strength),
-                glyph_scale,
-                origin,
-                (size * 0.14).max(4.0),
-            );
+        let at = at + vec2(0.0, -size * 0.05 * sung * emphasis);
+        painter.text_scaled(at, &word.layout, Color::white(waiting), scale, origin);
+        if sung <= 0.0 {
+            continue;
         }
-    }
-
-    // Draw the lit text once beneath a shared row-wide mask. The single moving
-    // edge crosses spaces and syllable boundaries without restarting per word.
-    for (row, sweep) in sweeps {
-        let x = origin.x + (base.x + sweep.x - origin.x) * scale;
-        let y = origin.y + (base.y + sweep.y - origin.y) * scale;
-        let width = sweep.width * scale;
-        let height = size * 1.35 * scale;
-        let clip = rect(x, y - size * 0.3, width.max(0.0), height);
-        let edge = sweep.fade * scale;
-        let feather = match rtl {
-            true => Feather {
-                left: edge,
-                top: 0.0,
-                right: 0.0,
-                bottom: 0.0,
-            },
-            false => Feather {
-                left: 0.0,
-                top: 0.0,
-                right: edge,
-                bottom: 0.0,
-            },
-        };
-        let sweep_mask = painter.add_mask(clip, Corner::Radius(0.0), false, feather);
         let bright = (resting + (1.0 - resting) * emphasis) * strength.max(0.86);
+        if sung >= 1.0 {
+            painter.text_scaled(at, &word.layout, Color::white(bright), scale, origin);
+            continue;
+        }
+        // The lit part sweeps across the word with a soft edge.
+        let soft = size * 0.45;
+        let edge = (word.layout.size.x + soft) * sung;
+        let from = origin + (at - origin) * scale;
+        let lit = rect(
+            from.x - size,
+            from.y - size,
+            size + edge * scale,
+            word.layout.size.y * scale + size * 2.0,
+        );
+        // Masks combine with the one in force, so the page fade still applies.
         painter.with_mask(mask, |painter| {
-            painter.with_mask(sweep_mask, |painter| {
-                for (index, word) in words
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, word)| word.at.y.to_bits() == row)
-                {
-                    let (rise, swell) =
-                        timings
-                            .get(&word.spoken)
-                            .map_or((0.0, 0.0), |&(begin, end, held)| {
-                                (
-                                    rising(begin, end, position),
-                                    swelling(begin, end, held, position, alongs[index]),
-                                )
-                            });
-                    let at = base + word.at + vec2(0.0, -size * 0.07 * rise * emphasis);
-                    painter.text_scaled(
-                        at,
-                        &word.layout,
-                        Color::white(bright),
-                        scale * (1.0 + swell),
-                        origin,
-                    );
-                }
+            let sweep = painter.add_mask(
+                lit,
+                Corner::Radius(0.0),
+                false,
+                Feather {
+                    left: 0.0,
+                    top: 0.0,
+                    right: soft,
+                    bottom: 0.0,
+                },
+            );
+            painter.with_mask(sweep, |painter| {
+                painter.text_soft(at, &word.layout, Color::white(0.3), scale, origin, 3.0);
+                painter.text_scaled(at, &word.layout, Color::white(bright), scale, origin);
             });
         });
     }
@@ -1157,7 +746,8 @@ impl GlassApp {
         let lines = app.lyrics();
         if lines.is_empty() {
             let message = app
-                .lyrics_error()
+                .error
+                .as_deref()
                 .unwrap_or(tr("Lyrics not available for this song"));
             let message = widgets::fitted(message, view.width() - 48.0, 20.0);
             let layout = ui.layout_text(&message, &TextStyle::new(20.0).weight(Weight::Semibold));
@@ -1170,10 +760,10 @@ impl GlassApp {
         }
 
         if app.transport == am_audio::Transport::Playing {
-            // Keep the sweep close to the display's refresh cadence, including
-            // 120 Hz panels, while the position itself comes from audio time.
+            // 60 frames a second are enough for the sweep over the words, also
+            // on faster screens. Springs still run at the screen's own rate.
             ui.ctx
-                .request_repaint_after(std::time::Duration::from_millis(8));
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
         let position = self.lyrics_position(app);
         // Plain lyrics carry no times: they are read and scrolled by hand.
@@ -1206,41 +796,11 @@ impl GlassApp {
                     y += (size + gap) * open;
                 }
             }
-            let karaoke = if plain || !line.syllables.is_empty() || line.text.trim().is_empty() {
-                None
-            } else {
-                let end = line
-                    .end
-                    .filter(|end| *end > line.begin)
-                    .or_else(|| {
-                        lines[index + 1..]
-                            .iter()
-                            .find(|next| !next.text.trim().is_empty() && next.begin > line.begin)
-                            .map(|next| next.begin)
-                    })
-                    .or_else(|| {
-                        app.duration_ms()
-                            .map(|duration| duration as f64 / 1000.0)
-                            .filter(|end| *end > line.begin)
-                    })
-                    .unwrap_or_else(|| {
-                        let word_count = line.text.split_whitespace().count() as f64;
-                        line.begin + (word_count / 3.0).clamp(1.0, 5.0)
-                    });
-                Some((line.begin, end))
-            };
-            let laid = block(ui, line, karaoke, size, width);
+            let laid = block(ui, line, size, width);
             tops.push(y);
             y += laid.height + gap;
             blocks.push(laid);
         }
-
-        let credit_top = y;
-        let has_credit = app.lyrics_provider().is_some();
-        if has_credit {
-            y += size + gap;
-        }
-        let pace = pace_limit(&blocks);
 
         let anchor = view.height() * 0.36;
         let follow = match (dots, current) {
@@ -1373,50 +933,13 @@ impl GlassApp {
                     top + laid.height * 0.5,
                 ),
                 mask,
-                rtl: line.opposite,
             };
             let base = vec2(left, top);
             let mut painter = ui.painter();
             painter.with_mask(mask, |painter| {
-                draw_words(
-                    painter,
-                    &laid.words,
-                    base,
-                    1.0,
-                    laid.line_start,
-                    pace,
-                    &look,
-                );
-                draw_words(
-                    painter,
-                    &laid.background,
-                    base,
-                    0.72,
-                    laid.line_start,
-                    pace,
-                    &look,
-                );
-                draw_words(
-                    painter,
-                    &laid.translation,
-                    base,
-                    0.54,
-                    laid.line_start,
-                    pace,
-                    &look,
-                );
+                draw_words(painter, &laid.words, base, 1.0, &look);
+                draw_words(painter, &laid.background, base, 0.72, &look);
             });
-        }
-
-        if let Some(provider) = app.lyrics_provider() {
-            let text = format!("Lyrics from {provider}");
-            let style = TextStyle::new(12.0).weight(Weight::Medium);
-            let layout = ui.layout_text(&text, &style);
-            let x = left + ((width - layout.size.x).max(0.0) * 0.5);
-            let top = view.min.y + credit_top - scroll;
-            if top + 24.0 >= view.min.y && top <= view.max.y {
-                ui.painter().text(vec2(x, top), &layout, Color::white(0.58));
-            }
         }
     }
 }
