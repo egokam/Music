@@ -516,6 +516,11 @@ pub enum Message {
         generation: u64,
         result: Result<am_catalog::SpotifyAccountInfo, String>,
     },
+    LoadSpotifySongs,
+    SpotifySongsLoaded {
+        generation: u64,
+        result: Result<Vec<Track>, String>,
+    },
     AccountSyncLoaded {
         generation: u64,
         result: Result<AccountSyncSnapshot, String>,
@@ -1159,6 +1164,11 @@ pub struct App {
     /// Playlist with a pin, unpin or move operation still running.
     pin_pending: HashSet<String>,
     library: LibrarySnapshot,
+    /// Deduplicated Spotify tracks from Liked Songs and every saved playlist.
+    spotify_songs: Vec<Track>,
+    spotify_songs_loading: bool,
+    spotify_songs_error: Option<String>,
+    spotify_songs_generation: u64,
     detail_tracks: Vec<Track>,
     detail_title: String,
     /// The open album: artist, formats and the facts of its page.
@@ -1429,6 +1439,10 @@ impl App {
             account_sync_changed: false,
             pin_pending: HashSet::new(),
             library: LibrarySnapshot::default(),
+            spotify_songs: Vec::new(),
+            spotify_songs_loading: false,
+            spotify_songs_error: None,
+            spotify_songs_generation: 0,
             detail_tracks: Vec::new(),
             detail_title: String::new(),
             detail_album: None,
@@ -1554,6 +1568,12 @@ impl App {
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
+        let spotify_songs =
+            if matches!(&app.screen, Screen::Songs) && app.services.catalog.has_spotify() {
+                Task::done(Message::LoadSpotifySongs)
+            } else {
+                Task::none()
+            };
         (
             app,
             Task::batch([
@@ -1565,6 +1585,7 @@ impl App {
                 Task::done(Message::LoadHome),
                 Task::done(Message::LoadPlaylists),
                 Task::done(Message::LoadNativeStations),
+                spotify_songs,
             ]),
         )
     }
@@ -1678,8 +1699,14 @@ impl App {
             | Screen::RecentlyAdded
             | Screen::Albums
             | Screen::Artists
-            | Screen::Songs
             | Screen::LocalSongs => Task::batch([
+                Task::done(Message::RefreshLibrary),
+                Task::done(Message::SyncAccount),
+            ]),
+            Screen::Songs if self.services.catalog.has_spotify() => {
+                Task::done(Message::LoadSpotifySongs)
+            }
+            Screen::Songs => Task::batch([
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::SyncAccount),
             ]),
@@ -2577,6 +2604,11 @@ impl App {
                 match result {
                     Ok(session) => {
                         self.services.catalog.connect_spotify(session);
+                        self.spotify_songs_generation =
+                            self.spotify_songs_generation.wrapping_add(1);
+                        self.spotify_songs.clear();
+                        self.spotify_songs_loading = false;
+                        self.spotify_songs_error = None;
                         self.spotify_account_generation =
                             self.spotify_account_generation.wrapping_add(1);
                         self.spotify_account = None;
@@ -2587,10 +2619,16 @@ impl App {
                         self.account_note = Some(tr("Spotify connected").into());
                         self.status = Some(tr("Spotify connected").into());
                         self.error = None;
+                        let songs = if matches!(&self.screen, Screen::Songs) {
+                            Task::done(Message::LoadSpotifySongs)
+                        } else {
+                            Task::none()
+                        };
                         return Task::batch([
                             Task::done(Message::LoadHome),
                             Task::done(Message::LoadPlaylists),
                             Task::done(Message::LoadSpotifyAccount),
+                            songs,
                         ]);
                     }
                     Err(error) if error == "Spotify sign-in cancelled" => {
@@ -2622,6 +2660,10 @@ impl App {
                     return Task::none();
                 }
                 self.services.catalog.disconnect_spotify();
+                self.spotify_songs_generation = self.spotify_songs_generation.wrapping_add(1);
+                self.spotify_songs.clear();
+                self.spotify_songs_loading = false;
+                self.spotify_songs_error = None;
                 self.spotify_device_code = None;
                 self.account_busy = false;
                 self.spotify_account = None;
@@ -2681,6 +2723,43 @@ impl App {
                     Err(error) => {
                         tracing::warn!(%error, "Spotify account profile unavailable");
                         self.spotify_account_error = Some(error);
+                    }
+                }
+            }
+            Message::LoadSpotifySongs => {
+                if !self.services.catalog.has_spotify() || self.spotify_songs_loading {
+                    return Task::none();
+                }
+                self.spotify_songs_loading = true;
+                self.spotify_songs_error = None;
+                self.spotify_songs_generation = self.spotify_songs_generation.wrapping_add(1);
+                let generation = self.spotify_songs_generation;
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .spotify_library_tracks()
+                            .await
+                            .map_err(|error| error.to_string())
+                    },
+                    move |result| Message::SpotifySongsLoaded { generation, result },
+                );
+            }
+            Message::SpotifySongsLoaded { generation, .. }
+                if generation != self.spotify_songs_generation =>
+            {
+                return Task::none();
+            }
+            Message::SpotifySongsLoaded { result, .. } => {
+                self.spotify_songs_loading = false;
+                match result {
+                    Ok(songs) => {
+                        self.spotify_songs = songs;
+                        self.spotify_songs_error = None;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Spotify library songs unavailable");
+                        self.spotify_songs_error = Some(error);
                     }
                 }
             }

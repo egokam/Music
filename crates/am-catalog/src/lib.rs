@@ -53,6 +53,8 @@ pub enum CatalogError {
     NotConnected,
     #[error("Spotify is not connected")]
     SpotifyNotConnected,
+    #[error("Spotify songs could not be loaded: {0}")]
+    SpotifyLibraryTracks(String),
     /// The server took the edit but does not report these values back.
     #[error("Apple's server did not apply: {0}")]
     NotSynced(String),
@@ -772,6 +774,97 @@ impl Catalog {
             editable: false,
         };
         Ok((playlist, page.tracks.iter().map(spotify_track).collect()))
+    }
+
+    /// Loads the signed-in user's Liked Songs and every playlist in their
+    /// Spotify library into one de-duplicated Songs view. Playlist requests
+    /// are capped at two concurrent loads to avoid creating a burst of API
+    /// traffic for accounts with many playlists.
+    pub async fn spotify_library_tracks(&self) -> Result<Vec<Track>, CatalogError> {
+        let spotify = self.spotify().ok_or(CatalogError::SpotifyNotConnected)?;
+        let playlists = self.spotify_library_playlists().await?;
+        let playlist_ids = playlists
+            .into_iter()
+            .map(|playlist| playlist.id.0)
+            .collect::<Vec<_>>();
+
+        let liked_result =
+            am_spotify::catalog::load_liked_songs_for(&spotify.playback(), &spotify.api(), None)
+                .await;
+        let mut songs = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut source_loaded = liked_result.is_ok();
+        let mut failures = Vec::new();
+        match liked_result {
+            Ok(page) => {
+                for track in page.tracks {
+                    if track.uri.starts_with("spotify:track:") && seen.insert(track.uri.clone()) {
+                        songs.push(spotify_track(&track));
+                    }
+                }
+            }
+            Err(error) => failures.push(format!("Liked Songs: {error}")),
+        }
+
+        let mut jobs = tokio::task::JoinSet::new();
+        let mut playlist_tracks = std::iter::repeat_with(|| None)
+            .take(playlist_ids.len())
+            .collect::<Vec<Option<Vec<am_spotify::catalog::Track>>>>();
+        let mut next_playlist = 0;
+        let mut loaded_playlists = 0;
+
+        while next_playlist < playlist_ids.len() || !jobs.is_empty() {
+            while next_playlist < playlist_ids.len() && jobs.len() < 2 {
+                let index = next_playlist;
+                let id = playlist_ids[index].clone();
+                let backend = spotify.clone();
+                jobs.spawn(async move {
+                    let page = am_spotify::catalog::load_playlist(
+                        &backend.playback(),
+                        &backend.api(),
+                        &id,
+                    )
+                    .await;
+                    (index, page)
+                });
+                next_playlist += 1;
+            }
+
+            let Some(result) = jobs.join_next().await else {
+                break;
+            };
+            match result {
+                Ok((index, Ok(page))) => {
+                    source_loaded = true;
+                    loaded_playlists += 1;
+                    playlist_tracks[index] = Some(page.tracks);
+                }
+                Ok((index, Err(error))) => {
+                    failures.push(format!("{}: {error}", playlist_ids[index]));
+                }
+                Err(error) => failures.push(format!("playlist task: {error}")),
+            }
+        }
+
+        for playlist in playlist_tracks.into_iter().flatten() {
+            for track in playlist {
+                if track.uri.starts_with("spotify:track:") && seen.insert(track.uri.clone()) {
+                    songs.push(spotify_track(&track));
+                }
+            }
+        }
+
+        if !failures.is_empty() {
+            tracing::warn!(
+                failed_sources = failures.len(),
+                loaded_playlists,
+                "some Spotify library songs could not be loaded"
+            );
+        }
+        if !source_loaded {
+            return Err(CatalogError::SpotifyLibraryTracks(failures.join("; ")));
+        }
+        Ok(songs)
     }
 
     pub async fn spotify_track_source(

@@ -40,6 +40,35 @@ impl GlassApp {
     }
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
+        if app.services.catalog.has_spotify() {
+            widgets::page_title(
+                ui,
+                tr("Songs"),
+                Some(tr("From Liked Songs and your Spotify playlists")),
+                app.dark,
+            );
+            if app.spotify_songs.is_empty() {
+                if app.spotify_songs_loading {
+                    widgets::empty_state(ui, tr("Songs"), tr("Loading…"), app.dark);
+                } else if let Some(error) = app.spotify_songs_error.as_deref() {
+                    widgets::empty_state(ui, tr("Couldn’t load Spotify songs"), error, app.dark);
+                    if ui.add(Button::new(tr("Try Again"))).clicked() {
+                        self.send(Message::LoadSpotifySongs);
+                    }
+                } else {
+                    widgets::empty_state(
+                        ui,
+                        tr("No Songs in Your Spotify Library"),
+                        tr("Add songs to Liked Songs or a playlist to see them here."),
+                        app.dark,
+                    );
+                }
+                return;
+            }
+            self.draw_tracks(ui, &app.spotify_songs, usize::MAX, app);
+            return;
+        }
+
         widgets::page_title(ui, tr("Songs"), None, app.dark);
         if ui
             .add(Button::new(tr("Add Song")).icon(Icon::Plus))

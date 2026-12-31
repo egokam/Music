@@ -739,6 +739,54 @@ ru Песни
 pt Músicas
 ko 노래
 
+From Liked Songs and your Spotify playlists
+it Dai Brani che ti piacciono e dalle tue playlist Spotify
+zh-Hans 来自“我喜欢的音乐”和你的 Spotify 播放列表
+zh-Hant 來自「我喜歡的音樂」和你的 Spotify 播放清單
+ja 「お気に入りの曲」とSpotifyプレイリストから
+es De tus canciones favoritas y playlists de Spotify
+fr Depuis vos titres likés et vos playlists Spotify
+de Aus deinen Lieblingssongs und Spotify-Playlists
+ru Из «Любимых треков» и ваших плейлистов Spotify
+pt De Músicas Curtidas e das suas playlists do Spotify
+ko 좋아요 표시한 곡과 Spotify 플레이리스트에서
+
+Couldn’t load Spotify songs
+it Impossibile caricare i brani Spotify
+zh-Hans 无法加载 Spotify 歌曲
+zh-Hant 無法載入 Spotify 歌曲
+ja Spotifyの曲を読み込めませんでした
+es No se pudieron cargar las canciones de Spotify
+fr Impossible de charger les titres Spotify
+de Spotify-Titel konnten nicht geladen werden
+ru Не удалось загрузить песни Spotify
+pt Não foi possível carregar as músicas do Spotify
+ko Spotify 노래를 불러오지 못함
+
+No Songs in Your Spotify Library
+it Nessun brano nella libreria Spotify
+zh-Hans Spotify 音乐库中没有歌曲
+zh-Hant Spotify 音樂庫中沒有歌曲
+ja Spotifyのライブラリに曲がありません
+es No hay canciones en tu biblioteca de Spotify
+fr Aucun morceau dans votre bibliothèque Spotify
+de Keine Titel in deiner Spotify-Bibliothek
+ru В библиотеке Spotify нет песен
+pt Nenhuma música na sua biblioteca do Spotify
+ko Spotify 보관함에 노래 없음
+
+Add songs to Liked Songs or a playlist to see them here.
+it Aggiungi brani ai Brani che ti piacciono o a una playlist per vederli qui.
+zh-Hans 将歌曲添加到“我喜欢的音乐”或播放列表后，它们就会显示在这里。
+zh-Hant 將歌曲加入「我喜歡的音樂」或播放清單後，就會顯示在這裡。
+ja 「お気に入りの曲」かプレイリストに曲を追加すると、ここに表示されます。
+es Añade canciones a tus favoritas o a una playlist para verlas aquí.
+fr Ajoutez des morceaux à vos titres likés ou à une playlist pour les voir ici.
+de Füge Titel zu deinen Lieblingssongs oder einer Playlist hinzu, damit sie hier erscheinen.
+ru Добавьте песни в «Любимые треки» или плейлист, чтобы они появились здесь.
+pt Adicione músicas às suas favoritas ou a uma playlist para vê-las aqui.
+ko 좋아요 표시한 곡이나 플레이리스트에 노래를 추가하면 여기에 표시됩니다.
+
 There’s Room Here for Your Music
 it Qui c’è spazio per la tua musica
 zh-Hans 这里等待你的音乐
