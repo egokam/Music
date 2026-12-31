@@ -6037,6 +6037,30 @@ ru Продолжать с того же места
 pt Continuar de onde parou
 ko 멈춘 곳부터 이어 듣기
 
+Line-Synced Karaoke Wave
+it Effetto karaoke per i testi sincronizzati per riga
+zh-Hans 逐行同步歌词卡拉 OK 波形
+zh-Hant 逐行同步歌詞卡拉 OK 波形
+ja 行単位同期のカラオケ表示
+es Onda de karaoke para letras sincronizadas por línea
+fr Défilement karaoké pour paroles synchronisées par ligne
+de Karaoke-Welle für zeilensynchronisierte Liedtexte
+ru Караоке-подсветка для построчно синхронизированных текстов
+pt Onda de karaokê para letras sincronizadas por linha
+ko 줄 단위 동기화 가사 노래방 효과
+
+Makes timed lyric lines fill word by word when the lyrics have no word timing.
+it Anima parola per parola i testi sincronizzati per riga quando non ci sono tempi per ogni parola.
+zh-Hans 歌词没有逐词时间时，让逐行同步的歌词逐词亮起。
+zh-Hant 歌詞沒有逐字時間時，讓逐行同步的歌詞逐字亮起。
+ja 単語ごとのタイミングがない行単位同期の歌詞を、単語ごとに光らせます。
+es Anima palabra por palabra las letras sincronizadas por línea cuando no tienen tiempos por palabra.
+fr Anime mot par mot les paroles synchronisées par ligne quand elles n’ont pas de minutage par mot.
+de Lässt zeilensynchronisierte Liedtexte Wort für Wort aufleuchten, wenn keine Wortzeiten verfügbar sind.
+ru Подсвечивает слова в построчно синхронизированном тексте, если нет времени для каждого слова.
+pt Anima palavra por palavra letras sincronizadas por linha quando não há tempos por palavra.
+ko 단어별 타이밍이 없는 줄 단위 동기화 가사를 단어별로 강조합니다.
+
 Keeps the song in memory, so moving back and forth doesn’t download it again.
 it Tiene in memoria la canzone, così spostarti avanti e indietro non la riscarica.
 zh-Hans 将歌曲保留在内存中，前后跳转时无需重新下载。

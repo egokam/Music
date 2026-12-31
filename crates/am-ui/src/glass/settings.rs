@@ -538,6 +538,17 @@ impl GlassApp {
             ) {
                 self.send(Message::ToggleResume);
             }
+            let text = tr(
+                "Makes timed lyric lines fill word by word when the lyrics have no word timing.",
+            );
+            if switch(
+                ui,
+                tr("Line-Synced Karaoke Wave"),
+                text,
+                config.ui.line_synced_karaoke,
+            ) {
+                self.send(Message::ToggleLineSyncedKaraoke);
+            }
             let text =
                 tr("Keeps the song in memory, so moving back and forth doesn’t download it again.");
             let on = config.apple_music.cache_track_in_ram;

@@ -211,12 +211,81 @@ fn timed_parts(syllables: &[Syllable]) -> Vec<Part> {
         .collect()
 }
 
-fn block(ui: &mut Ui, line: &LyricLine, size: f32, width: f32) -> Block {
+/// Creates approximate word intervals for a timed line with no word timing.
+/// The line's own end is preferred; otherwise the next line or a conservative
+/// speaking-rate estimate bounds the sweep.
+pub(super) fn line_synced_words(lines: &[LyricLine], index: usize) -> Vec<Syllable> {
+    let Some(line) = lines.get(index) else {
+        return Vec::new();
+    };
+    if !line.syllables.is_empty() {
+        return line.syllables.clone();
+    }
+    let words: Vec<_> = line.text.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+
+    let estimate = line.begin + (words.len() as f64 / 3.0).clamp(1.0, 5.0);
+    let end = line.end.filter(|end| *end > line.begin).unwrap_or_else(|| {
+        let next = lines[index + 1..]
+            .iter()
+            .find(|next| !next.text.trim().is_empty() && next.begin > line.begin)
+            .map(|next| next.begin);
+        next.map_or(estimate, |next| next.min(estimate))
+    });
+    let duration = (end - line.begin).max(0.15);
+    let weights: Vec<_> = words
+        .iter()
+        .map(|word| {
+            word.chars()
+                .filter(|character| character.is_alphanumeric())
+                .count()
+                .max(1) as f64
+        })
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let word_count = words.len();
+    let mut elapsed = 0.0;
+    words
+        .into_iter()
+        .zip(weights)
+        .enumerate()
+        .map(|(index, (word, weight))| {
+            let begin = line.begin + duration * elapsed / total;
+            elapsed += weight;
+            let end = if index + 1 == word_count {
+                line.begin + duration
+            } else {
+                line.begin + duration * elapsed / total
+            };
+            Syllable {
+                begin,
+                end,
+                text: word.to_string(),
+                space_after: true,
+            }
+        })
+        .collect()
+}
+
+fn block(
+    ui: &mut Ui,
+    line: &LyricLine,
+    line_synced: Option<&[Syllable]>,
+    size: f32,
+    width: f32,
+) -> Block {
     let lead = if line.syllables.is_empty() {
-        line.text
-            .split_whitespace()
-            .map(|word| (word.to_string(), true, None))
-            .collect()
+        line_synced.map_or_else(
+            || {
+                line.text
+                    .split_whitespace()
+                    .map(|word| (word.to_string(), true, None))
+                    .collect()
+            },
+            timed_parts,
+        )
     } else {
         timed_parts(&line.syllables)
     };
@@ -784,6 +853,7 @@ impl GlassApp {
         let mut tops = Vec::with_capacity(lines.len());
         let mut dots = None;
         let mut y = 0.0;
+        let line_synced_karaoke = app.config().ui.line_synced_karaoke;
         for (index, line) in lines.iter().enumerate() {
             if let Some((from, to)) = interlude(lines, index) {
                 let inside = position >= from && position < to - 0.3;
@@ -796,7 +866,13 @@ impl GlassApp {
                     y += (size + gap) * open;
                 }
             }
-            let laid = block(ui, line, size, width);
+            let synthesized = if line_synced_karaoke && !plain && line.syllables.is_empty() {
+                line_synced_words(lines, index)
+            } else {
+                Vec::new()
+            };
+            let fallback = (!synthesized.is_empty()).then_some(synthesized.as_slice());
+            let laid = block(ui, line, fallback, size, width);
             tops.push(y);
             y += laid.height + gap;
             blocks.push(laid);

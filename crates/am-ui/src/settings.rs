@@ -248,6 +248,10 @@ impl App {
             Message::SetMixLength(length) => {
                 self.services.config.lock().audio.mix_length = length;
             }
+            Message::ToggleLineSyncedKaraoke => {
+                let mut config = self.services.config.lock();
+                config.ui.line_synced_karaoke = !config.ui.line_synced_karaoke;
+            }
             Message::ToggleResume => {
                 let mut config = self.services.config.lock();
                 config.audio.resume_last_queue = !config.audio.resume_last_queue;

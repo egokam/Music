@@ -365,6 +365,8 @@ pub struct UiConfig {
     /// account. Written only when true so older configurations stay compact.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub skip_sign_in: bool,
+    /// Animate timed lyric lines word by word when per-word timing is absent.
+    pub line_synced_karaoke: bool,
     /// Font family chosen for the text, San Francisco until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
@@ -386,6 +388,7 @@ impl Default for UiConfig {
             player_style: PlayerStyle::default(),
             language: None,
             skip_sign_in: false,
+            line_synced_karaoke: true,
             font: None,
             emoji: None,
         }

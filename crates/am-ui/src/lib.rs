@@ -679,6 +679,7 @@ pub enum Message {
     CycleRepeat,
     /// Similar songs after the end of the queue.
     ToggleAutoplay,
+    ToggleLineSyncedKaraoke,
     /// Moves an upcoming song; both places count from the next one.
     MoveQueued {
         from: usize,
@@ -3965,6 +3966,7 @@ impl App {
             | Message::SetTransition(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
+            | Message::ToggleLineSyncedKaraoke
             | Message::ToggleResume
             | Message::PickFolder
             | Message::RescanFolders

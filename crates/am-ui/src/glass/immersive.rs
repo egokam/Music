@@ -5,7 +5,7 @@
 use crate::lang::{fill, tr};
 use std::time::Duration;
 
-use am_applemusic::lyrics::{active_line, LyricLine};
+use am_applemusic::lyrics::{active_line, LyricLine, Syllable};
 use chrono::{Datelike, Timelike};
 use rust_glass::prelude::*;
 use rust_glass::Tilt;
@@ -62,7 +62,11 @@ struct Chunk {
 /// Splits a line in groups of a few words. A line without word timing appears
 /// whole.
 fn chunks(line: &LyricLine) -> Vec<Chunk> {
-    if line.syllables.is_empty() {
+    chunks_with_syllables(line, &line.syllables)
+}
+
+fn chunks_with_syllables(line: &LyricLine, syllables: &[Syllable]) -> Vec<Chunk> {
+    if syllables.is_empty() {
         let words: Vec<_> = line
             .text
             .split_whitespace()
@@ -79,7 +83,7 @@ fn chunks(line: &LyricLine) -> Vec<Chunk> {
     }
     let mut words: Vec<(String, f64)> = Vec::new();
     let mut joined = false;
-    for syllable in &line.syllables {
+    for syllable in syllables {
         match words.last_mut().filter(|_| joined) {
             Some((word, _)) => word.push_str(&syllable.text),
             None => words.push((syllable.text.clone(), syllable.begin)),
@@ -115,7 +119,11 @@ fn chunks(line: &LyricLine) -> Vec<Chunk> {
 }
 
 /// The words to show at `position`, with the number of their line and group.
-fn current_words(lines: &[LyricLine], position: f64) -> Option<(usize, usize, Chunk)> {
+fn current_words(
+    lines: &[LyricLine],
+    position: f64,
+    line_synced_karaoke: bool,
+) -> Option<(usize, usize, Chunk)> {
     // Plain lyrics carry no times.
     if lines.iter().all(|line| line.begin == 0.0) {
         return None;
@@ -123,11 +131,23 @@ fn current_words(lines: &[LyricLine], position: f64) -> Option<(usize, usize, Ch
     let index = active_line(lines, position)?;
     let line = &lines[index];
     let next = lines.get(index + 1).map_or(f64::INFINITY, |l| l.begin);
-    let end = line.end.unwrap_or(next.min(line.begin + 6.0));
+    let synthesized = if line_synced_karaoke && line.syllables.is_empty() {
+        super::lyrics::line_synced_words(lines, index)
+    } else {
+        Vec::new()
+    };
+    let estimated_end = synthesized
+        .last()
+        .map_or_else(|| next.min(line.begin + 6.0), |word| word.end);
+    let end = line.end.unwrap_or(estimated_end);
     if position > end + LINGER {
         return None;
     }
-    let mut chunks = chunks(line);
+    let mut chunks = if synthesized.is_empty() {
+        chunks(line)
+    } else {
+        chunks_with_syllables(line, &synthesized)
+    };
     let group = chunks.iter().rposition(|c| c.begin <= position)?;
     Some((index, group, chunks.swap_remove(group)))
 }
@@ -135,7 +155,7 @@ fn current_words(lines: &[LyricLine], position: f64) -> Option<(usize, usize, Ch
 /// Whether nothing is sung for long enough to show the covers: without timed
 /// lyrics, or in a silence of at least `INTERLUDE` seconds. They leave a little
 /// before the voice comes back.
-fn silence(lines: &[LyricLine], position: f64) -> bool {
+fn silence(lines: &[LyricLine], position: f64, line_synced_karaoke: bool) -> bool {
     const LEAVE: f64 = 0.6;
     if lines.iter().all(|line| line.begin == 0.0) {
         return true;
@@ -143,7 +163,14 @@ fn silence(lines: &[LyricLine], position: f64) -> bool {
     let index = active_line(lines, position);
     let from = index.map_or(0.0, |index| {
         let line = &lines[index];
-        line.end.unwrap_or(line.begin + 6.0) + LINGER
+        let end = if line_synced_karaoke && line.syllables.is_empty() {
+            super::lyrics::line_synced_words(lines, index)
+                .last()
+                .map_or(line.begin + 6.0, |word| word.end)
+        } else {
+            line.end.unwrap_or(line.begin + 6.0)
+        };
+        end + LINGER
     });
     let to = match index {
         Some(index) => lines.get(index + 1),
@@ -300,14 +327,15 @@ impl GlassApp {
         }
 
         let position = self.lyrics_position(app);
-        let words = current_words(app.lyrics(), position);
+        let line_synced_karaoke = app.config().ui.line_synced_karaoke;
+        let words = current_words(app.lyrics(), position, line_synced_karaoke);
         let recent = now - self.big_player.immersive.since < COVERS_HOLD;
         if recent {
             let left = COVERS_HOLD - (now - self.big_player.immersive.since);
             ui.ctx
                 .request_repaint_after(Duration::from_secs_f64(left.max(0.01)));
         }
-        let covers = recent || silence(app.lyrics(), position);
+        let covers = recent || silence(app.lyrics(), position, line_synced_karaoke);
         let covers_shown =
             ui.ctx
                 .animate_bool(Id::new("immersive-covers"), covers, Tuning::new(0.45, 1.0));
@@ -1327,14 +1355,14 @@ mod tests {
     #[test]
     fn words_leave_after_the_line_and_plain_lyrics_have_none() {
         let lines = [line(10.0, &[("a", true), ("b", true)])];
-        assert!(current_words(&lines, 9.0).is_none());
-        assert!(current_words(&lines, 11.5).is_some());
-        assert!(current_words(&lines, 14.0).is_none());
+        assert!(current_words(&lines, 9.0, false).is_none());
+        assert!(current_words(&lines, 11.5, false).is_some());
+        assert!(current_words(&lines, 14.0, false).is_none());
         let plain = [LyricLine {
             text: "words".into(),
             ..LyricLine::default()
         }];
-        assert!(current_words(&plain, 5.0).is_none());
+        assert!(current_words(&plain, 5.0, false).is_none());
     }
 
     #[test]
@@ -1342,14 +1370,14 @@ mod tests {
         let sung = |begin: f64| line(begin, &[("a", true), ("b", true)]);
         // Two seconds between the first lines, then ten.
         let lines = [sung(8.0), sung(12.0), sung(24.0)];
-        assert!(silence(&lines, 3.0));
-        assert!(!silence(&lines, 7.8));
-        assert!(!silence(&lines, 9.0));
-        assert!(!silence(&lines, 11.0));
-        assert!(silence(&lines, 16.0));
-        assert!(!silence(&lines, 23.6));
-        assert!(silence(&lines, 40.0));
-        assert!(silence(&[], 1.0));
+        assert!(silence(&lines, 3.0, false));
+        assert!(!silence(&lines, 7.8, false));
+        assert!(!silence(&lines, 9.0, false));
+        assert!(!silence(&lines, 11.0, false));
+        assert!(silence(&lines, 16.0, false));
+        assert!(!silence(&lines, 23.6, false));
+        assert!(silence(&lines, 40.0, false));
+        assert!(silence(&[], 1.0, false));
     }
 
     #[test]
