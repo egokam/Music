@@ -33,8 +33,6 @@ export const NativeBackButton = ({
   return (
     <Host style={[{ width: size, height: size }, style]} colorScheme={isDark ? 'dark' : 'light'}>
       <IOSButton
-        label="Back"
-        systemImage="chevron.left"
         onPress={onPress}
         modifiers={[
           buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
@@ -46,7 +44,9 @@ export const NativeBackButton = ({
           accessibilityLabel(label),
           accessibilityHint('Returns to the previous screen.'),
         ]}
-      />
+      >
+        <IOSImage systemName="chevron.left" size={Math.round(size * 0.48)} color={isDark ? '#FFFFFF' : '#000000'} />
+      </IOSButton>
     </Host>
   );
 };
@@ -192,7 +192,7 @@ export const SongsHeader = ({
               accessibilityLabel="Back to Library"
               style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
             >
-              <ThemedIonicons name="chevron-back" size={27} color="white" />
+              <ThemedIonicons name="chevron-back" size={27} color={colors.text} />
             </TouchableOpacity>
           <View
             pointerEvents="none"

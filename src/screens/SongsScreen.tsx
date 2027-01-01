@@ -13,6 +13,7 @@ import { accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabl
 import { Image as ExpoImage } from 'expo-image';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Path } from 'react-native-svg';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlphabetIndex } from '../components/songs/AlphabetIndex';
@@ -37,6 +38,7 @@ export type PlaylistDetailPresentation = {
   artwork?: string | null;
   designId?: PlaylistCoverDesignId;
   palette: [string, string, string];
+  isLocalFavorites?: boolean;
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -71,38 +73,112 @@ const rgbaFromHex = (hex: string, alpha: number) => {
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 };
 
-const PlaylistBackdropLayer = ({ palette }: { palette: [string, string, string] }) => (
-  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-    <LinearGradient
-      colors={[
-        rgbaFromHex(palette[0], 0.94),
-        rgbaFromHex(palette[1], 0.78),
-        rgbaFromHex(palette[2], 0.48),
-        '#08090B',
-      ]}
-      locations={[0, 0.38, 0.68, 1]}
-      start={{ x: 0.15, y: 0 }}
-      end={{ x: 0.85, y: 1 }}
-      style={StyleSheet.absoluteFill}
-    />
-    <View
-      style={{ position: 'absolute', width: 320, height: 320, borderRadius: 160, top: 54, left: -124, backgroundColor: rgbaFromHex(palette[0], 0.48) }}
-    />
-    <View
-      style={{ position: 'absolute', width: 300, height: 300, borderRadius: 150, top: 210, right: -132, backgroundColor: rgbaFromHex(palette[1], 0.36) }}
-    />
-    <BlurView intensity={26} tint="dark" style={StyleSheet.absoluteFill} />
-    <LinearGradient
-      colors={['rgba(0,0,0,0.12)', 'rgba(0,0,0,0.30)', 'rgba(0,0,0,0.80)']}
-      locations={[0, 0.54, 1]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 0, y: 1 }}
-      style={StyleSheet.absoluteFill}
-    />
-  </View>
-);
+const mixHexWithTheme = (hex: string, isDark: boolean) => {
+  const normalized = hex.replace('#', '');
+  const target = isDark ? 0 : 255;
+  const amount = isDark ? 0.16 : 0.42;
+  const channel = (offset: number) => {
+    const value = Number.parseInt(normalized.slice(offset, offset + 2), 16) || 0;
+    return Math.round(value + (target - value) * amount).toString(16).padStart(2, '0');
+  };
+  return `#${channel(0)}${channel(2)}${channel(4)}`;
+};
+
+const saturateHex = (hex: string, amount: number) => {
+  const normalized = hex.replace('#', '');
+  const channels = [0, 2, 4].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16) || 0);
+  const [red = 0, green = 0, blue = 0] = channels;
+  const gray = red * 0.299 + green * 0.587 + blue * 0.114;
+  const channel = (value: number) => Math.max(0, Math.min(255, Math.round(gray + (value - gray) * amount))).toString(16).padStart(2, '0');
+  return `#${channel(red)}${channel(green)}${channel(blue)}`;
+};
+
+const PlaylistBackdropLayer = ({
+  palette,
+  isDark,
+  backgroundColor,
+}: {
+  palette: [string, string, string];
+  isDark: boolean;
+  backgroundColor: string;
+}) => {
+  const waveDrift = useMemo(() => new Animated.ValueXY({ x: 0, y: 0 }), []);
+  const wavePalette = palette.map((color) => saturateHex(mixHexWithTheme(color, isDark), isDark ? 1.24 : 1.2)) as [string, string, string];
+  const waveOpacity = isDark ? 0.34 : 0.38;
+
+  useEffect(() => {
+    let stopped = false;
+    let animation: Animated.CompositeAnimation | undefined;
+    const driftToNextPoint = () => {
+      if (stopped) return;
+      animation = Animated.timing(waveDrift, {
+        toValue: { x: (Math.random() - 0.5) * 34, y: (Math.random() - 0.5) * 26 },
+        duration: 28000 + Math.random() * 18000,
+        easing: Easing.inOut(Easing.ease),
+        isInteraction: false,
+        useNativeDriver: true,
+      });
+      animation.start(({ finished }) => {
+        if (finished && !stopped) driftToNextPoint();
+      });
+    };
+    driftToNextPoint();
+    return () => {
+      stopped = true;
+      animation?.stop();
+      waveDrift.stopAnimation();
+    };
+  }, [waveDrift]);
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <LinearGradient
+        colors={[
+          rgbaFromHex(wavePalette[0], isDark ? 0.92 : 0.84),
+          rgbaFromHex(wavePalette[1], isDark ? 0.78 : 0.68),
+          rgbaFromHex(wavePalette[2], isDark ? 0.54 : 0.48),
+          backgroundColor,
+        ]}
+        locations={[0, 0.38, 0.68, 1]}
+        start={{ x: 0.15, y: 0 }}
+        end={{ x: 0.85, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { transform: waveDrift.getTranslateTransform() }]}>
+        <Svg width="100%" height="100%" viewBox="0 0 420 900" preserveAspectRatio="xMidYMid slice" style={StyleSheet.absoluteFill}>
+          <Path
+            d="M-35 255C45 185 115 365 205 290c94-79 160-29 250-104v246c-92 75-155 42-245 119-87 74-130-92-245-4Z"
+            fill={rgbaFromHex(wavePalette[0], waveOpacity)}
+          />
+          <Path
+            d="M-35 515c95-88 153 83 248 10 91-71 161-22 242-99v245c-90 68-160 31-244 106-93 83-151-83-246 4Z"
+            fill={rgbaFromHex(wavePalette[1], waveOpacity * 0.9)}
+          />
+          <Path
+            d="M-24 715c82-62 144 69 235 1 90-67 156-27 236-89"
+            fill="none"
+            stroke={rgbaFromHex(wavePalette[2], isDark ? 0.66 : 0.72)}
+            strokeWidth="4"
+          />
+        </Svg>
+      </Animated.View>
+      <BlurView intensity={isDark ? 38 : 30} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={isDark
+          ? ['rgba(0,0,0,0.06)', 'rgba(0,0,0,0.18)', 'rgba(0,0,0,0.64)']
+          : ['rgba(255,255,255,0.02)', 'rgba(255,255,255,0.10)', 'rgba(255,255,255,0.40)']}
+        locations={[0, 0.54, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+    </View>
+  );
+};
 
 const PlaylistBackdrop = ({ palette }: { palette: [string, string, string] }) => {
+  const { colors, isDark } = useAppearanceTheme();
+  const backgroundColor = isDark ? '#08090B' : colors.background;
   const [visiblePalette, setVisiblePalette] = useState(palette);
   const [incomingPalette, setIncomingPalette] = useState<[string, string, string] | null>(null);
   const incomingOpacity = useMemo(() => new Animated.Value(0), []);
@@ -144,10 +220,10 @@ const PlaylistBackdrop = ({ palette }: { palette: [string, string, string] }) =>
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: -24 }]}>
-      <PlaylistBackdropLayer palette={visiblePalette} />
+      <PlaylistBackdropLayer palette={visiblePalette} isDark={isDark} backgroundColor={backgroundColor} />
       {incomingPalette ? (
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: incomingOpacity }]}>
-          <PlaylistBackdropLayer palette={incomingPalette} />
+          <PlaylistBackdropLayer palette={incomingPalette} isDark={isDark} backgroundColor={backgroundColor} />
         </Animated.View>
       ) : null}
     </View>
@@ -167,16 +243,25 @@ const PlaylistHero = ({
   onAddSongs?: () => void;
   trackCount: number;
 }) => {
+  const { colors, isDark } = useAppearanceTheme();
   const { width } = useWindowDimensions();
   const coverSize = Math.max(200, Math.min(width * 0.56, 350));
   const playButtonWidth = Math.min(130, Math.max(120, width - 200));
+  const primaryText = isDark ? '#FFFFFF' : colors.text;
+  const secondaryText = isDark ? 'rgba(255,255,255,0.66)' : colors.secondaryText;
+  const quietControlBackground = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)';
+  const playForeground = isDark ? '#211619' : '#FFFFFF';
   const artworkSource = playlist.artwork
     ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }
     : null;
 
   return (
     <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingTop: 22, paddingBottom: 28 }}>
-      {playlist.designId ? (
+      {playlist.isLocalFavorites ? (
+        <View style={{ width: coverSize, height: coverSize, borderRadius: 17, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+          <ThemedIonicons name="star" size={Math.round(coverSize * 0.34)} color="#FA5265" />
+        </View>
+      ) : playlist.designId ? (
         <PlaylistDesignArtwork designId={playlist.designId} title={playlist.title} size={coverSize} borderRadius={17} />
       ) : artworkSource ? (
         <ExpoImage
@@ -192,18 +277,18 @@ const PlaylistHero = ({
       )}
       <Text
         accessibilityRole="header"
-        style={{ color: 'white', fontSize: 25, lineHeight: 32, fontWeight: '800', textAlign: 'center', marginTop: 20, maxWidth: '100%' }}
+        style={{ color: primaryText, fontSize: 25, lineHeight: 32, fontWeight: '800', textAlign: 'center', marginTop: 20, maxWidth: '100%' }}
       >
         {playlist.title}
       </Text>
-      <Text numberOfLines={3} style={{ color: 'rgba(255,255,255,0.66)', fontSize: 16, lineHeight: 21, fontWeight: '600', textAlign: 'center', marginTop: 7 }}>
+      <Text numberOfLines={3} style={{ color: secondaryText, fontSize: 16, lineHeight: 21, fontWeight: '600', textAlign: 'center', marginTop: 7 }}>
         {playlist.description?.trim() || 'Playlist'}
       </Text>
 
       <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 23, marginTop: 18 }}>
         {Platform.OS === 'ios' ? (
           <>
-            <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme="dark">
+            <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
               <SwiftUIButton
                 label="Shuffle playlist"
                 systemImage="shuffle"
@@ -213,21 +298,21 @@ const PlaylistHero = ({
                   buttonBorderShape('circle'),
                   controlSize('large'),
                   labelStyle('iconOnly'),
-                  tint('white'),
+                  tint(primaryText),
                   frame({ width: 54, height: 54, alignment: 'center' }),
                   accessibilityLabel('Shuffle playlist'),
                   disabled(trackCount === 0),
                 ]}
               />
             </SwiftUIHost>
-            <SwiftUIHost style={{ width: playButtonWidth + 8, height: 62 }} alignment="center" colorScheme="dark">
+            <SwiftUIHost style={{ width: playButtonWidth + 8, height: 62 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
               <SwiftUIButton
                 onPress={onPlay}
                 modifiers={[
                   buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
                   buttonBorderShape('capsule'),
                   controlSize('large'),
-                  tint('white'),
+                  tint(isDark ? 'white' : colors.accent),
                   accessibilityLabel('Play playlist'),
                   disabled(trackCount === 0),
                 ]}
@@ -237,28 +322,29 @@ const PlaylistHero = ({
                   alignment="center"
                   modifiers={[frame({ width: playButtonWidth, height: 23, alignment: 'center' })]}
                 >
-                  <SwiftUIImage systemName="play.fill" size={19} color="#211619" />
-                  <SwiftUIText modifiers={[font({ size: 17, weight: 'bold' }), foregroundColor('#211619')]}>Play</SwiftUIText>
+                  <SwiftUIImage systemName="play.fill" size={19} color={playForeground} />
+                  <SwiftUIText modifiers={[font({ size: 17, weight: 'bold' }), foregroundColor(playForeground)]}>Play</SwiftUIText>
                 </SwiftUIHStack>
               </SwiftUIButton>
             </SwiftUIHost>
-            <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme="dark">
-              <SwiftUIButton
-                label="Add songs to playlist"
-                systemImage="plus"
-                onPress={() => onAddSongs?.()}
-                modifiers={[
-                  buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
-                  buttonBorderShape('circle'),
-                  controlSize('large'),
-                  labelStyle('iconOnly'),
-                  tint('white'),
-                  frame({ width: 54, height: 54, alignment: 'center' }),
-                  accessibilityLabel('Add songs to playlist'),
-                  disabled(!onAddSongs),
-                ]}
-              />
-            </SwiftUIHost>
+            {onAddSongs ? (
+              <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
+                <SwiftUIButton
+                  label="Add songs to playlist"
+                  systemImage="plus"
+                  onPress={onAddSongs}
+                  modifiers={[
+                    buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
+                    buttonBorderShape('circle'),
+                    controlSize('large'),
+                    labelStyle('iconOnly'),
+                    tint(primaryText),
+                    frame({ width: 54, height: 54, alignment: 'center' }),
+                    accessibilityLabel('Add songs to playlist'),
+                  ]}
+                />
+              </SwiftUIHost>
+            ) : null}
           </>
         ) : (
           <>
@@ -267,33 +353,34 @@ const PlaylistHero = ({
               disabled={trackCount === 0}
               accessibilityRole="button"
               accessibilityLabel="Shuffle playlist"
-              style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', opacity: trackCount === 0 ? 0.45 : 1 }}
+              style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: quietControlBackground, opacity: trackCount === 0 ? 0.45 : 1 }}
             >
-              <ThemedIonicons name="shuffle" size={24} color="white" />
+              <ThemedIonicons name="shuffle" size={24} color={primaryText} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={onPlay}
               disabled={trackCount === 0}
               accessibilityRole="button"
               accessibilityLabel="Play playlist"
-              style={{ minWidth: 156, height: 54, borderRadius: 28, paddingHorizontal: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: 'white', opacity: trackCount === 0 ? 0.55 : 1 }}
+              style={{ minWidth: 156, height: 54, borderRadius: 28, paddingHorizontal: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: isDark ? '#FFFFFF' : colors.accent, opacity: trackCount === 0 ? 0.55 : 1 }}
             >
-              <ThemedIonicons name="play" size={20} color="#211619" />
-              <Text style={{ color: '#211619', fontSize: 17, fontWeight: '800' }}>Play</Text>
+              <ThemedIonicons name="play" size={20} color={playForeground} />
+              <Text style={{ color: playForeground, fontSize: 17, fontWeight: '800' }}>Play</Text>
             </TouchableOpacity>
-            <TouchableOpacity
-              onPress={onAddSongs}
-              disabled={!onAddSongs}
-              accessibilityRole="button"
-              accessibilityLabel="Add songs to playlist"
-              style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', opacity: onAddSongs ? 1 : 0.45 }}
-            >
-              <ThemedIonicons name="add" size={28} color="white" />
-            </TouchableOpacity>
+            {onAddSongs ? (
+              <TouchableOpacity
+                onPress={onAddSongs}
+                accessibilityRole="button"
+                accessibilityLabel="Add songs to playlist"
+                style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: quietControlBackground }}
+              >
+                <ThemedIonicons name="add" size={28} color={primaryText} />
+              </TouchableOpacity>
+            ) : null}
           </>
         )}
       </View>
-      <View style={{ width: '100%', height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.20)', marginTop: 28 }} />
+      <View style={{ width: '100%', height: StyleSheet.hairlineWidth, backgroundColor: isDark ? 'rgba(255,255,255,0.20)' : colors.separator, marginTop: 28 }} />
     </View>
   );
 };
@@ -468,7 +555,7 @@ export const SongsScreen = ({
   headerMenuItems?: SongsHeaderMenuItem[];
   playlistDetail?: PlaylistDetailPresentation;
 }) => {
-  const { colors } = useAppearanceTheme();
+  const { colors, isDark } = useAppearanceTheme();
   const listRef = useRef<Animated.SectionList<Track, SongSection>>(null);
   const pendingLetterSection = useRef<number | null>(null);
   const letterScrollRetries = useRef(0);
@@ -903,7 +990,7 @@ export const SongsScreen = ({
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: playlistDetail ? '#08090B' : '#000000' }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: playlistDetail ? (isDark ? '#08090B' : colors.background) : '#000000' }} edges={['top']}>
       <View style={{ flex: 1, marginTop: -topInsetCompensation }}>
         {playlistDetail ? (
           <PlaylistBackdrop palette={playlistDetail.palette} />
@@ -1125,7 +1212,7 @@ export const SongsScreen = ({
               },
             ] : headerMenuItems.length > 0 && title !== 'Songs' && title !== 'Favorites' ? [catalogSortMenuItem] : []),
             ...headerMenuItems,
-            ...(title === 'Songs' || title === 'Favorites' ? [
+            ...(!playlistDetail && (title === 'Songs' || title === 'Favorites') ? [
               {
                 label: selectionMode && selectionType === (title === 'Favorites' ? 'favorites' : 'songs') ? 'Cancel Selection' : 'Select',
                 icon: selectionMode && selectionType === (title === 'Favorites' ? 'favorites' : 'songs') ? 'close' as const : 'checkbox-outline' as const,

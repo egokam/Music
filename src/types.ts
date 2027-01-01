@@ -118,6 +118,8 @@ export type PlaylistSummary = {
   coverCachedUrl?: string;
 };
 
+export const LOCAL_FAVORITES_PLAYLIST_ID = '__musiq_local_favorites__';
+
 export type PlaylistCoverDesignId = 'aurora' | 'orbit' | 'bloom' | 'sunset';
 
 export type PlaylistCoverSelection = {

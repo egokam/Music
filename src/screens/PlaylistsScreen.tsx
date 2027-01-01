@@ -20,7 +20,7 @@ import { SkeletonBlock, SkeletonPulse } from '../components/Skeleton';
 import { PlaylistDesignArtwork } from '../components/library/PlaylistDesignArtwork';
 import { SongsHeader } from '../components/songs/SongsHeader';
 import { getMusicApiHeaders } from '../services/MusicCatalogService';
-import type { PlaylistCoverSelection, PlaylistSummary } from '../types';
+import { LOCAL_FAVORITES_PLAYLIST_ID, type PlaylistCoverSelection, type PlaylistSummary } from '../types';
 
 const IOS_MAJOR_VERSION = Number.parseFloat(String(Platform.Version));
 
@@ -58,7 +58,18 @@ export const PlaylistsScreen = ({
     extrapolate: 'clamp',
   });
   const orderedPlaylists = useMemo(
-    () => [...playlists].sort((first, second) => Number(Boolean(second.isPinned)) - Number(Boolean(first.isPinned))),
+    () => [
+      {
+        id: LOCAL_FAVORITES_PLAYLIST_ID,
+        name: 'Favorites',
+        description: 'Starred local tracks',
+        trackCount: 0,
+        showOnProfileAndSearch: false,
+      },
+      ...playlists
+        .filter((playlist) => playlist.id !== LOCAL_FAVORITES_PLAYLIST_ID)
+        .sort((first, second) => Number(Boolean(second.isPinned)) - Number(Boolean(first.isPinned))),
+    ],
     [playlists],
   );
 
@@ -158,6 +169,7 @@ export const PlaylistsScreen = ({
           ) : null}
 
           {orderedPlaylists.map((playlist) => {
+            const isLocalFavorites = playlist.id === LOCAL_FAVORITES_PLAYLIST_ID;
             const artwork = playlist.coverUri
               ? { uri: playlist.coverUri }
               : playlist.coverUrl
@@ -166,7 +178,11 @@ export const PlaylistsScreen = ({
             return (
               <View key={playlist.id} style={{ minHeight: 82, marginBottom: 10, paddingLeft: 12, paddingRight: 8, borderRadius: 19, backgroundColor: '#1C1C1E', flexDirection: 'row', alignItems: 'center' }}>
                 <TouchableOpacity onPress={() => onOpen(playlist)} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', paddingVertical: 12 }}>
-                  {playlist.coverDesign ? (
+                  {isLocalFavorites ? (
+                    <View style={{ width: 58, height: 58, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+                      <ThemedIonicons name="star" size={31} color="#FA5265" />
+                    </View>
+                  ) : playlist.coverDesign ? (
                     <PlaylistDesignArtwork designId={playlist.coverDesign} title={playlist.name} size={58} borderRadius={12} />
                   ) : artwork ? (
                     <Image source={artwork} style={{ width: 58, height: 58, borderRadius: 12, backgroundColor: '#2C2C2E' }} />
@@ -180,12 +196,16 @@ export const PlaylistsScreen = ({
                       <Text numberOfLines={1} style={{ flexShrink: 1, color: 'white', fontSize: 17, fontWeight: '700' }}>{playlist.name}</Text>
                       {playlist.isPinned ? <ThemedIonicons name="pin" size={14} color="#FA5265" style={{ marginLeft: 6 }} /> : null}
                     </View>
-                    <Text style={{ color: '#A1A1A6', fontSize: 14, marginTop: 4 }}>{playlist.trackCount} {playlist.trackCount === 1 ? 'song' : 'songs'}</Text>
+                    <Text style={{ color: '#A1A1A6', fontSize: 14, marginTop: 4 }}>
+                      {isLocalFavorites ? 'Starred local tracks' : `${playlist.trackCount} ${playlist.trackCount === 1 ? 'song' : 'songs'}`}
+                    </Text>
                   </View>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => confirmDelete(playlist)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Delete ${playlist.name}`} style={{ width: 46, height: 52, alignItems: 'center', justifyContent: 'center' }}>
-                  <ThemedIonicons name="trash-outline" size={21} color="#FA5265" />
-                </TouchableOpacity>
+                {!isLocalFavorites ? (
+                  <TouchableOpacity onPress={() => confirmDelete(playlist)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Delete ${playlist.name}`} style={{ width: 46, height: 52, alignItems: 'center', justifyContent: 'center' }}>
+                    <ThemedIonicons name="trash-outline" size={21} color="#FA5265" />
+                  </TouchableOpacity>
+                ) : null}
               </View>
             );
           })}
@@ -237,7 +257,7 @@ export const PlaylistsScreen = ({
                 <SwiftUIImage
                   systemName="plus"
                   size={25}
-                  color="white"
+                  color={isDark ? '#FFFFFF' : '#1C1C1E'}
                   modifiers={[frame({ width: 10, height: 44, alignment: 'center' })]}
                 />
               </SwiftUIButton>
@@ -247,9 +267,9 @@ export const PlaylistsScreen = ({
               onPress={() => setCreateVisible(true)}
               accessibilityRole="button"
               accessibilityLabel="Create playlist"
-              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1C1C1E' }}
+              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: isDark ? colors.surface : colors.raisedSurface }}
             >
-              <ThemedIonicons name="add" size={27} color="#FA5265" />
+              <ThemedIonicons name="add" size={27} color={isDark ? '#FFFFFF' : '#1C1C1E'} />
             </TouchableOpacity>
           )}
         </View>

@@ -25,7 +25,7 @@ import type { SongMenuAnchor } from '../components/songs/SongListItem';
 import { usePlaybackActions } from '../contexts/PlaybackContext';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { PlaylistCoverDesignId, PlaylistCoverSelection, PlaylistSummary, Track } from '../types';
+import { LOCAL_FAVORITES_PLAYLIST_ID, type PlaylistCoverDesignId, type PlaylistCoverSelection, type PlaylistSummary, type Track } from '../types';
 import type { TrackEditChanges } from '../services/MusicCatalogService';
 import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
@@ -52,6 +52,8 @@ type PlaylistEditCoverOption = {
   isPhotoPicker?: boolean;
   designId?: PlaylistCoverDesignId;
 };
+
+const LOCAL_FAVORITES_PALETTE: ArtworkPalette = ['#461620', '#7B2034', '#321820'];
 
 type LibraryStackParamList = {
   LibraryHome: undefined;
@@ -3392,7 +3394,10 @@ const PlaylistsRoute = ({ navigation }: NativeStackScreenProps<LibraryStackParam
       playlists={actions.playlists}
       loading={apiConnected && !loaded}
       onCreate={actions.createPlaylist}
-      onOpen={(playlist: PlaylistSummary) => navigation.navigate('PlaylistTracks', { playlistId: playlist.id, title: playlist.name })}
+      onOpen={(playlist: PlaylistSummary) => navigation.navigate('PlaylistTracks', {
+        playlistId: playlist.id,
+        title: playlist.name,
+      })}
       onDelete={actions.deletePlaylist}
     />
   );
@@ -3403,7 +3408,8 @@ const PlaylistTracksRoute = ({
   route,
 }: NativeStackScreenProps<LibraryStackParamList, 'PlaylistTracks'>) => {
   const actions = usePlaybackActions();
-  const { apiConnected, loadPlaylistTracks, loadPlaylists } = actions;
+  const { apiConnected, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists } = actions;
+  const isLocalFavoritesPlaylist = route.params.playlistId === LOCAL_FAVORITES_PLAYLIST_ID;
   const { colors, isDark } = useAppearanceTheme();
   const insets = useSafeAreaInsets();
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -3420,12 +3426,22 @@ const PlaylistTracksRoute = ({
   const [removingSelectedTracks, setRemovingSelectedTracks] = useState(false);
   const editCoverListRef = useRef<FlatList<PlaylistEditCoverOption>>(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const currentPlaylist = actions.playlists.find((item) => item.id === route.params.playlistId);
+  const currentPlaylist = isLocalFavoritesPlaylist
+    ? {
+        id: LOCAL_FAVORITES_PLAYLIST_ID,
+        name: 'Favorites',
+        description: 'Starred local tracks',
+        trackCount: actions.favoriteTracks.length,
+        showOnProfileAndSearch: false,
+      }
+    : actions.playlists.find((item) => item.id === route.params.playlistId);
   const artworkUri = currentPlaylist?.coverDesign ? undefined : currentPlaylist?.coverUri ?? currentPlaylist?.coverUrl ?? undefined;
   const [loadedArtworkPalette, setLoadedArtworkPalette] = useState<ArtworkPalette>(DEFAULT_ARTWORK_PALETTE);
-  const artworkPalette = currentPlaylist?.coverDesign
-    ? getPlaylistArtworkDesignPalette(currentPlaylist.coverDesign)
-    : loadedArtworkPalette;
+  const artworkPalette = isLocalFavoritesPlaylist
+    ? LOCAL_FAVORITES_PALETTE
+    : currentPlaylist?.coverDesign
+      ? getPlaylistArtworkDesignPalette(currentPlaylist.coverDesign)
+      : loadedArtworkPalette;
   const editCoverCardWidth = Math.min(Dimensions.get('window').width * 0.48, 280);
   const editCoverOptions = useMemo<PlaylistEditCoverOption[]>(() => {
     const currentCover = editCover?.uri ?? editingPlaylist?.coverUri ?? editingPlaylist?.coverUrl ?? undefined;
@@ -3446,17 +3462,30 @@ const PlaylistTracksRoute = ({
   }, [actions.playlists, editCover?.uri, editCoverDesign, editingPlaylist?.coverUri, editingPlaylist?.coverUrl, editingPlaylist?.id, editingPlaylist?.name]);
 
   useEffect(() => {
+    if (isLocalFavoritesPlaylist) return;
     let mounted = true;
     void getArtworkPalette(artworkUri, getMusicApiHeaders()).then((palette) => {
       if (mounted) setLoadedArtworkPalette(palette);
     });
     return () => { mounted = false; };
-  }, [artworkUri]);
+  }, [artworkUri, isLocalFavoritesPlaylist]);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
     setLoaded(false);
     setError(null);
+    if (isLocalFavoritesPlaylist) {
+      void loadFavoriteTracks().then((items) => {
+        if (mounted) setTracks(items);
+      }).catch((reason) => {
+        if (mounted) setError(reason instanceof Error ? reason.message : 'Could not load favorites.');
+      }).finally(() => {
+        if (mounted) setLoaded(true);
+      });
+      return () => {
+        mounted = false;
+      };
+    }
     void loadPlaylists().catch(() => undefined);
     void loadPlaylistTracks(route.params.playlistId).then((items) => {
       if (mounted) setTracks(items);
@@ -3468,7 +3497,7 @@ const PlaylistTracksRoute = ({
     return () => {
       mounted = false;
     };
-  }, [loadPlaylistTracks, loadPlaylists, route.params.playlistId]));
+  }, [isLocalFavoritesPlaylist, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists, route.params.playlistId]));
 
   const beginEdit = async () => {
     let playlist = actions.playlists.find((item) => item.id === route.params.playlistId);
@@ -3631,9 +3660,11 @@ const PlaylistTracksRoute = ({
         tracks={tracks}
         apiConnected={apiConnected}
         apiInitializing={actions.apiInitializing}
-        isLoadingTracks={apiConnected && !loaded && !error}
+        isLoadingTracks={(isLocalFavoritesPlaylist || apiConnected) && !loaded && !error}
         loadError={error}
-        onTrackUpdated={(updated) => setTracks((current) => current.map((track) => track.id === updated.id ? updated : track))}
+        onTrackUpdated={(updated) => setTracks((current) => isLocalFavoritesPlaylist && !updated.isFavorite
+          ? current.filter((track) => track.id !== updated.id)
+          : current.map((track) => track.id === updated.id ? updated : track))}
         onTrackRemoved={(trackId) => setTracks((current) => current.filter((track) => track.id !== trackId))}
         playlistMode
         playlistDetail={{
@@ -3643,9 +3674,17 @@ const PlaylistTracksRoute = ({
           artwork: artworkUri,
           designId: currentPlaylist?.coverDesign,
           palette: artworkPalette,
+          isLocalFavorites: isLocalFavoritesPlaylist,
         }}
-        emptyMessage="This playlist is empty. Tap + to add songs."
-        headerMenuItems={[
+        emptyMessage={isLocalFavoritesPlaylist ? 'Star tracks with the heart button to add them here.' : 'This playlist is empty. Tap + to add songs.'}
+        headerMenuItems={isLocalFavoritesPlaylist ? [
+          {
+            label: 'Play next',
+            icon: 'play-forward',
+            disabled: tracks.length === 0,
+            onPress: () => actions.playNextTracks(tracks),
+          },
+        ] : [
           {
             label: currentPlaylist?.isPinned ? 'Unpin playlist' : 'Pin playlist',
             icon: currentPlaylist?.isPinned ? 'pin' : 'pin-outline',
@@ -3668,13 +3707,20 @@ const PlaylistTracksRoute = ({
           },
         ]}
         onRemoveFromPlaylist={async (track) => {
+          if (isLocalFavoritesPlaylist) {
+            const updated = await actions.toggleFavorite(track);
+            setTracks((current) => updated.isFavorite
+              ? current.map((item) => item.id === updated.id ? updated : item)
+              : current.filter((item) => item.id !== updated.id));
+            return;
+          }
           await actions.removeTrackFromPlaylist(route.params.playlistId, track);
           setTracks((current) => current.filter((item) => item.id !== track.id));
         }}
-        onOpenAddSongs={() => navigation.navigate('AddSongsToPlaylist', {
+        onOpenAddSongs={!isLocalFavoritesPlaylist ? () => navigation.navigate('AddSongsToPlaylist', {
           playlistId: route.params.playlistId,
           title: route.params.title,
-        })}
+        }) : undefined}
       />
       <Modal
         visible={Boolean(editingPlaylist)}
