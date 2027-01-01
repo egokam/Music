@@ -39,6 +39,7 @@ export type PlaylistDetailPresentation = {
   designId?: PlaylistCoverDesignId;
   palette: [string, string, string];
   isLocalFavorites?: boolean;
+  isSpotifyPlaylist?: boolean;
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -252,7 +253,7 @@ const PlaylistHero = ({
   const quietControlBackground = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)';
   const playForeground = isDark ? '#211619' : '#FFFFFF';
   const artworkSource = playlist.artwork
-    ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }
+    ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') && !playlist.isSpotifyPlaylist ? { headers: getMusicApiHeaders() } : {}) }
     : null;
 
   return (
@@ -389,10 +390,12 @@ const SongsLoadingSkeleton = ({
   onBack,
   title,
   topInsetCompensation,
+  showHeaderMoreButton = true,
 }: {
   onBack: () => void;
   title: string;
   topInsetCompensation: number;
+  showHeaderMoreButton?: boolean;
 }) => {
   const [visible, setVisible] = useState(false);
 
@@ -474,7 +477,7 @@ const SongsLoadingSkeleton = ({
           <SkeletonBlock style={{ width: Math.min(230, Math.max(116, title.length * 21)), height: 40, borderRadius: 10 }} />
         </SkeletonPulse>
       </View>
-      <SongsHeader onBack={onBack} onToggleSort={() => undefined} liquidGlass />
+      <SongsHeader onBack={onBack} onToggleSort={() => undefined} showMoreButton={showHeaderMoreButton} liquidGlass />
       </View>
     </SafeAreaView>
   );
@@ -517,6 +520,7 @@ export const SongsScreen = ({
   emptyMessage = 'No songs found',
   headerMenuItems = [],
   playlistDetail,
+  showHeaderMoreButton = true,
 }: {
   title?: string;
   onBack: () => void;
@@ -554,6 +558,7 @@ export const SongsScreen = ({
   emptyMessage?: string;
   headerMenuItems?: SongsHeaderMenuItem[];
   playlistDetail?: PlaylistDetailPresentation;
+  showHeaderMoreButton?: boolean;
 }) => {
   const { colors, isDark } = useAppearanceTheme();
   const listRef = useRef<Animated.SectionList<Track, SongSection>>(null);
@@ -937,13 +942,13 @@ export const SongsScreen = ({
   };
 
   if (waitingForInitialTracks && !playlistDetail) {
-    return <SongsLoadingSkeleton onBack={onBack} title={title} topInsetCompensation={topInsetCompensation} />;
+    return <SongsLoadingSkeleton onBack={onBack} title={title} topInsetCompensation={topInsetCompensation} showHeaderMoreButton={showHeaderMoreButton} />;
   }
 
   if ((!apiConnected || showPairingForm) && !offlineMode) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: '#000000' }} edges={['top']}>
-        <SongsHeader onBack={onBack} onToggleSort={() => undefined} liquidGlass />
+        <SongsHeader onBack={onBack} onToggleSort={() => undefined} showMoreButton={showHeaderMoreButton} liquidGlass />
         <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 90 }}>
           <Text style={{ color: 'white', fontSize: 34, fontWeight: '800', marginBottom: 12 }}>{title}</Text>
           <Text style={{ color: '#A1A1A6', fontSize: 16, lineHeight: 23, marginBottom: 22 }}>
@@ -1159,6 +1164,7 @@ export const SongsScreen = ({
           onBack={onBack}
           onToggleSort={() => setAscending((value) => !value)}
           showSortButton={false}
+          showMoreButton={showHeaderMoreButton}
           sortAccessibilityLabel="Reverse song order"
           liquidGlass
           moreMenuItems={[

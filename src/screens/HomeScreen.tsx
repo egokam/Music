@@ -35,7 +35,19 @@ import type { Track } from '../types';
 type HomeNavigation = BottomTabNavigationProp<{
   Home: undefined;
   Radio: undefined;
-  Library: { screen: 'ProfileSettings' } | undefined;
+  Library:
+    | { screen: 'ProfileSettings' }
+    | {
+        screen: 'PlaylistTracks';
+        params: {
+          playlistId: string;
+          title: string;
+          spotifyPlaylistId: string;
+          spotifyArtwork: string;
+          spotifyOwner: string;
+        };
+      }
+    | undefined;
   Search: undefined;
 }, 'Home'>;
 
@@ -1257,12 +1269,15 @@ export const HomeScreen = () => {
                     subtitle={playlist.owner}
                     artwork={playlist.artwork}
                     width={cardWidth}
-                    onPress={() => playSpotifyContext({
-                      id: playlist.id,
-                      title: playlist.name,
-                      subtitle: playlist.owner,
-                      artwork: playlist.artwork,
-                      url: playlist.url,
+                    onPress={() => navigation.navigate('Library', {
+                      screen: 'PlaylistTracks',
+                      params: {
+                        playlistId: `spotify:${playlist.id}`,
+                        title: playlist.name,
+                        spotifyPlaylistId: playlist.id,
+                        spotifyArtwork: playlist.artwork,
+                        spotifyOwner: playlist.owner,
+                      },
                     })}
                   />
                 ))}

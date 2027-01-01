@@ -32,6 +32,7 @@ import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFact
 import { OfflineMusicService } from '../services/OfflineMusicService';
 import { LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
 import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
+import { SpotifyNativePlaybackService, type SpotifyNativeTrack } from 'musiq-spotify-native';
 import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
@@ -55,6 +56,27 @@ type PlaylistEditCoverOption = {
 
 const LOCAL_FAVORITES_PALETTE: ArtworkPalette = ['#461620', '#7B2034', '#321820'];
 
+const mapNativeSpotifyTrack = (track: SpotifyNativeTrack): Track => {
+  const providerId = track.uri.replace(/^spotify:track:/, '');
+  const durationSeconds = Math.max(0, track.durationMs / 1_000);
+  return {
+    id: `spotify:${providerId}`,
+    provider: 'spotify',
+    providerId,
+    title: track.title,
+    artist: track.artist || 'Unknown artist',
+    album: track.album || 'Spotify',
+    durationSeconds,
+    duration: durationSeconds > 0
+      ? `${Math.floor(durationSeconds / 60)}:${String(Math.floor(durationSeconds % 60)).padStart(2, '0')}`
+      : '—',
+    artwork: track.artwork,
+    shareUrl: `https://open.spotify.com/track/${encodeURIComponent(providerId)}`,
+    downloadUrl: null,
+    downloadAllowed: false,
+  };
+};
+
 type LibraryStackParamList = {
   LibraryHome: undefined;
   ProfileSettings: undefined;
@@ -72,7 +94,13 @@ type LibraryStackParamList = {
   ArtistTracks: { artist: string };
   Favorites: undefined;
   Playlists: undefined;
-  PlaylistTracks: { playlistId: string; title: string };
+  PlaylistTracks: {
+    playlistId: string;
+    title: string;
+    spotifyPlaylistId?: string;
+    spotifyArtwork?: string;
+    spotifyOwner?: string;
+  };
   AddSongsToPlaylist: { playlistId: string; title: string };
   Downloader: undefined;
   LrcChecker: undefined;
@@ -3132,6 +3160,7 @@ const SongCatalogRoute = ({
   onSearchOverride,
   headerMenuItems,
   playlistDetail,
+  showHeaderMoreButton = true,
 }: {
   navigation: { goBack: () => void };
   title: string;
@@ -3156,6 +3185,7 @@ const SongCatalogRoute = ({
   onSearchOverride?: (query?: string) => Promise<void>;
   headerMenuItems?: SongsHeaderMenuItem[];
   playlistDetail?: PlaylistDetailPresentation;
+  showHeaderMoreButton?: boolean;
 }) => {
   const actions = usePlaybackActions();
   const { loadPlaylists, apiInitializing: libraryInitializing } = actions;
@@ -3220,6 +3250,7 @@ const SongCatalogRoute = ({
       onRemoveFromPlaylist={onRemoveFromPlaylist}
       headerMenuItems={headerMenuItems}
       playlistDetail={playlistDetail}
+      showHeaderMoreButton={showHeaderMoreButton}
     />
   );
 };
@@ -3334,6 +3365,7 @@ const ArtistTracksRoute = ({
       apiInitializing={actions.apiInitializing}
       isLoadingTracks={actions.isLoadingTracks}
       loadError={actions.loadError}
+      showHeaderMoreButton={false}
     />
   );
 };
@@ -3410,6 +3442,7 @@ const PlaylistTracksRoute = ({
   const actions = usePlaybackActions();
   const { apiConnected, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists } = actions;
   const isLocalFavoritesPlaylist = route.params.playlistId === LOCAL_FAVORITES_PLAYLIST_ID;
+  const isSpotifyPlaylist = Boolean(route.params.spotifyPlaylistId);
   const { colors, isDark } = useAppearanceTheme();
   const insets = useSafeAreaInsets();
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -3426,7 +3459,7 @@ const PlaylistTracksRoute = ({
   const [removingSelectedTracks, setRemovingSelectedTracks] = useState(false);
   const editCoverListRef = useRef<FlatList<PlaylistEditCoverOption>>(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const currentPlaylist = isLocalFavoritesPlaylist
+  const currentPlaylist: PlaylistSummary | undefined = isLocalFavoritesPlaylist
     ? {
         id: LOCAL_FAVORITES_PLAYLIST_ID,
         name: 'Favorites',
@@ -3434,6 +3467,15 @@ const PlaylistTracksRoute = ({
         trackCount: actions.favoriteTracks.length,
         showOnProfileAndSearch: false,
       }
+    : isSpotifyPlaylist
+      ? {
+          id: route.params.playlistId,
+          name: route.params.title,
+          description: route.params.spotifyOwner ? `Playlist by ${route.params.spotifyOwner}` : 'Spotify playlist',
+          trackCount: tracks.length,
+          coverUrl: route.params.spotifyArtwork,
+          showOnProfileAndSearch: false,
+        }
     : actions.playlists.find((item) => item.id === route.params.playlistId);
   const artworkUri = currentPlaylist?.coverDesign ? undefined : currentPlaylist?.coverUri ?? currentPlaylist?.coverUrl ?? undefined;
   const [loadedArtworkPalette, setLoadedArtworkPalette] = useState<ArtworkPalette>(DEFAULT_ARTWORK_PALETTE);
@@ -3464,11 +3506,11 @@ const PlaylistTracksRoute = ({
   useEffect(() => {
     if (isLocalFavoritesPlaylist) return;
     let mounted = true;
-    void getArtworkPalette(artworkUri, getMusicApiHeaders()).then((palette) => {
+    void getArtworkPalette(artworkUri, isSpotifyPlaylist ? {} : getMusicApiHeaders()).then((palette) => {
       if (mounted) setLoadedArtworkPalette(palette);
     });
     return () => { mounted = false; };
-  }, [artworkUri, isLocalFavoritesPlaylist]);
+  }, [artworkUri, isLocalFavoritesPlaylist, isSpotifyPlaylist]);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
@@ -3479,6 +3521,26 @@ const PlaylistTracksRoute = ({
         if (mounted) setTracks(items);
       }).catch((reason) => {
         if (mounted) setError(reason instanceof Error ? reason.message : 'Could not load favorites.');
+      }).finally(() => {
+        if (mounted) setLoaded(true);
+      });
+      return () => {
+        mounted = false;
+      };
+    }
+    if (isSpotifyPlaylist) {
+      void (async () => {
+        const credentials = await SpotifyAccountAuthService.getPlaybackCredentials();
+        if (!credentials) throw new Error('Connect Spotify again to load this playlist.');
+        const spotifyTracks = await SpotifyNativePlaybackService.loadPlaylistTracks(
+          `spotify:playlist:${route.params.spotifyPlaylistId}`,
+          credentials.accessToken,
+          credentials.refreshToken,
+          credentials.accessTokenExpiresAt,
+        );
+        if (mounted) setTracks(spotifyTracks.map(mapNativeSpotifyTrack));
+      })().catch((reason: unknown) => {
+        if (mounted) setError(reason instanceof Error ? reason.message : 'Could not load this Spotify playlist.');
       }).finally(() => {
         if (mounted) setLoaded(true);
       });
@@ -3497,7 +3559,7 @@ const PlaylistTracksRoute = ({
     return () => {
       mounted = false;
     };
-  }, [isLocalFavoritesPlaylist, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists, route.params.playlistId]));
+  }, [isLocalFavoritesPlaylist, isSpotifyPlaylist, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists, route.params.playlistId, route.params.spotifyPlaylistId]));
 
   const beginEdit = async () => {
     let playlist = actions.playlists.find((item) => item.id === route.params.playlistId);
@@ -3660,7 +3722,7 @@ const PlaylistTracksRoute = ({
         tracks={tracks}
         apiConnected={apiConnected}
         apiInitializing={actions.apiInitializing}
-        isLoadingTracks={(isLocalFavoritesPlaylist || apiConnected) && !loaded && !error}
+        isLoadingTracks={(isLocalFavoritesPlaylist || isSpotifyPlaylist || apiConnected) && !loaded && !error}
         loadError={error}
         onTrackUpdated={(updated) => setTracks((current) => isLocalFavoritesPlaylist && !updated.isFavorite
           ? current.filter((track) => track.id !== updated.id)
@@ -3675,9 +3737,13 @@ const PlaylistTracksRoute = ({
           designId: currentPlaylist?.coverDesign,
           palette: artworkPalette,
           isLocalFavorites: isLocalFavoritesPlaylist,
+          isSpotifyPlaylist,
         }}
-        emptyMessage={isLocalFavoritesPlaylist ? 'Star tracks with the heart button to add them here.' : 'This playlist is empty. Tap + to add songs.'}
-        headerMenuItems={isLocalFavoritesPlaylist ? [
+        offlineMode={isSpotifyPlaylist}
+        emptyMessage={isLocalFavoritesPlaylist
+          ? 'Star tracks with the heart button to add them here.'
+          : isSpotifyPlaylist ? 'This Spotify playlist has no playable tracks.' : 'This playlist is empty. Tap + to add songs.'}
+        headerMenuItems={isLocalFavoritesPlaylist || isSpotifyPlaylist ? [
           {
             label: 'Play next',
             icon: 'play-forward',
@@ -3706,7 +3772,7 @@ const PlaylistTracksRoute = ({
             onPress: () => actions.playNextTracks(tracks),
           },
         ]}
-        onRemoveFromPlaylist={async (track) => {
+        onRemoveFromPlaylist={!isSpotifyPlaylist ? async (track) => {
           if (isLocalFavoritesPlaylist) {
             const updated = await actions.toggleFavorite(track);
             setTracks((current) => updated.isFavorite
@@ -3716,8 +3782,8 @@ const PlaylistTracksRoute = ({
           }
           await actions.removeTrackFromPlaylist(route.params.playlistId, track);
           setTracks((current) => current.filter((item) => item.id !== track.id));
-        }}
-        onOpenAddSongs={!isLocalFavoritesPlaylist ? () => navigation.navigate('AddSongsToPlaylist', {
+        } : undefined}
+        onOpenAddSongs={!isLocalFavoritesPlaylist && !isSpotifyPlaylist ? () => navigation.navigate('AddSongsToPlaylist', {
           playlistId: route.params.playlistId,
           title: route.params.title,
         }) : undefined}
