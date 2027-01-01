@@ -48,3 +48,9 @@ Docs: https://docs.expo.dev/eas/index.md
 - **ZERO FLUFF / NO RANDOM FILES**: You are strictly prohibited from creating arbitrary Markdown (`.md`) files, summary notes, logs, or helper scripts unless explicitly requested by the user.
 - **DIRECT CODE MODIFICATION**: All changes must be implemented directly in the existing source files (e.g., `App.tsx`, core components). 
 - **NO GHOST FOLDERS**: Do not generate auxiliary folders or temporary documentation structures. Maintain a clean, minimal workspace containing only standard Expo/React Native files.
+
+# IPA workflow routing
+
+- When the user asks to build an IPA for development or testing, run the `iosDev.yml` GitHub Actions workflow only.
+- Use the `BuildRelease.yml` workflow only when the user explicitly asks to build and release or publish the app.
+- The development workflow must not create or publish a GitHub Release.
