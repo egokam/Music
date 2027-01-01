@@ -17,7 +17,6 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/include/MusiqSpotifyPlayback.h',
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
   s.xcconfig = { 'LIBRARY_SEARCH_PATHS' => '$(BUILT_PRODUCTS_DIR) $(inherited)' }
