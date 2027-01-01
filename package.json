@@ -45,6 +45,7 @@
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.1.0",
     "expo-modules-core": "~58.0.30",
+    "jpeg-js": "^0.4.4",
     "music-metadata": "^10.5.1",
     "musiq-spotify-native": "file:modules/musiq-spotify-native",
     "nativewind": "^2.0.11",

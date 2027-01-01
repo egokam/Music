@@ -36,6 +36,7 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Rules
 
+- **Sheet edge fades**: Build scroll-responsive sheet fades as vertical overlays at the exact top or bottom edge and dimensions requested. Use gradient stops based on the sheet's actual surface color; the transparent stop must retain that RGB value with alpha 0 (for example, `rgba(28,28,30,0)` for `#1C1C1E`). Keep the fade above scrolling content and below fixed controls. Do not use a generic black/white fade or put it beneath the content it should fade.
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md

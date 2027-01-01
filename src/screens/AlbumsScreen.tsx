@@ -215,6 +215,7 @@ export const AlbumsScreen = ({
         <SongsHeader
           onBack={onBack}
           onToggleSort={() => setAscending((current) => !current)}
+          showSortButton={false}
           sortAccessibilityLabel="Toggle album order"
           liquidGlass
           moreMenuItems={[

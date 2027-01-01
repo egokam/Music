@@ -16,6 +16,7 @@ export const SongListItem = ({
   onMore,
   nativeActions,
   showMore = true,
+  showDownload = true,
   downloaded,
   downloading,
   selectionMode = false,
@@ -33,6 +34,7 @@ export const SongListItem = ({
   onMore?: (anchor: SongMenuAnchor) => void;
   nativeActions?: TrackActionsContextMenuOptions;
   showMore?: boolean;
+  showDownload?: boolean;
   downloaded: boolean;
   downloading: boolean;
   selectionMode?: boolean;
@@ -173,7 +175,7 @@ export const SongListItem = ({
             </View>
           )}
         </TouchableOpacity>
-      ) : (
+      ) : showDownload ? (
         <TouchableOpacity
           onPress={onDownload}
           disabled={!track.downloadAllowed || downloaded || downloading}
@@ -204,7 +206,7 @@ export const SongListItem = ({
             </View>
           )}
         </TouchableOpacity>
-      )}
+      ) : null}
       {showMore && !selectionMode ? (
         nativeActions ? (
           <TrackActionsContextMenu track={track} {...nativeActions}>

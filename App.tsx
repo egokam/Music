@@ -36,7 +36,7 @@ import { PlaylistStorageService } from './src/services/PlaylistStorageService';
 import { SpotifyCatalogService } from './src/services/SpotifyCatalogService';
 import { SpotifyAccountAuthService } from './src/services/SpotifyAccountAuthService';
 import { SpotifyNativePlaybackService, type SpotifyNativeTrack } from 'musiq-spotify-native';
-import type { PlaylistCoverSelection, PlaylistSummary, Track } from './src/types';
+import type { PlaylistCoverDesignId, PlaylistCoverSelection, PlaylistSummary, Track } from './src/types';
 import './styles.css';
 
 type SystemVolumeManager = typeof import('react-native-volume-manager').VolumeManager;
@@ -1377,6 +1377,27 @@ function AppContent() {
     updateQueueAndNativePlaylist(nextQueue);
   }, [updateQueueAndNativePlaylist]);
 
+  const playNextTracks = useCallback((tracksToQueue: Track[]) => {
+    const uniqueTracks = tracksToQueue.filter((track, index, all) => (
+      all.findIndex((candidate) => candidate.id === track.id) === index
+    ));
+    if (uniqueTracks.length === 0) return;
+
+    const active = activeTrackRef.current;
+    if (!active) {
+      playSelectedTrack(uniqueTracks[0], uniqueTracks);
+      return;
+    }
+
+    const incomingIds = new Set(uniqueTracks.map((track) => track.id));
+    const currentQueue = queueRef.current.length > 0 ? queueRef.current : tracksRef.current;
+    const nextQueue = currentQueue.filter((track) => track.id === active.id || !incomingIds.has(track.id));
+    const activeIndex = nextQueue.findIndex((track) => track.id === active.id);
+    const additions = uniqueTracks.filter((track) => track.id !== active.id);
+    nextQueue.splice(activeIndex < 0 ? 0 : activeIndex + 1, 0, ...additions);
+    updateQueueAndNativePlaylist(nextQueue);
+  }, [playSelectedTrack, updateQueueAndNativePlaylist]);
+
   const advanceQueue = useCallback((trackFinished = false) => {
     const active = activeTrackRef.current;
     if (active?.provider === 'radio') {
@@ -1728,7 +1749,7 @@ function AppContent() {
     }
   }, [player, updateQueueAndNativePlaylist]);
 
-  const createPlaylist = useCallback(async (name: string, cover?: PlaylistCoverSelection) => {
+  const createPlaylist = useCallback(async (name: string, cover?: PlaylistCoverSelection, showOnProfileAndSearch = true) => {
     const remotePlaylist = await MusicCatalogService.createPlaylist(name);
     let coverUri: string | undefined;
     try {
@@ -1738,7 +1759,7 @@ function AppContent() {
       coverUri = cover
         ? await PlaylistStorageService.cacheCover(remotePlaylist.id, cover.uri, cover.mimeType)
         : undefined;
-      const playlist: PlaylistSummary = { ...remotePlaylist, coverUrl, coverUri, coverCachedUrl: coverUrl, trackCount: 0 };
+      const playlist: PlaylistSummary = { ...remotePlaylist, coverUrl, coverUri, coverCachedUrl: coverUrl, trackCount: 0, showOnProfileAndSearch };
       await PlaylistStorageService.savePlaylist(playlist);
       setPlaylists((current) => [playlist, ...current.filter((item) => item.id !== playlist.id)]);
       return playlist;
@@ -1747,6 +1768,62 @@ function AppContent() {
       await MusicCatalogService.deletePlaylist(remotePlaylist.id).catch(() => undefined);
       throw error;
     }
+  }, []);
+
+  const updatePlaylist = useCallback(async (
+    playlistId: string,
+    name: string,
+    cover?: PlaylistCoverSelection,
+    details?: { description?: string; showOnProfileAndSearch?: boolean; coverDesign?: PlaylistCoverDesignId | null },
+  ) => {
+    const existing = (await PlaylistStorageService.getPlaylists()).find((playlist) => playlist.id === playlistId);
+    if (!existing) throw new Error('This playlist is no longer available.');
+    const trimmedName = name.trim();
+    if (!trimmedName) throw new Error('Enter a playlist name.');
+
+    let coverUri = existing.coverUri;
+    let coverUrl = existing.coverUrl;
+    let coverCachedUrl = existing.coverCachedUrl;
+    let newCoverUri: string | undefined;
+    const coverDesign = details?.coverDesign === undefined
+      ? (cover ? undefined : existing.coverDesign)
+      : details.coverDesign ?? undefined;
+    try {
+      if (cover) {
+        coverUrl = await MusicCatalogService.uploadPlaylistCover(playlistId, cover.uri, cover.mimeType);
+        coverUri = await PlaylistStorageService.cacheCover(playlistId, cover.uri, cover.mimeType);
+        newCoverUri = coverUri;
+        coverCachedUrl = coverUrl ?? undefined;
+      } else if (coverDesign) {
+        coverUri = undefined;
+        coverUrl = null;
+        coverCachedUrl = undefined;
+      }
+      const updated: PlaylistSummary = {
+        ...existing,
+        name: trimmedName,
+        description: details?.description ?? existing.description,
+        showOnProfileAndSearch: details?.showOnProfileAndSearch ?? existing.showOnProfileAndSearch ?? true,
+        coverDesign,
+        coverUri,
+        coverUrl,
+        coverCachedUrl,
+      };
+      await PlaylistStorageService.savePlaylist(updated);
+      setPlaylists((current) => current.map((playlist) => playlist.id === playlistId ? updated : playlist));
+      if (existing.coverUri && ((newCoverUri && existing.coverUri !== newCoverUri) || coverDesign)) {
+        await PlaylistStorageService.removeCachedCover(existing.coverUri);
+      }
+      return updated;
+    } catch (error) {
+      if (newCoverUri && newCoverUri !== existing.coverUri) await PlaylistStorageService.removeCachedCover(newCoverUri);
+      throw error;
+    }
+  }, []);
+
+  const setPlaylistPinned = useCallback(async (playlistId: string, isPinned: boolean) => {
+    const updated = await PlaylistStorageService.setPlaylistPinned(playlistId, isPinned);
+    setPlaylists(updated);
   }, []);
 
   const addTrackToPlaylist = useCallback(async (playlistId: string, track: Track) => {
@@ -1768,6 +1845,10 @@ function AppContent() {
       ? { ...playlist, trackCount: Math.max(0, playlist.trackCount - 1) }
       : playlist,
     ));
+  }, []);
+
+  const reorderPlaylistTracks = useCallback(async (playlistId: string, tracks: Track[]) => {
+    await PlaylistStorageService.savePlaylistTracks(playlistId, tracks);
   }, []);
 
   const deletePlaylist = useCallback(async (playlistId: string) => {
@@ -2254,10 +2335,14 @@ function AppContent() {
     deleteTrack,
     toggleFavorite,
     createPlaylist,
+    updatePlaylist,
+    setPlaylistPinned,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
+    reorderPlaylistTracks,
     deletePlaylist,
     playNext,
+    playNextTracks,
     playTrack,
     togglePlayback,
     playAllSongs,
@@ -2267,7 +2352,10 @@ function AppContent() {
     deleteDownloadedTracks,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
+    reorderPlaylistTracks,
     createPlaylist,
+    updatePlaylist,
+    setPlaylistPinned,
     deletePlaylist,
     deleteTrack,
     importAudioToLibrary,
@@ -2315,6 +2403,7 @@ function AppContent() {
     loadPlaylists,
     loadPlaylistTracks,
     playNext,
+    playNextTracks,
     toggleFavorite,
     updateTrack,
   ]);

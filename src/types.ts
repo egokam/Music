@@ -109,10 +109,16 @@ export type PlaylistSummary = {
   id: string;
   name: string;
   trackCount: number;
+  isPinned?: boolean;
+  description?: string;
+  showOnProfileAndSearch?: boolean;
+  coverDesign?: PlaylistCoverDesignId;
   coverUrl?: string | null;
   coverUri?: string;
   coverCachedUrl?: string;
 };
+
+export type PlaylistCoverDesignId = 'aurora' | 'orbit' | 'bloom' | 'sunset';
 
 export type PlaylistCoverSelection = {
   uri: string;

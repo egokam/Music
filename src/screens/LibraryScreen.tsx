@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, Animated, Easing, Image, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
+import { Alert, Animated, Dimensions, Easing, FlatList, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, StyleSheet, Switch, type ImageSourcePropType } from 'react-native';
 import { Slider } from '@expo/ui/community/slider';
 import NativePicker from '@expo/ui/community/picker';
-import { Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
-import { pickerStyle, tag, lineLimit, truncationMode, frame } from '@expo/ui/swift-ui/modifiers';
+import { Button as SwiftUIButton, Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled, labelStyle, pickerStyle, tag, lineLimit, truncationMode, frame, tint } from '@expo/ui/swift-ui/modifiers';
 import { BlurView } from 'expo-blur';
 import { FontAwesome } from '@expo/vector-icons';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
@@ -23,7 +23,9 @@ import { TrackActionsContextMenu, TrackActionsSheet, type TrackActionsContextMen
 import { NativeBackButton, type SongsHeaderMenuItem } from '../components/songs/SongsHeader';
 import type { SongMenuAnchor } from '../components/songs/SongListItem';
 import { usePlaybackActions } from '../contexts/PlaybackContext';
-import type { PlaylistSummary, Track } from '../types';
+import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { PlaylistCoverDesignId, PlaylistCoverSelection, PlaylistSummary, Track } from '../types';
 import type { TrackEditChanges } from '../services/MusicCatalogService';
 import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
@@ -34,10 +36,22 @@ import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
 import { PlaylistsScreen } from './PlaylistsScreen';
-import { SongsScreen } from './SongsScreen';
+import { SongsScreen, type PlaylistDetailPresentation } from './SongsScreen';
 import { AlbumsScreen } from './AlbumsScreen';
 import { ArtistsScreen } from './ArtistsScreen';
 import { PlayerLyricsMotionPreview } from '../components/player/PlayerLyrics';
+import { DEFAULT_ARTWORK_PALETTE, getArtworkPalette, rememberArtworkPalette, type ArtworkPalette } from '../services/ArtworkPaletteService';
+import { getPlaylistArtworkDesignPalette, PLAYLIST_ARTWORK_DESIGNS, PlaylistDesignArtwork } from '../components/library/PlaylistDesignArtwork';
+
+const IOS_MAJOR_VERSION = Number.parseFloat(String(Platform.Version));
+
+type PlaylistEditCoverOption = {
+  id: string;
+  uri?: string;
+  title?: string;
+  isPhotoPicker?: boolean;
+  designId?: PlaylistCoverDesignId;
+};
 
 type LibraryStackParamList = {
   LibraryHome: undefined;
@@ -3115,6 +3129,7 @@ const SongCatalogRoute = ({
   onRemoveFromPlaylist,
   onSearchOverride,
   headerMenuItems,
+  playlistDetail,
 }: {
   navigation: { goBack: () => void };
   title: string;
@@ -3138,6 +3153,7 @@ const SongCatalogRoute = ({
   onRemoveFromPlaylist?: (track: Track) => Promise<void>;
   onSearchOverride?: (query?: string) => Promise<void>;
   headerMenuItems?: SongsHeaderMenuItem[];
+  playlistDetail?: PlaylistDetailPresentation;
 }) => {
   const actions = usePlaybackActions();
   const { loadPlaylists, apiInitializing: libraryInitializing } = actions;
@@ -3201,6 +3217,7 @@ const SongCatalogRoute = ({
       playlistMode={playlistMode}
       onRemoveFromPlaylist={onRemoveFromPlaylist}
       headerMenuItems={headerMenuItems}
+      playlistDetail={playlistDetail}
     />
   );
 };
@@ -3386,15 +3403,61 @@ const PlaylistTracksRoute = ({
   route,
 }: NativeStackScreenProps<LibraryStackParamList, 'PlaylistTracks'>) => {
   const actions = usePlaybackActions();
-  const { apiConnected, loadPlaylistTracks } = actions;
+  const { apiConnected, loadPlaylistTracks, loadPlaylists } = actions;
+  const { colors, isDark } = useAppearanceTheme();
+  const insets = useSafeAreaInsets();
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editingPlaylist, setEditingPlaylist] = useState<PlaylistSummary | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editShowOnProfile, setEditShowOnProfile] = useState(true);
+  const [editCover, setEditCover] = useState<PlaylistCoverSelection | null>(null);
+  const [editCoverDesign, setEditCoverDesign] = useState<PlaylistCoverDesignId | null>(null);
+  const [selectedCoverPage, setSelectedCoverPage] = useState(1);
+  const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(() => new Set());
+  const [removingSelectedTracks, setRemovingSelectedTracks] = useState(false);
+  const editCoverListRef = useRef<FlatList<PlaylistEditCoverOption>>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const currentPlaylist = actions.playlists.find((item) => item.id === route.params.playlistId);
+  const artworkUri = currentPlaylist?.coverDesign ? undefined : currentPlaylist?.coverUri ?? currentPlaylist?.coverUrl ?? undefined;
+  const [loadedArtworkPalette, setLoadedArtworkPalette] = useState<ArtworkPalette>(DEFAULT_ARTWORK_PALETTE);
+  const artworkPalette = currentPlaylist?.coverDesign
+    ? getPlaylistArtworkDesignPalette(currentPlaylist.coverDesign)
+    : loadedArtworkPalette;
+  const editCoverCardWidth = Math.min(Dimensions.get('window').width * 0.48, 280);
+  const editCoverOptions = useMemo<PlaylistEditCoverOption[]>(() => {
+    const currentCover = editCover?.uri ?? editingPlaylist?.coverUri ?? editingPlaylist?.coverUrl ?? undefined;
+    const currentDesign = editCoverDesign ?? undefined;
+    const alternateCovers = actions.playlists
+      .filter((playlist) => playlist.id !== editingPlaylist?.id && (Boolean(playlist.coverUri) || Boolean(playlist.coverDesign)))
+      .map((playlist) => ({ id: `playlist:${playlist.id}`, uri: playlist.coverUri, title: playlist.name, designId: playlist.coverDesign }));
+    return [
+      { id: 'choose-photo', isPhotoPicker: true },
+      { id: 'current-cover', uri: currentCover, title: editingPlaylist?.name, designId: currentDesign },
+      ...PLAYLIST_ARTWORK_DESIGNS.map((design) => ({
+        id: `design:${design.id}`,
+        title: design.name,
+        designId: design.id,
+      })),
+      ...alternateCovers,
+    ];
+  }, [actions.playlists, editCover?.uri, editCoverDesign, editingPlaylist?.coverUri, editingPlaylist?.coverUrl, editingPlaylist?.id, editingPlaylist?.name]);
+
+  useEffect(() => {
+    let mounted = true;
+    void getArtworkPalette(artworkUri, getMusicApiHeaders()).then((palette) => {
+      if (mounted) setLoadedArtworkPalette(palette);
+    });
+    return () => { mounted = false; };
+  }, [artworkUri]);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
     setLoaded(false);
     setError(null);
+    void loadPlaylists().catch(() => undefined);
     void loadPlaylistTracks(route.params.playlistId).then((items) => {
       if (mounted) setTracks(items);
     }).catch((reason) => {
@@ -3405,29 +3468,535 @@ const PlaylistTracksRoute = ({
     return () => {
       mounted = false;
     };
-  }, [loadPlaylistTracks, route.params.playlistId]));
+  }, [loadPlaylistTracks, loadPlaylists, route.params.playlistId]));
+
+  const beginEdit = async () => {
+    let playlist = actions.playlists.find((item) => item.id === route.params.playlistId);
+    if (!playlist) {
+      try {
+        playlist = (await actions.loadPlaylists()).find((item) => item.id === route.params.playlistId);
+      } catch (reason) {
+        Alert.alert('Could not edit playlist', reason instanceof Error ? reason.message : 'Try again.');
+        return;
+      }
+    }
+    if (!playlist) {
+      Alert.alert('Could not edit playlist', 'This playlist is no longer available.');
+      return;
+    }
+    setEditName(playlist.name);
+    setEditDescription(playlist.description ?? '');
+    setEditShowOnProfile(playlist.showOnProfileAndSearch ?? true);
+    setEditCover(null);
+    setEditCoverDesign(playlist.coverDesign ?? null);
+    setSelectedTrackIds(new Set());
+    setSelectedCoverPage(1);
+    setEditingPlaylist(playlist);
+  };
+
+  const chooseEditCover = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (asset) {
+        setEditCover({ uri: asset.uri, mimeType: asset.mimeType ?? 'image/jpeg' });
+        setEditCoverDesign(null);
+        setSelectedCoverPage(1);
+      }
+    } catch (reason) {
+      Alert.alert('Could not open Photos', reason instanceof Error ? reason.message : 'Try again.');
+    }
+  };
+
+  const savePlaylistEdit = async () => {
+    if (!editingPlaylist || !editName.trim() || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const updatedPalette = editCover
+        ? await getArtworkPalette(editCover.uri, getMusicApiHeaders())
+        : editCoverDesign
+          ? getPlaylistArtworkDesignPalette(editCoverDesign)
+          : undefined;
+      const updated = await actions.updatePlaylist(editingPlaylist.id, editName, editCover ?? undefined, {
+        description: editDescription.trim(),
+        showOnProfileAndSearch: editShowOnProfile,
+        coverDesign: editCover ? null : editCoverDesign,
+      });
+      if (updatedPalette) {
+        if (updated.coverUri || updated.coverUrl) rememberArtworkPalette(updated.coverUri ?? updated.coverUrl, updatedPalette);
+        if (!updated.coverDesign) setLoadedArtworkPalette(updatedPalette);
+      }
+      navigation.setParams({ title: updated.name });
+      setEditingPlaylist(null);
+      setEditCover(null);
+      setEditCoverDesign(null);
+    } catch (reason) {
+      Alert.alert('Could not update playlist', reason instanceof Error ? reason.message : 'Try again.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const selectEditCover = (option: PlaylistEditCoverOption, index: number, openPhotoPicker = true) => {
+    setSelectedCoverPage(index);
+    if (option.isPhotoPicker) {
+      if (openPhotoPicker) void chooseEditCover();
+    } else if (option.id === 'current-cover') {
+      return;
+    } else if (option.designId) {
+      setEditCover(null);
+      setEditCoverDesign(option.designId);
+    } else if (option.uri) {
+      const extension = option.uri.split('?')[0].split('.').pop()?.toLowerCase();
+      const mimeType = extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
+      setEditCover({ uri: option.uri, mimeType });
+      setEditCoverDesign(null);
+    }
+  };
+
+  const selectCenteredEditCover = (offsetX: number) => {
+    const interval = editCoverCardWidth + 16;
+    const index = Math.max(0, Math.min(editCoverOptions.length - 1, Math.round(offsetX / interval)));
+    const centeredOption = editCoverOptions[index];
+    if (centeredOption) selectEditCover(centeredOption, index, false);
+  };
+
+  const movePlaylistTrack = async (track: Track, direction: -1 | 1) => {
+    const fromIndex = tracks.findIndex((item) => item.id === track.id);
+    const toIndex = fromIndex + direction;
+    if (fromIndex < 0 || toIndex < 0 || toIndex >= tracks.length) return;
+    const reordered = [...tracks];
+    [reordered[fromIndex], reordered[toIndex]] = [reordered[toIndex], reordered[fromIndex]];
+    setTracks(reordered);
+    try {
+      await actions.reorderPlaylistTracks(route.params.playlistId, reordered);
+    } catch (reason) {
+      setTracks((current) => current === reordered ? tracks : current);
+      Alert.alert('Could not reorder songs', reason instanceof Error ? reason.message : 'Try again.');
+    }
+  };
+
+  const openTrackReorderMenu = (track: Track, index: number) => {
+    const options = [
+      ...(index > 0 ? [{ text: 'Move Up', onPress: () => void movePlaylistTrack(track, -1) }] : []),
+      ...(index < tracks.length - 1 ? [{ text: 'Move Down', onPress: () => void movePlaylistTrack(track, 1) }] : []),
+      { text: 'Cancel', style: 'cancel' as const },
+    ];
+    Alert.alert(track.title, 'Change this song’s position in the playlist.', options);
+  };
+
+  const removeSelectedPlaylistTracks = () => {
+    const selected = tracks.filter((track) => selectedTrackIds.has(track.id));
+    if (selected.length === 0 || removingSelectedTracks) return;
+    Alert.alert(
+      selected.length === 1 ? 'Remove song from playlist?' : `Remove ${selected.length} songs?`,
+      'The songs will stay in your library.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setRemovingSelectedTracks(true);
+              try {
+                for (const track of selected) {
+                  await actions.removeTrackFromPlaylist(route.params.playlistId, track);
+                  setTracks((current) => current.filter((item) => item.id !== track.id));
+                }
+                setSelectedTrackIds(new Set());
+              } catch (reason) {
+                Alert.alert('Could not remove songs', reason instanceof Error ? reason.message : 'Try again.');
+              } finally {
+                setRemovingSelectedTracks(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
 
   return (
-    <SongCatalogRoute
-      navigation={navigation}
-      title={route.params.title}
-      tracks={tracks}
-      apiConnected={apiConnected}
-      apiInitializing={actions.apiInitializing}
-      isLoadingTracks={apiConnected && !loaded && !error}
-      loadError={error}
-      onTrackUpdated={(updated) => setTracks((current) => current.map((track) => track.id === updated.id ? updated : track))}
-      onTrackRemoved={(trackId) => setTracks((current) => current.filter((track) => track.id !== trackId))}
-      playlistMode
-      onRemoveFromPlaylist={async (track) => {
-        await actions.removeTrackFromPlaylist(route.params.playlistId, track);
-        setTracks((current) => current.filter((item) => item.id !== track.id));
-      }}
-      onOpenAddSongs={() => navigation.navigate('AddSongsToPlaylist', {
-        playlistId: route.params.playlistId,
-        title: route.params.title,
-      })}
-    />
+    <>
+      <SongCatalogRoute
+        navigation={navigation}
+        title={route.params.title}
+        tracks={tracks}
+        apiConnected={apiConnected}
+        apiInitializing={actions.apiInitializing}
+        isLoadingTracks={apiConnected && !loaded && !error}
+        loadError={error}
+        onTrackUpdated={(updated) => setTracks((current) => current.map((track) => track.id === updated.id ? updated : track))}
+        onTrackRemoved={(trackId) => setTracks((current) => current.filter((track) => track.id !== trackId))}
+        playlistMode
+        playlistDetail={{
+          id: route.params.playlistId,
+          title: currentPlaylist?.name ?? route.params.title,
+          description: currentPlaylist?.description,
+          artwork: artworkUri,
+          designId: currentPlaylist?.coverDesign,
+          palette: artworkPalette,
+        }}
+        emptyMessage="This playlist is empty. Tap + to add songs."
+        headerMenuItems={[
+          {
+            label: currentPlaylist?.isPinned ? 'Unpin playlist' : 'Pin playlist',
+            icon: currentPlaylist?.isPinned ? 'pin' : 'pin-outline',
+            onPress: () => {
+              void actions.setPlaylistPinned(route.params.playlistId, !currentPlaylist?.isPinned).catch((reason) => {
+                Alert.alert('Could not pin playlist', reason instanceof Error ? reason.message : 'Try again.');
+              });
+            },
+          },
+          {
+            label: 'Edit playlist',
+            icon: 'create-outline',
+            onPress: () => { void beginEdit(); },
+          },
+          {
+            label: 'Play next',
+            icon: 'play-forward',
+            disabled: tracks.length === 0,
+            onPress: () => actions.playNextTracks(tracks),
+          },
+        ]}
+        onRemoveFromPlaylist={async (track) => {
+          await actions.removeTrackFromPlaylist(route.params.playlistId, track);
+          setTracks((current) => current.filter((item) => item.id !== track.id));
+        }}
+        onOpenAddSongs={() => navigation.navigate('AddSongsToPlaylist', {
+          playlistId: route.params.playlistId,
+          title: route.params.title,
+        })}
+      />
+      <Modal
+        visible={Boolean(editingPlaylist)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          if (!savingEdit) {
+            setEditingPlaylist(null);
+            setEditCover(null);
+          }
+        }}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'android' ? 'padding' : undefined}
+          style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.58)' }}
+        >
+          <View style={{ height: '96%', maxHeight: '98%', backgroundColor: colors.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12), overflow: 'hidden' }}>
+            <LinearGradient
+              pointerEvents="none"
+              colors={['#1C1C1E', 'rgba(28,28,30,0)']}
+              locations={[0.1, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={{ position: 'absolute', top: 10, left: 0, right: 0, height: 70, zIndex: 10, elevation: 10 }}
+            />
+            <View
+              pointerEvents="box-none"
+              style={{ position: 'absolute', top: 10, left: 0, right: 0, height: 70, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 11, elevation: 11 }}
+            >
+              {Platform.OS === 'ios' ? (
+                <SwiftUIHost style={{ width: 62, height: 62 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
+                  <SwiftUIButton
+                    label="Cancel playlist editing"
+                    systemImage="xmark"
+                    onPress={() => { setEditingPlaylist(null); setEditCover(null); }}
+                    modifiers={[
+                      buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
+                      buttonBorderShape('circle'),
+                      controlSize('large'),
+                      labelStyle('iconOnly'),
+                      tint(colors.text),
+                      frame({ width: 58, height: 58, alignment: 'center' }),
+                      accessibilityLabel('Cancel playlist editing'),
+                      disabled(savingEdit),
+                    ]}
+                  />
+                </SwiftUIHost>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => { setEditingPlaylist(null); setEditCover(null); }}
+                  disabled={savingEdit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel playlist editing"
+                  style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raisedSurface, opacity: savingEdit ? 0.55 : 1 }}
+                >
+                  <ThemedIonicons name="close" size={30} color={colors.text} />
+                </TouchableOpacity>
+              )}
+              {Platform.OS === 'ios' ? (
+                <SwiftUIHost style={{ width: 62, height: 62 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
+                  <SwiftUIButton
+                    label="Save playlist"
+                    systemImage={savingEdit ? 'hourglass' : 'checkmark'}
+                    onPress={() => void savePlaylistEdit()}
+                    modifiers={[
+                      buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
+                      buttonBorderShape('circle'),
+                      controlSize('large'),
+                      labelStyle('iconOnly'),
+                      tint(colors.accent),
+                      frame({ width: 58, height: 58, alignment: 'center' }),
+                      accessibilityLabel(savingEdit ? 'Saving playlist' : 'Save playlist'),
+                      disabled(savingEdit || !editName.trim()),
+                    ]}
+                  />
+                </SwiftUIHost>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => void savePlaylistEdit()}
+                  disabled={savingEdit || !editName.trim()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save playlist"
+                  style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, opacity: savingEdit || !editName.trim() ? 0.55 : 1 }}
+                >
+                  {savingEdit ? <ActivityIndicator color="white" /> : <ThemedIonicons name="checkmark" size={29} color="white" />}
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <View style={{ flex: 1 }}>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ paddingTop: 70, paddingBottom: 112 }}
+                showsVerticalScrollIndicator={false}
+              >
+                <FlatList
+                  key={editingPlaylist?.id ?? 'playlist-edit-covers'}
+                  ref={editCoverListRef}
+                  horizontal
+                  data={editCoverOptions}
+                  snapToInterval={editCoverCardWidth + 16}
+                  snapToAlignment="start"
+                  decelerationRate="fast"
+                  initialScrollIndex={Math.min(1, editCoverOptions.length - 1)}
+                  getItemLayout={(_data, index) => ({ length: editCoverCardWidth + 16, offset: (editCoverCardWidth + 16) * index, index })}
+                  keyExtractor={(item) => item.id}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: Math.max(0, (Dimensions.get('window').width - editCoverCardWidth) / 2) }}
+                  ItemSeparatorComponent={() => <View style={{ width: 16 }} />}
+                  onScrollEndDrag={(event) => selectCenteredEditCover(event.nativeEvent.contentOffset.x)}
+                  onMomentumScrollEnd={(event) => selectCenteredEditCover(event.nativeEvent.contentOffset.x)}
+                  style={{ flexGrow: 0, marginTop: 18 }}
+                  renderItem={({ item, index }) => {
+                    const source = item.uri
+                      ? { uri: item.uri, ...(item.uri.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }
+                      : null;
+                    const active = index === selectedCoverPage;
+                    return (
+                      <TouchableOpacity
+                        onPress={() => selectEditCover(item, index)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={item.isPhotoPicker ? 'Choose playlist artwork from Photos' : `Use ${item.title ?? 'playlist'} artwork`}
+                        style={{ width: editCoverCardWidth, height: editCoverCardWidth, borderRadius: 20, backgroundColor: colors.raisedSurface, borderWidth: active ? 2 : 1, borderColor: active ? colors.accent : colors.separator, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        {item.designId ? (
+                          <PlaylistDesignArtwork
+                            designId={item.designId}
+                            title={editName.trim() || editingPlaylist?.name || 'Playlist'}
+                            size={editCoverCardWidth - 4}
+                            borderRadius={18}
+                          />
+                        ) : source ? <Image source={source} style={{ width: '100%', height: '100%' }} /> : null}
+                        {item.isPhotoPicker ? (
+                          <View style={{ width: 62, height: 62, borderRadius: 31, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}>
+                            <ThemedIonicons name="image-outline" size={27} color="white" />
+                          </View>
+                        ) : !source && !item.designId ? (
+                          <ThemedIonicons name="musical-notes" size={58} color={colors.mutedText} />
+                        ) : null}
+                        {item.id.startsWith('design:') ? (
+                          <View style={{ position: 'absolute', left: 12, top: 12, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.42)' }}>
+                            <Text style={{ color: 'white', fontSize: 11, fontWeight: '800', letterSpacing: 0.8 }}>{item.title?.toUpperCase()}</Text>
+                          </View>
+                        ) : null}
+                        {item.title && item.id !== 'current-cover' && !item.id.startsWith('design:') ? (
+                          <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: 'rgba(0,0,0,0.45)' }}>
+                            <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>{item.title}</Text>
+                          </View>
+                        ) : null}
+                      </TouchableOpacity>
+                    );
+                  }}
+                />
+                <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 17 }}>
+                  {editCoverOptions.map((item, index) => (
+                    <TouchableOpacity
+                      key={item.id}
+                      onPress={() => {
+                        setSelectedCoverPage(index);
+                        editCoverListRef.current?.scrollToIndex({ index, animated: true });
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: index === selectedCoverPage }}
+                      accessibilityLabel={`Artwork option ${index + 1} of ${editCoverOptions.length}`}
+                      style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: index === selectedCoverPage ? colors.text : colors.separator }}
+                    />
+                  ))}
+                </View>
+
+                <TextInput
+                  value={editName}
+                  onChangeText={setEditName}
+                  placeholder="Playlist Name"
+                  placeholderTextColor={colors.mutedText}
+                  maxLength={80}
+                  returnKeyType="next"
+                  style={{ minHeight: 58, marginHorizontal: 22, marginTop: 24, paddingHorizontal: 4, color: colors.text, fontSize: 23, fontWeight: '700', textAlign: 'center', borderBottomWidth: 1, borderBottomColor: colors.separator }}
+                />
+                <TextInput
+                  value={editDescription}
+                  onChangeText={setEditDescription}
+                  placeholder="Description"
+                  placeholderTextColor={colors.mutedText}
+                  maxLength={300}
+                  multiline
+                  textAlignVertical="top"
+                  style={{ minHeight: 72, marginHorizontal: 22, marginTop: 1, paddingTop: 12, paddingHorizontal: 0, color: colors.text, fontSize: 16, borderBottomWidth: 1, borderBottomColor: colors.separator }}
+                />
+
+                <View style={{ minHeight: 58, marginHorizontal: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: colors.separator }}>
+                  <Text style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: '600', marginRight: 14 }}>Show on My Profile and in Search</Text>
+                  <View style={{ transform: [{ translateY: 1 }] }}>
+                    <Switch
+                      value={editShowOnProfile}
+                      onValueChange={setEditShowOnProfile}
+                      trackColor={{ false: colors.separator, true: '#34C759' }}
+                      thumbColor="white"
+                      ios_backgroundColor={colors.separator}
+                      accessibilityLabel="Show on My Profile and in Search"
+                    />
+                  </View>
+                </View>
+
+                <Text style={{ marginHorizontal: 22, marginTop: 24, marginBottom: 8, color: colors.secondaryText, fontSize: 14, fontWeight: '700', letterSpacing: 0.5 }}>SONGS</Text>
+                {tracks.length > 0 ? tracks.map((track, index) => {
+                  const selected = selectedTrackIds.has(track.id);
+                  const trackArtworkSource = track.artwork
+                    ? { uri: track.artwork, ...(track.artwork.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }
+                    : null;
+                  return (
+                    <View key={`${track.id}-${index}`} style={{ minHeight: 72, marginHorizontal: 22, flexDirection: 'row', alignItems: 'center', borderBottomWidth: index === tracks.length - 1 ? 0 : 1, borderBottomColor: colors.separator }}>
+                      <TouchableOpacity
+                        onPress={() => setSelectedTrackIds((current) => {
+                          const next = new Set(current);
+                          if (next.has(track.id)) next.delete(track.id);
+                          else next.add(track.id);
+                          return next;
+                        })}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: selected }}
+                        accessibilityLabel={`${selected ? 'Deselect' : 'Select'} ${track.title}`}
+                        style={{ width: 38, height: 60, alignItems: 'flex-start', justifyContent: 'center' }}
+                      >
+                        <ThemedIonicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={25} color={selected ? colors.accent : colors.mutedText} />
+                      </TouchableOpacity>
+                      <View style={{ width: 56, height: 56, borderRadius: 8, backgroundColor: colors.raisedSurface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                        {trackArtworkSource ? <Image source={trackArtworkSource} style={{ width: '100%', height: '100%' }} /> : <ThemedIonicons name="musical-note" size={22} color={colors.mutedText} />}
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 }}>
+                        <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{track.title}</Text>
+                        <Text numberOfLines={1} style={{ color: colors.secondaryText, fontSize: 14, marginTop: 2 }}>{track.artist}</Text>
+                      </View>
+                      <TouchableOpacity
+                        onPress={() => openTrackReorderMenu(track, index)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Reorder ${track.title}`}
+                        style={{ width: 38, height: 60, alignItems: 'flex-end', justifyContent: 'center' }}
+                      >
+                        <ThemedIonicons name="reorder-three" size={25} color={colors.secondaryText} />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }) : (
+                  <Text style={{ marginHorizontal: 22, paddingVertical: 20, color: colors.secondaryText, fontSize: 15 }}>No songs in this playlist yet.</Text>
+                )}
+              </ScrollView>
+
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(28,28,30,0)', '#1C1C1E']}
+                locations={[0, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={{ position: 'absolute', left: 0, right: 0, bottom: -Math.max(insets.bottom, 12), height: 70, zIndex: 10, elevation: 10 }}
+              />
+
+              <View style={{ position: 'absolute', left: 22, right: 22, bottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 11, elevation: 11 }}>
+                {Platform.OS === 'ios' ? (
+                  <>
+                    <SwiftUIHost style={{ width: 62, height: 62 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
+                      <SwiftUIButton
+                        label={removingSelectedTracks ? 'Removing selected songs' : 'Remove selected songs'}
+                        systemImage={removingSelectedTracks ? 'hourglass' : 'trash'}
+                        onPress={removeSelectedPlaylistTracks}
+                        modifiers={[
+                          buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
+                          buttonBorderShape('circle'),
+                          controlSize('large'),
+                          labelStyle('iconOnly'),
+                          tint(selectedTrackIds.size > 0 ? colors.accent : colors.secondaryText),
+                          frame({ width: 58, height: 58, alignment: 'center' }),
+                          accessibilityLabel(selectedTrackIds.size > 0 ? `Remove ${selectedTrackIds.size} selected songs` : 'Select songs to remove'),
+                          disabled(selectedTrackIds.size === 0 || removingSelectedTracks),
+                        ]}
+                      />
+                    </SwiftUIHost>
+                    <SwiftUIHost style={{ width: 62, height: 62 }} alignment="center" colorScheme={isDark ? 'dark' : 'light'}>
+                      <SwiftUIButton
+                        label="Add songs to playlist"
+                        systemImage="plus"
+                        onPress={() => navigation.navigate('AddSongsToPlaylist', { playlistId: route.params.playlistId, title: editingPlaylist?.name ?? route.params.title })}
+                        modifiers={[
+                          buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
+                          buttonBorderShape('circle'),
+                          controlSize('large'),
+                          labelStyle('iconOnly'),
+                          tint(colors.accent),
+                          frame({ width: 58, height: 58, alignment: 'center' }),
+                          accessibilityLabel('Add songs to playlist'),
+                        ]}
+                      />
+                    </SwiftUIHost>
+                  </>
+                ) : (
+                  <>
+                    <TouchableOpacity
+                      onPress={removeSelectedPlaylistTracks}
+                      disabled={selectedTrackIds.size === 0 || removingSelectedTracks}
+                      accessibilityRole="button"
+                      accessibilityLabel={selectedTrackIds.size > 0 ? `Remove ${selectedTrackIds.size} selected songs` : 'Select songs to remove'}
+                      style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.raisedSurface, borderWidth: 1, borderColor: colors.separator, opacity: selectedTrackIds.size === 0 || removingSelectedTracks ? 0.48 : 1 }}
+                    >
+                      {removingSelectedTracks ? <ActivityIndicator color={colors.accent} /> : <ThemedIonicons name="trash-outline" size={25} color={selectedTrackIds.size > 0 ? colors.accent : colors.secondaryText} />}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => navigation.navigate('AddSongsToPlaylist', { playlistId: route.params.playlistId, title: editingPlaylist?.name ?? route.params.title })}
+                      accessibilityRole="button"
+                      accessibilityLabel="Add songs to playlist"
+                      style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accent, shadowColor: colors.accent, shadowOpacity: 0.28, shadowRadius: 14, elevation: 8 }}
+                    >
+                      <ThemedIonicons name="add" size={31} color="white" />
+                    </TouchableOpacity>
+                  </>
+                )}
+              </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
   );
 };
 

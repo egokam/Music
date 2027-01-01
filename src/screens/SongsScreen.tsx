@@ -1,10 +1,17 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ThemedSafeAreaView as SafeAreaView, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme } from '../contexts/AppearanceThemeContext';
+import { ThemedSafeAreaView as SafeAreaView, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, ThemedIcon as ThemedIonicons, useAppearanceTheme } from '../contexts/AppearanceThemeContext';
 import {
   Alert,
   Animated,
+  Platform,
+  Easing,
   StyleSheet,
+  useWindowDimensions,
 } from 'react-native';
+import { Button as SwiftUIButton, HStack as SwiftUIHStack, Host as SwiftUIHost, Image as SwiftUIImage, Text as SwiftUIText } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled, font, foregroundColor, frame, labelStyle, tint } from '@expo/ui/swift-ui/modifiers';
+import { Image as ExpoImage } from 'expo-image';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,14 +22,25 @@ import { SongsControls } from '../components/songs/SongsControls';
 import { SongsHeader, type SongsHeaderMenuItem } from '../components/songs/SongsHeader';
 import { TrackActionsSheet } from '../components/songs/TrackActionsSheet';
 import { SkeletonBlock, SkeletonPulse, TrackListSkeleton } from '../components/Skeleton';
-import type { PlaylistSummary, Track } from '../types';
-import type { TrackEditChanges } from '../services/MusicCatalogService';
+import type { PlaylistCoverDesignId, PlaylistSummary, Track } from '../types';
+import { getMusicApiHeaders, type TrackEditChanges } from '../services/MusicCatalogService';
 import { LibrarySelectionBarContext } from '../contexts/PlaybackContext';
+import { PlaylistDesignArtwork } from '../components/library/PlaylistDesignArtwork';
 
 type SongSection = { title: string; data: Track[] };
-type SongSortMode = 'name' | 'dateAdded' | 'artist';
+type SongSortMode = 'playlist' | 'name' | 'dateAdded' | 'artist' | 'album' | 'releaseDate';
+
+export type PlaylistDetailPresentation = {
+  id: string;
+  title: string;
+  description?: string;
+  artwork?: string | null;
+  designId?: PlaylistCoverDesignId;
+  palette: [string, string, string];
+};
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const IOS_MAJOR_VERSION = Number.parseFloat(String(Platform.Version));
 const SONGS_SKELETON_DELAY_MS = 300;
 const EMPTY_TRACK_MENU_ANCHOR: SongMenuAnchor = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -43,6 +61,241 @@ const getDateAddedTimestamp = (track: Track) => {
     return Number.isFinite(timestamp) ? timestamp : null;
   }
   return null;
+};
+
+const rgbaFromHex = (hex: string, alpha: number) => {
+  const normalized = hex.replace('#', '');
+  const red = Number.parseInt(normalized.slice(0, 2), 16) || 0;
+  const green = Number.parseInt(normalized.slice(2, 4), 16) || 0;
+  const blue = Number.parseInt(normalized.slice(4, 6), 16) || 0;
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+};
+
+const PlaylistBackdropLayer = ({ palette }: { palette: [string, string, string] }) => (
+  <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <LinearGradient
+      colors={[
+        rgbaFromHex(palette[0], 0.94),
+        rgbaFromHex(palette[1], 0.78),
+        rgbaFromHex(palette[2], 0.48),
+        '#08090B',
+      ]}
+      locations={[0, 0.38, 0.68, 1]}
+      start={{ x: 0.15, y: 0 }}
+      end={{ x: 0.85, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+    <View
+      style={{ position: 'absolute', width: 320, height: 320, borderRadius: 160, top: 54, left: -124, backgroundColor: rgbaFromHex(palette[0], 0.48) }}
+    />
+    <View
+      style={{ position: 'absolute', width: 300, height: 300, borderRadius: 150, top: 210, right: -132, backgroundColor: rgbaFromHex(palette[1], 0.36) }}
+    />
+    <BlurView intensity={26} tint="dark" style={StyleSheet.absoluteFill} />
+    <LinearGradient
+      colors={['rgba(0,0,0,0.12)', 'rgba(0,0,0,0.30)', 'rgba(0,0,0,0.80)']}
+      locations={[0, 0.54, 1]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 0, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+  </View>
+);
+
+const PlaylistBackdrop = ({ palette }: { palette: [string, string, string] }) => {
+  const [visiblePalette, setVisiblePalette] = useState(palette);
+  const [incomingPalette, setIncomingPalette] = useState<[string, string, string] | null>(null);
+  const incomingOpacity = useMemo(() => new Animated.Value(0), []);
+  const visiblePaletteKey = useRef(palette.join('|'));
+
+  useEffect(() => {
+    const nextKey = palette.join('|');
+    if (visiblePaletteKey.current === nextKey) return;
+    visiblePaletteKey.current = nextKey;
+    let cancelled = false;
+    let secondFrame: number | undefined;
+    const firstFrame = requestAnimationFrame(() => {
+      if (cancelled) return;
+      setIncomingPalette(palette);
+      incomingOpacity.setValue(0);
+      secondFrame = requestAnimationFrame(() => {
+        if (cancelled) return;
+        Animated.timing(incomingOpacity, {
+          toValue: 1,
+          duration: 680,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start(({ finished }) => {
+          if (!finished || cancelled) return;
+          setVisiblePalette(palette);
+          setIncomingPalette(null);
+          incomingOpacity.setValue(0);
+        });
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(firstFrame);
+      if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
+      incomingOpacity.stopAnimation();
+    };
+  }, [incomingOpacity, palette]);
+
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { top: -24 }]}>
+      <PlaylistBackdropLayer palette={visiblePalette} />
+      {incomingPalette ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: incomingOpacity }]}>
+          <PlaylistBackdropLayer palette={incomingPalette} />
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+};
+
+const PlaylistHero = ({
+  playlist,
+  onPlay,
+  onShuffle,
+  onAddSongs,
+  trackCount,
+}: {
+  playlist: PlaylistDetailPresentation;
+  onPlay: () => void;
+  onShuffle: () => void;
+  onAddSongs?: () => void;
+  trackCount: number;
+}) => {
+  const { width } = useWindowDimensions();
+  const coverSize = Math.max(200, Math.min(width * 0.56, 350));
+  const playButtonWidth = Math.min(130, Math.max(120, width - 200));
+  const artworkSource = playlist.artwork
+    ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') ? { headers: getMusicApiHeaders() } : {}) }
+    : null;
+
+  return (
+    <View style={{ alignItems: 'center', paddingHorizontal: 24, paddingTop: 22, paddingBottom: 28 }}>
+      {playlist.designId ? (
+        <PlaylistDesignArtwork designId={playlist.designId} title={playlist.title} size={coverSize} borderRadius={17} />
+      ) : artworkSource ? (
+        <ExpoImage
+          source={artworkSource}
+          contentFit="cover"
+          transition={420}
+          style={{ width: coverSize, height: coverSize, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)' }}
+        />
+      ) : (
+        <View style={{ width: coverSize, height: coverSize, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' }}>
+          <ThemedIonicons name="musical-notes" size={52} color="rgba(255,255,255,0.68)" />
+        </View>
+      )}
+      <Text
+        accessibilityRole="header"
+        style={{ color: 'white', fontSize: 25, lineHeight: 32, fontWeight: '800', textAlign: 'center', marginTop: 20, maxWidth: '100%' }}
+      >
+        {playlist.title}
+      </Text>
+      <Text numberOfLines={3} style={{ color: 'rgba(255,255,255,0.66)', fontSize: 16, lineHeight: 21, fontWeight: '600', textAlign: 'center', marginTop: 7 }}>
+        {playlist.description?.trim() || 'Playlist'}
+      </Text>
+
+      <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 23, marginTop: 18 }}>
+        {Platform.OS === 'ios' ? (
+          <>
+            <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme="dark">
+              <SwiftUIButton
+                label="Shuffle playlist"
+                systemImage="shuffle"
+                onPress={onShuffle}
+                modifiers={[
+                  buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
+                  buttonBorderShape('circle'),
+                  controlSize('large'),
+                  labelStyle('iconOnly'),
+                  tint('white'),
+                  frame({ width: 54, height: 54, alignment: 'center' }),
+                  accessibilityLabel('Shuffle playlist'),
+                  disabled(trackCount === 0),
+                ]}
+              />
+            </SwiftUIHost>
+            <SwiftUIHost style={{ width: playButtonWidth + 8, height: 62 }} alignment="center" colorScheme="dark">
+              <SwiftUIButton
+                onPress={onPlay}
+                modifiers={[
+                  buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
+                  buttonBorderShape('capsule'),
+                  controlSize('large'),
+                  tint('white'),
+                  accessibilityLabel('Play playlist'),
+                  disabled(trackCount === 0),
+                ]}
+              >
+                <SwiftUIHStack
+                  spacing={8}
+                  alignment="center"
+                  modifiers={[frame({ width: playButtonWidth, height: 23, alignment: 'center' })]}
+                >
+                  <SwiftUIImage systemName="play.fill" size={19} color="#211619" />
+                  <SwiftUIText modifiers={[font({ size: 17, weight: 'bold' }), foregroundColor('#211619')]}>Play</SwiftUIText>
+                </SwiftUIHStack>
+              </SwiftUIButton>
+            </SwiftUIHost>
+            <SwiftUIHost style={{ width: 58, height: 58 }} alignment="center" colorScheme="dark">
+              <SwiftUIButton
+                label="Add songs to playlist"
+                systemImage="plus"
+                onPress={() => onAddSongs?.()}
+                modifiers={[
+                  buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glass' : 'bordered'),
+                  buttonBorderShape('circle'),
+                  controlSize('large'),
+                  labelStyle('iconOnly'),
+                  tint('white'),
+                  frame({ width: 54, height: 54, alignment: 'center' }),
+                  accessibilityLabel('Add songs to playlist'),
+                  disabled(!onAddSongs),
+                ]}
+              />
+            </SwiftUIHost>
+          </>
+        ) : (
+          <>
+            <TouchableOpacity
+              onPress={onShuffle}
+              disabled={trackCount === 0}
+              accessibilityRole="button"
+              accessibilityLabel="Shuffle playlist"
+              style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', opacity: trackCount === 0 ? 0.45 : 1 }}
+            >
+              <ThemedIonicons name="shuffle" size={24} color="white" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onPlay}
+              disabled={trackCount === 0}
+              accessibilityRole="button"
+              accessibilityLabel="Play playlist"
+              style={{ minWidth: 156, height: 54, borderRadius: 28, paddingHorizontal: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: 'white', opacity: trackCount === 0 ? 0.55 : 1 }}
+            >
+              <ThemedIonicons name="play" size={20} color="#211619" />
+              <Text style={{ color: '#211619', fontSize: 17, fontWeight: '800' }}>Play</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={onAddSongs}
+              disabled={!onAddSongs}
+              accessibilityRole="button"
+              accessibilityLabel="Add songs to playlist"
+              style={{ width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', opacity: onAddSongs ? 1 : 0.45 }}
+            >
+              <ThemedIonicons name="add" size={28} color="white" />
+            </TouchableOpacity>
+          </>
+        )}
+      </View>
+      <View style={{ width: '100%', height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.20)', marginTop: 28 }} />
+    </View>
+  );
 };
 
 const SongsLoadingSkeleton = ({
@@ -176,6 +429,7 @@ export const SongsScreen = ({
   onRemoveFromPlaylist,
   emptyMessage = 'No songs found',
   headerMenuItems = [],
+  playlistDetail,
 }: {
   title?: string;
   onBack: () => void;
@@ -212,6 +466,7 @@ export const SongsScreen = ({
   onRemoveFromPlaylist?: (track: Track) => Promise<void>;
   emptyMessage?: string;
   headerMenuItems?: SongsHeaderMenuItem[];
+  playlistDetail?: PlaylistDetailPresentation;
 }) => {
   const { colors } = useAppearanceTheme();
   const listRef = useRef<Animated.SectionList<Track, SongSection>>(null);
@@ -223,7 +478,7 @@ export const SongsScreen = ({
   const topInsetCompensation = Math.max(0, insets.top - 24);
   const [search, setSearch] = useState('');
   const [ascending, setAscending] = useState(true);
-  const [sortMode, setSortMode] = useState<SongSortMode>('name');
+  const [sortMode, setSortMode] = useState<SongSortMode>(playlistDetail ? 'playlist' : 'name');
   const [pairingCode, setPairingCode] = useState('');
   const [showPairingForm, setShowPairingForm] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -272,9 +527,18 @@ export const SongsScreen = ({
           : (catalogOrder.get(first.id) ?? 0) - (catalogOrder.get(second.id) ?? 0);
         return ascending ? order : -order;
       });
-    } else {
-      const sortValue = (track: Track) => sortMode === 'artist' ? track.artist : track.title;
+    } else if (sortMode !== 'playlist') {
+      const sortValue = (track: Track) => {
+        if (sortMode === 'artist') return track.artist;
+        if (sortMode === 'album') return track.album;
+        if (sortMode === 'releaseDate') return String(track.year ?? '');
+        return track.title;
+      };
       filteredTracks.sort((first, second) => {
+        if (sortMode === 'releaseDate') {
+          const order = (first.year ?? 0) - (second.year ?? 0);
+          return ascending ? order : -order;
+        }
         const firstValue = sortValue(first);
         const secondValue = sortValue(second);
         const firstSection = getSectionTitle(firstValue);
@@ -286,10 +550,12 @@ export const SongsScreen = ({
         else order = collator.compare(firstSection, secondSection);
 
         if (order === 0) order = collator.compare(firstValue, secondValue);
-        if (order === 0 && sortMode === 'artist') order = collator.compare(first.title, second.title);
+        if (order === 0 && sortMode !== 'name') order = collator.compare(first.title, second.title);
         return ascending ? order : -order;
       });
     }
+
+    if (playlistDetail) return [{ title: '', data: filteredTracks }];
 
     const groups = new Map<string, Track[]>();
     filteredTracks.forEach((track) => {
@@ -302,7 +568,7 @@ export const SongsScreen = ({
     });
 
     return Array.from(groups, ([title, data]) => ({ title, data }));
-  }, [ascending, search, sortMode, tracks]);
+  }, [ascending, playlistDetail, search, sortMode, tracks]);
   const playQueue = useMemo(() => sections.flatMap((section) => section.data), [sections]);
 
   const downloadIds = useMemo(() => new Set(downloadedTrackIds), [downloadedTrackIds]);
@@ -555,8 +821,35 @@ export const SongsScreen = ({
     outputRange: [0, 0.75, 1],
     extrapolate: 'clamp',
   });
+  const catalogSortMenuItem: SongsHeaderMenuItem = {
+    label: 'Sort By',
+    icon: 'swap-vertical',
+    onPress: () => undefined,
+    submenu: [
+      {
+        label: 'Name A–Z–#',
+        icon: sortMode === 'name' && ascending ? 'checkmark' : 'radio-button-off',
+        onPress: () => { setSortMode('name'); setAscending(true); },
+      },
+      {
+        label: 'Name #–A–Z',
+        icon: sortMode === 'name' && !ascending ? 'checkmark' : 'radio-button-off',
+        onPress: () => { setSortMode('name'); setAscending(false); },
+      },
+      {
+        label: 'Date Added',
+        icon: sortMode === 'dateAdded' ? 'checkmark' : 'radio-button-off',
+        onPress: () => { setSortMode('dateAdded'); setAscending(false); },
+      },
+      {
+        label: 'Artist',
+        icon: sortMode === 'artist' && ascending ? 'checkmark' : 'radio-button-off',
+        onPress: () => { setSortMode('artist'); setAscending(true); },
+      },
+    ],
+  };
 
-  if (waitingForInitialTracks) {
+  if (waitingForInitialTracks && !playlistDetail) {
     return <SongsLoadingSkeleton onBack={onBack} title={title} topInsetCompensation={topInsetCompensation} />;
   }
 
@@ -610,8 +903,11 @@ export const SongsScreen = ({
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#000000' }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: playlistDetail ? '#08090B' : '#000000' }} edges={['top']}>
       <View style={{ flex: 1, marginTop: -topInsetCompensation }}>
+        {playlistDetail ? (
+          <PlaylistBackdrop palette={playlistDetail.palette} />
+        ) : null}
         <Animated.SectionList
           ref={listRef}
           sections={sections}
@@ -649,10 +945,11 @@ export const SongsScreen = ({
               showMore={showTrackActions}
               downloaded={downloadIds.has(item.id)}
               downloading={downloadingIds.has(item.id)}
+              showDownload={!playlistDetail}
               isLast={index === section.data.length - 1}
             />
           )}
-          renderSectionHeader={({ section }) => (
+          renderSectionHeader={({ section }) => playlistDetail ? null : (
             <Text
               style={{
                 color: 'white',
@@ -668,15 +965,25 @@ export const SongsScreen = ({
             </Text>
           )}
           ListHeaderComponent={
-            <View>
-              <SongsControls
-                search={search}
-                onSearchChange={setSearch}
+            playlistDetail ? (
+              <PlaylistHero
+                playlist={playlistDetail}
                 onPlay={() => onPlayAll(playQueue)}
                 onShuffle={() => onShuffle(playQueue)}
-                selectionMode={selectionMode}
+                onAddSongs={onOpenAddSongs}
+                trackCount={playQueue.length}
               />
-            </View>
+            ) : (
+              <View>
+                <SongsControls
+                  search={search}
+                  onSearchChange={setSearch}
+                  onPlay={() => onPlayAll(playQueue)}
+                  onShuffle={() => onShuffle(playQueue)}
+                  selectionMode={selectionMode}
+                />
+              </View>
+            )
           }
           ListEmptyComponent={
             isLoadingTracks ? <TrackListSkeleton count={8} /> : (
@@ -712,7 +1019,7 @@ export const SongsScreen = ({
           windowSize={7}
         />
 
-        <Animated.View
+        {!playlistDetail ? <Animated.View
           pointerEvents="none"
           style={{
             position: 'absolute',
@@ -732,9 +1039,9 @@ export const SongsScreen = ({
             end={{ x: 0, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-        </Animated.View>
+        </Animated.View> : null}
 
-        <Animated.View
+        {!playlistDetail ? <Animated.View
           pointerEvents="none"
           style={{
             position: 'absolute',
@@ -759,36 +1066,64 @@ export const SongsScreen = ({
               {title}
             </Text>
           </View>
-        </Animated.View>
+        </Animated.View> : null}
 
         <SongsHeader
           onBack={onBack}
           onToggleSort={() => setAscending((value) => !value)}
+          showSortButton={false}
           sortAccessibilityLabel="Reverse song order"
           liquidGlass
           moreMenuItems={[
-            ...(headerMenuItems.length > 0 ? [
+            ...(playlistMode ? [
               {
-                label: 'Name A–Z–#',
-                icon: sortMode === 'name' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('name'); setAscending(true); },
+                label: 'Sort By',
+                icon: 'swap-vertical' as const,
+                onPress: () => undefined,
+                submenu: [
+                  {
+                    label: 'Playlist Order',
+                    icon: sortMode === 'playlist' ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('playlist'); setAscending(true); },
+                  },
+                  {
+                    label: 'Title A–Z',
+                    icon: sortMode === 'name' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('name'); setAscending(true); },
+                  },
+                  {
+                    label: 'Title Z–A',
+                    icon: sortMode === 'name' && !ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('name'); setAscending(false); },
+                  },
+                  {
+                    label: 'Artist A–Z',
+                    icon: sortMode === 'artist' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('artist'); setAscending(true); },
+                  },
+                  {
+                    label: 'Artist Z–A',
+                    icon: sortMode === 'artist' && !ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('artist'); setAscending(false); },
+                  },
+                  {
+                    label: 'Album A–Z',
+                    icon: sortMode === 'album' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('album'); setAscending(true); },
+                  },
+                  {
+                    label: 'Release Date: Newest First',
+                    icon: sortMode === 'releaseDate' && !ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('releaseDate'); setAscending(false); },
+                  },
+                  {
+                    label: 'Release Date: Oldest First',
+                    icon: sortMode === 'releaseDate' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
+                    onPress: () => { setSortMode('releaseDate'); setAscending(true); },
+                  },
+                ],
               },
-              {
-                label: 'Name #–A–Z',
-                icon: sortMode === 'name' && !ascending ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('name'); setAscending(false); },
-              },
-              {
-                label: 'Date Added',
-                icon: sortMode === 'dateAdded' ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('dateAdded'); setAscending(false); },
-              },
-              {
-                label: 'Artist',
-                icon: sortMode === 'artist' ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('artist'); setAscending(true); },
-              },
-            ] : []),
+            ] : headerMenuItems.length > 0 && title !== 'Songs' && title !== 'Favorites' ? [catalogSortMenuItem] : []),
             ...headerMenuItems,
             ...(title === 'Songs' || title === 'Favorites' ? [
               {
@@ -800,26 +1135,7 @@ export const SongsScreen = ({
                   setSelectionMode(true);
                 },
               },
-              {
-                label: 'Name A–Z–#',
-                icon: sortMode === 'name' && ascending ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('name'); setAscending(true); },
-              },
-              {
-                label: 'Name #–A–Z',
-                icon: sortMode === 'name' && !ascending ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('name'); setAscending(false); },
-              },
-              {
-                label: 'Date Added',
-                icon: sortMode === 'dateAdded' ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('dateAdded'); setAscending(false); },
-              },
-              {
-                label: 'Artist',
-                icon: sortMode === 'artist' ? 'checkmark' as const : 'radio-button-off' as const,
-                onPress: () => { setSortMode('artist'); setAscending(true); },
-              },
+              catalogSortMenuItem,
             ] : []),
             ...(onOpenAddSongs ? [{ label: 'Add a Song', icon: 'add-circle-outline' as const, onPress: onOpenAddSongs }] : []),
             ...(onDeleteDownloadedTracks ? [{
@@ -834,7 +1150,7 @@ export const SongsScreen = ({
             }] : []),
           ]}
         />
-        <AlphabetIndex onSelectLetter={jumpToLetter} />
+        {!playlistDetail ? <AlphabetIndex onSelectLetter={jumpToLetter} /> : null}
 
         {freedStorageMessage ? (
           <View

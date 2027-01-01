@@ -8,11 +8,13 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Button as IOSButton, Divider as IOSDivider, Host, Image as IOSImage, Menu as IOSMenu } from '@expo/ui/swift-ui';
-import { accessibilityHint, accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled, frame, labelStyle, menuIndicator, menuStyle, tint } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityHint, accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled, frame, labelStyle, menuIndicator, tint } from '@expo/ui/swift-ui/modifiers';
 import { GlassSurface } from '../../../glass';
 
 const NATIVE_BACK_TINT = 'transparent';
 const IOS_MAJOR_VERSION = Number.parseFloat(String(Platform.Version));
+const MORE_MENU_BUTTON_SIZE = 45;
+const MORE_MENU_ICON_SIZE = 24;
 
 export const NativeBackButton = ({
   onPress,
@@ -59,6 +61,11 @@ const getIOSMenuSymbol = (icon: ComponentProps<typeof Ionicons>['name']) => {
     case 'radio-button-off': return 'circle';
     case 'add-circle-outline': return 'plus.circle';
     case 'trash-outline': return 'trash';
+    case 'pin': return 'pin.fill';
+    case 'pin-outline': return 'pin';
+    case 'create-outline': return 'pencil';
+    case 'play-forward': return 'text.insert';
+    case 'swap-vertical': return 'arrow.up.arrow.down';
     case 'albums-outline': return 'square.stack';
     case 'person-outline': return 'person';
     default: return undefined;
@@ -71,6 +78,7 @@ export type SongsHeaderMenuItem = {
   onPress: () => void;
   disabled?: boolean;
   destructive?: boolean;
+  submenu?: SongsHeaderMenuItem[];
 };
 
 export const SongsHeader = ({
@@ -92,7 +100,9 @@ export const SongsHeader = ({
 }) => {
   const { isDark, colors } = useAppearanceTheme();
   const glassBorderColor = isDark ? 'rgba(255,255,255,0.42)' : 'rgba(60,60,67,0.32)';
+  const nativeMoreOnly = Platform.OS === 'ios' && !showSortButton && showMoreButton;
   const [menuVisible, setMenuVisible] = useState(false);
+  const [expandedSubmenuLabel, setExpandedSubmenuLabel] = useState<string | null>(null);
   const [opacity] = useState(() => new Animated.Value(0));
   const [scale] = useState(() => new Animated.Value(0.001));
   const [translateY] = useState(() => new Animated.Value(-25));
@@ -101,6 +111,7 @@ export const SongsHeader = ({
 
   const openMenu = () => {
     if (!canOpenMenu) return;
+    setExpandedSubmenuLabel(null);
     setMenuVisible(true);
     opacity.setValue(0);
     scale.setValue(0.001);
@@ -124,6 +135,7 @@ export const SongsHeader = ({
     ]).start(({ finished }) => {
       if (!finished) return;
       setMenuVisible(false);
+      setExpandedSubmenuLabel(null);
       afterClose?.();
     });
   };
@@ -189,22 +201,22 @@ export const SongsHeader = ({
           </View>
         )}
 
-        {showSortButton ? (
+        {showSortButton || showMoreButton ? (
           <View
             style={{
               position: 'relative',
               overflow: 'hidden',
-              width: showMoreButton ? undefined : 44,
-              height: 44,
-              paddingHorizontal: showMoreButton ? 5 : 0,
-              borderRadius: 24,
-              backgroundColor: 'glass',
+              width: showSortButton && showMoreButton ? undefined : showMoreButton ? MORE_MENU_BUTTON_SIZE : 44,
+              height: showMoreButton ? MORE_MENU_BUTTON_SIZE : 44,
+              paddingHorizontal: showSortButton && showMoreButton ? 5 : 0,
+              borderRadius: nativeMoreOnly ? MORE_MENU_BUTTON_SIZE / 2 : 24,
+              backgroundColor: nativeMoreOnly ? 'transparent' : 'glass',
               flexDirection: 'row',
               alignItems: 'center',
-              justifyContent: showMoreButton ? 'flex-start' : 'center',
+              justifyContent: 'center',
             }}
           >
-            {liquidGlass ? (
+            {liquidGlass && !nativeMoreOnly ? (
               <GlassSurface
                 style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 24 }}
                 colorScheme={isDark ? 'dark' : 'light'}
@@ -212,46 +224,48 @@ export const SongsHeader = ({
                 isInteractive
               />
             ) : null}
-            {Platform.OS === 'ios' ? (
-              <Host
-                style={{ width: 44, height: 44 }}
-                alignment="center"
-                colorScheme={isDark ? 'dark' : 'light'}
-              >
-                <IOSButton
-                  onPress={onToggleSort}
-                  modifiers={[buttonStyle('plain'), accessibilityLabel(sortAccessibilityLabel)]}
+            {showSortButton ? (
+              Platform.OS === 'ios' ? (
+                <Host
+                  style={{ width: 44, height: 44 }}
+                  alignment="center"
+                  colorScheme={isDark ? 'dark' : 'light'}
                 >
-                  <IOSImage
-                    systemName="list.bullet"
-                    size={25}
-                    color={colors.text}
-                    modifiers={[frame({ width: 44, height: 44, alignment: 'center' })]}
-                  />
-                </IOSButton>
-              </Host>
-            ) : (
-              <TouchableOpacity
-                onPress={onToggleSort}
-                accessibilityRole="button"
-                accessibilityLabel={sortAccessibilityLabel}
-                style={{
-                  width: showMoreButton ? undefined : 42,
-                  height: showMoreButton ? undefined : 42,
-                  paddingVertical: showMoreButton ? 6 : 0,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ThemedIonicons name="list" size={25} color="white" />
-              </TouchableOpacity>
-            )}
+                  <IOSButton
+                    onPress={onToggleSort}
+                    modifiers={[buttonStyle('plain'), accessibilityLabel(sortAccessibilityLabel)]}
+                  >
+                    <IOSImage
+                      systemName="list.bullet"
+                      size={25}
+                      color={colors.text}
+                      modifiers={[frame({ width: 44, height: 44, alignment: 'center' })]}
+                    />
+                  </IOSButton>
+                </Host>
+              ) : (
+                <TouchableOpacity
+                  onPress={onToggleSort}
+                  accessibilityRole="button"
+                  accessibilityLabel={sortAccessibilityLabel}
+                  style={{
+                    width: showMoreButton ? undefined : 42,
+                    height: showMoreButton ? undefined : 42,
+                    paddingVertical: showMoreButton ? 6 : 0,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <ThemedIonicons name="list" size={25} color="white" />
+                </TouchableOpacity>
+              )
+            ) : null}
             {showMoreButton ? (
               <>
-                <View style={{ width: 22 }} />
+                {showSortButton ? <View style={{ width: 22 }} /> : null}
                 {useIOSMenu ? (
                   <Host
-                    style={{ width: 44, height: 44 }}
+                    style={{ width: MORE_MENU_BUTTON_SIZE, height: MORE_MENU_BUTTON_SIZE }}
                     alignment="center"
                     colorScheme={isDark ? 'dark' : 'light'}
                   >
@@ -259,28 +273,52 @@ export const SongsHeader = ({
                       label={(
                         <IOSImage
                           systemName="ellipsis"
-                          size={24}
+                          size={MORE_MENU_ICON_SIZE}
                           color={colors.text}
-                          modifiers={[frame({ width: 44, height: 44, alignment: 'center' })]}
+                          modifiers={[frame({ width: MORE_MENU_BUTTON_SIZE, height: MORE_MENU_BUTTON_SIZE, alignment: 'center' })]}
                         />
                       )}
                       modifiers={[
-                        buttonStyle('plain'),
-                        menuStyle('button'),
+                        // Give the label its target diameter before SwiftUI draws the glass circle.
+                        frame({ width: MORE_MENU_BUTTON_SIZE, height: MORE_MENU_BUTTON_SIZE, alignment: 'center' }),
+                        buttonStyle(IOS_MAJOR_VERSION >= 26 ? 'glassProminent' : 'borderedProminent'),
+                        buttonBorderShape('circle'),
+                        controlSize('large'),
+                        labelStyle('iconOnly'),
+                        tint(NATIVE_BACK_TINT),
                         menuIndicator('hidden'),
                         accessibilityLabel('More options'),
                       ]}
                     >
                       {moreMenuItems.flatMap((item, index) => [
                         ...(index > 0 ? [<IOSDivider key={`divider-${item.label}`} />] : []),
-                        <IOSButton
-                          key={item.label}
-                          label={item.label}
-                          systemImage={getIOSMenuSymbol(item.icon)}
-                          role={item.destructive ? 'destructive' : 'default'}
-                          onPress={item.onPress}
-                          modifiers={item.disabled ? [disabled()] : undefined}
-                        />,
+                        item.submenu ? (
+                          <IOSMenu
+                            key={item.label}
+                            label={item.label}
+                            systemImage={getIOSMenuSymbol(item.icon)}
+                          >
+                            {item.submenu.map((subitem) => (
+                              <IOSButton
+                                key={subitem.label}
+                                label={subitem.label}
+                                systemImage={getIOSMenuSymbol(subitem.icon)}
+                                role={subitem.destructive ? 'destructive' : 'default'}
+                                onPress={subitem.onPress}
+                                modifiers={subitem.disabled ? [disabled()] : undefined}
+                              />
+                            ))}
+                          </IOSMenu>
+                        ) : (
+                          <IOSButton
+                            key={item.label}
+                            label={item.label}
+                            systemImage={getIOSMenuSymbol(item.icon)}
+                            role={item.destructive ? 'destructive' : 'default'}
+                            onPress={item.onPress}
+                            modifiers={item.disabled ? [disabled()] : undefined}
+                          />
+                        ),
                       ])}
                     </IOSMenu>
                   </Host>
@@ -291,16 +329,19 @@ export const SongsHeader = ({
                     accessibilityLabel="More options"
                     accessibilityState={{ expanded: menuVisible }}
                     hitSlop={8}
+                    style={{ width: MORE_MENU_BUTTON_SIZE, height: MORE_MENU_BUTTON_SIZE, alignItems: 'center', justifyContent: 'center' }}
                   >
                     <ThemedIonicons name="ellipsis-horizontal" size={24} color="white" />
                   </TouchableOpacity>
                 )}
               </>
             ) : null}
-            <View
-              pointerEvents="none"
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 24, borderWidth: 1.2, borderColor: glassBorderColor }}
-            />
+            {!nativeMoreOnly ? (
+              <View
+                pointerEvents="none"
+                style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 24, borderWidth: 1.2, borderColor: glassBorderColor }}
+              />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -345,11 +386,15 @@ export const SongsHeader = ({
             }}
           />
           <Animated.View style={{ opacity }}>
-            {moreMenuItems.map((item, index) => (
+            {moreMenuItems.map((item, index) => {
+              const submenuExpanded = expandedSubmenuLabel === item.label;
+              return (
               <View key={item.label}>
                 {index > 0 ? <View style={{ height: 1, marginHorizontal: 11, backgroundColor: colors.separator }} /> : null}
                 <TouchableOpacity
-                  onPress={() => closeMenu(item.onPress)}
+                  onPress={() => item.submenu
+                    ? setExpandedSubmenuLabel(submenuExpanded ? null : item.label)
+                    : closeMenu(item.onPress)}
                   disabled={item.disabled}
                   accessibilityRole="button"
                   accessibilityLabel={item.label}
@@ -366,9 +411,37 @@ export const SongsHeader = ({
                   <Text style={{ color: item.destructive ? colors.accent : colors.text, fontSize: 14, fontWeight: '600', marginLeft: 9 }}>
                     {item.label}
                   </Text>
+                  {item.submenu ? (
+                    <ThemedIonicons
+                      name={submenuExpanded ? 'chevron-down' : 'chevron-forward'}
+                      size={16}
+                      color={colors.secondaryText}
+                      style={{ marginLeft: 'auto' }}
+                    />
+                  ) : null}
                 </TouchableOpacity>
+                {item.submenu && submenuExpanded ? (
+                  <View style={{ paddingLeft: 14 }}>
+                    {item.submenu.map((subitem) => (
+                      <TouchableOpacity
+                        key={subitem.label}
+                        onPress={() => closeMenu(subitem.onPress)}
+                        disabled={subitem.disabled}
+                        accessibilityRole="button"
+                        accessibilityLabel={subitem.label}
+                        style={{ minHeight: 40, paddingHorizontal: 10, borderRadius: 11, flexDirection: 'row', alignItems: 'center', opacity: subitem.disabled ? 0.4 : 1 }}
+                      >
+                        <ThemedIonicons name={subitem.icon} size={17} color={subitem.destructive ? colors.accent : colors.text} />
+                        <Text style={{ color: subitem.destructive ? colors.accent : colors.text, fontSize: 13, fontWeight: '600', marginLeft: 9 }}>
+                          {subitem.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : null}
               </View>
-            ))}
+              );
+            })}
           </Animated.View>
         </Animated.View>
       ) : null}

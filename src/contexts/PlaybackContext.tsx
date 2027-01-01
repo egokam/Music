@@ -1,6 +1,6 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from 'react';
 import type { SharedValue } from 'react-native-reanimated';
-import type { PlaylistCoverSelection, PlaylistSummary, Track } from '../types';
+import type { PlaylistCoverDesignId, PlaylistCoverSelection, PlaylistSummary, Track } from '../types';
 import type { ImportProgress, TrackEditChanges } from '../services/MusicCatalogService';
 
 type PlaybackActions = {
@@ -74,11 +74,15 @@ type PlaybackActions = {
   updateTrack: (track: Track, changes: TrackEditChanges) => Promise<Track>;
   deleteTrack: (track: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<Track>;
-  createPlaylist: (name: string, cover?: PlaylistCoverSelection) => Promise<PlaylistSummary>;
+  createPlaylist: (name: string, cover?: PlaylistCoverSelection, showOnProfileAndSearch?: boolean) => Promise<PlaylistSummary>;
+  updatePlaylist: (playlistId: string, name: string, cover?: PlaylistCoverSelection, details?: { description?: string; showOnProfileAndSearch?: boolean; coverDesign?: PlaylistCoverDesignId | null }) => Promise<PlaylistSummary>;
+  setPlaylistPinned: (playlistId: string, isPinned: boolean) => Promise<void>;
   addTrackToPlaylist: (playlistId: string, track: Track) => Promise<void>;
   removeTrackFromPlaylist: (playlistId: string, track: Track) => Promise<void>;
+  reorderPlaylistTracks: (playlistId: string, tracks: Track[]) => Promise<void>;
   deletePlaylist: (playlistId: string) => Promise<void>;
   playNext: (track: Track) => void;
+  playNextTracks: (tracks: Track[]) => void;
   playTrack: (track: Track, queue?: Track[]) => void;
   togglePlayback: () => void;
   playAllSongs: (queue?: Track[]) => void;

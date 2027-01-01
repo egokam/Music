@@ -194,9 +194,10 @@ export const PlaylistStorageService = {
         const hasMatchingLocalCover = Boolean(
           cached?.coverUri && cached.coverCachedUrl && cached.coverCachedUrl === remote.coverUrl,
         );
-        let coverUri = hasMatchingLocalCover ? cached?.coverUri : undefined;
+        const hasDesignedCover = Boolean(cached?.coverDesign);
+        let coverUri = hasDesignedCover ? undefined : hasMatchingLocalCover ? cached?.coverUri : undefined;
 
-        if (remote.coverUrl && !hasMatchingLocalCover) {
+        if (remote.coverUrl && !hasMatchingLocalCover && !hasDesignedCover) {
           try {
             const extension = remote.coverUrl.split('?')[0]?.split('.').pop()?.toLowerCase();
             const safeExtension = extension && ['jpg', 'jpeg', 'png', 'webp'].includes(extension) ? extension : 'jpg';
@@ -211,8 +212,13 @@ export const PlaylistStorageService = {
 
         merged.push({
           ...remote,
+          isPinned: cached?.isPinned ?? false,
+          description: cached?.description ?? remote.description,
+          showOnProfileAndSearch: cached?.showOnProfileAndSearch ?? remote.showOnProfileAndSearch ?? true,
+          coverDesign: cached?.coverDesign ?? remote.coverDesign,
+          coverUrl: hasDesignedCover ? null : remote.coverUrl,
           coverUri,
-          coverCachedUrl: remote.coverUrl ?? undefined,
+          coverCachedUrl: hasDesignedCover ? undefined : remote.coverUrl ?? undefined,
         });
       }
 
@@ -229,10 +235,24 @@ export const PlaylistStorageService = {
     });
   },
 
+  async setPlaylistPinned(playlistId: string, isPinned: boolean): Promise<PlaylistSummary[]> {
+    return updateState((state) => {
+      const playlist = state.playlists.find((item) => item.id === playlistId);
+      if (!playlist) throw new Error('This playlist is no longer available.');
+      if (isPinned && !playlist.isPinned && state.playlists.filter((item) => item.isPinned).length >= 3) {
+        throw new Error('You can pin up to three playlists. Unpin one first.');
+      }
+      playlist.isPinned = isPinned;
+      return state.playlists;
+    });
+  },
+
   async cacheCover(playlistId: string, sourceUri: string, mimeType: string): Promise<string> {
     ensureDirectory();
-    const destination = coverFile(playlistId, imageExtension(mimeType));
-    if (destination.exists) destination.delete();
+    // Keep each edit at a new URI so image libraries invalidate their cached
+    // pixels when a playlist cover is replaced.
+    const version = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const destination = new File(directory, `cover-${playlistId}-${version}.${imageExtension(mimeType)}`);
     await new File(sourceUri).copy(destination);
     return destination.uri;
   },
