@@ -10,13 +10,14 @@ Pod::Spec.new do |s|
   s.source = { :git => 'https://github.com/egokam/Music.git' }
   s.swift_version = '5.9'
   s.source_files = '**/*.swift', 'include/**/*.h'
+  s.public_header_files = 'include/**/*.h'
   s.resources = 'resources/*'
-  s.module_map = 'module.modulemap'
   s.dependency 'ExpoModulesCore'
   s.libraries = 'musiq_spotify_native'
   s.static_framework = true
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
+    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/include/MusiqSpotifyPlayback.h',
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
   s.xcconfig = { 'LIBRARY_SEARCH_PATHS' => '$(BUILT_PRODUCTS_DIR) $(inherited)' }
