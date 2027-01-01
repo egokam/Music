@@ -1217,7 +1217,13 @@ export const DownloaderScreen = ({
         previewPlayer.pause();
         return;
       }
-      await setAudioModeAsync({ playsInSilentMode: true });
+      // Audio mode is shared across every expo-audio player. Keep the app's
+      // background playback session enabled when starting this short preview.
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+        interruptionMode: 'doNotMix',
+      });
       previewPlayer.play();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not play this audio preview.');

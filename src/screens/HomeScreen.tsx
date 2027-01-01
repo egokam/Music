@@ -1254,7 +1254,7 @@ export const HomeScreen = () => {
                   <SpotifyShelfCard
                     key={playlist.id}
                     title={playlist.name}
-                    subtitle={`${playlist.owner} · ${playlist.trackCount} tracks`}
+                    subtitle={playlist.owner}
                     artwork={playlist.artwork}
                     width={cardWidth}
                     onPress={() => playSpotifyContext({

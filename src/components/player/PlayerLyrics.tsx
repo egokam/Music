@@ -110,17 +110,37 @@ const LYRIC_ROW_SPRING = { stiffness: 210, damping: 22, mass: 1 };
 const LYRIC_ROW_STAGGER = 35;
 const LYRIC_ROW_STAGGER_MAX = 140;
 const LYRIC_ROW_LAG = 0.28;
+const absoluteLyricEndTimeMs = (
+  startTimeMs: number | null | undefined,
+  endTimeMs: number | null | undefined,
+) => {
+  if (typeof endTimeMs !== 'number' || !Number.isFinite(endTimeMs)) return null;
+  // A few lyric sources send an end offset/duration instead of an absolute
+  // song timestamp. An absolute end cannot precede its line/word start.
+  if (typeof startTimeMs === 'number' && Number.isFinite(startTimeMs) && endTimeMs < startTimeMs) {
+    return startTimeMs + Math.max(0, endTimeMs);
+  }
+  return endTimeMs;
+};
+
 const explicitLyricEndTime = (line: LyricLine) => {
-  const endTimes = [line.endTimeMs];
+  const endTimes: number[] = [];
+  const addEndTime = (startTimeMs: number | null | undefined, endTimeMs: number | null | undefined) => {
+    const absoluteEndTimeMs = absoluteLyricEndTimeMs(startTimeMs, endTimeMs);
+    if (absoluteEndTimeMs !== null) endTimes.push(absoluteEndTimeMs);
+  };
+  addEndTime(line.timeMs, line.endTimeMs);
   const addWordEndTimes = (words?: LyricWord[]) => words?.forEach((word) => {
-    endTimes.push(word.endTimeMs);
-    word.syllables?.forEach((syllable) => endTimes.push(syllable.endTimeMs));
+    addEndTime(word.startTimeMs, word.endTimeMs);
+    word.syllables?.forEach((syllable) => addEndTime(syllable.startTimeMs, syllable.endTimeMs));
   });
   addWordEndTimes(line.words);
-  line.background?.forEach((voice) => addWordEndTimes(voice.words));
+  line.background?.forEach((voice) => {
+    addEndTime(voice.timeMs ?? line.timeMs, voice.endTimeMs);
+    addWordEndTimes(voice.words);
+  });
 
-  const validEndTimes = endTimes.filter((time): time is number => typeof time === 'number' && Number.isFinite(time));
-  return validEndTimes.length ? Math.max(...validEndTimes) : null;
+  return endTimes.length ? Math.max(...endTimes) : null;
 };
 
 const createEllipsisLine = (startTimeMs: number, endTimeMs: number): LyricLine => ({
@@ -184,14 +204,14 @@ const readsRightToLeft = (text: string) => {
 const toTimedWords = (words?: LyricWord[]): TimedWord[] | undefined => words?.map((word) => ({
   text: word.text,
   startMs: word.startTimeMs ?? undefined,
-  endMs: word.endTimeMs ?? undefined,
+  endMs: absoluteLyricEndTimeMs(word.startTimeMs, word.endTimeMs) ?? undefined,
 }));
 
 const toTimedLine = (line: LyricLine, index: number, endTimeMs: number | null): TimedLine => ({
   id: `mobile-${index}`,
   text: line.text,
   startMs: line.timeMs ?? 0,
-  endMs: line.timeMs === null ? undefined : endTimeMs ?? undefined,
+  endMs: line.timeMs === null ? undefined : absoluteLyricEndTimeMs(line.timeMs, endTimeMs) ?? undefined,
   words: toTimedWords(line.words),
 });
 
@@ -364,11 +384,12 @@ const LyricLineItem = React.memo(({
           </Text>
         )}
         {line.background?.map((voice, voiceIndex) => {
+          const voiceStartMs = voice.timeMs ?? timedLine.startMs;
           const voiceLine: TimedLine = {
             id: `mobile-${index}-background-${voiceIndex}`,
             text: voice.text,
-            startMs: voice.timeMs ?? timedLine.startMs,
-            endMs: voice.endTimeMs ?? timedLine.endMs,
+            startMs: voiceStartMs,
+            endMs: absoluteLyricEndTimeMs(voiceStartMs, voice.endTimeMs) ?? timedLine.endMs,
             words: toTimedWords(voice.words),
           };
           const voiceHasWordTiming = Boolean(voiceLine.words?.some((word) => word.startMs !== undefined));
@@ -506,17 +527,20 @@ const PlayerLyricsView = ({
 
     return lyrics.map((line) => line.timeMs === null
       ? null
-      : line.endTimeMs ?? endTimeByStart.get(line.timeMs) ?? null);
+      : absoluteLyricEndTimeMs(line.timeMs, line.endTimeMs) ?? endTimeByStart.get(line.timeMs) ?? null);
   }, [durationMs, lyrics]);
   const timedLyrics = useMemo(() => lyrics.flatMap((line, index) => {
     const mainLine = toTimedLine(line, index, lineEndTimesByIndex[index] ?? null);
-    const backgroundLines: TimedLine[] = (line.background ?? []).map((voice, voiceIndex) => ({
-      id: `${mainLine.id}-background-${voiceIndex}`,
-      text: voice.text,
-      startMs: voice.timeMs ?? mainLine.startMs,
-      endMs: voice.endTimeMs ?? mainLine.endMs,
-      words: toTimedWords(voice.words),
-    }));
+    const backgroundLines: TimedLine[] = (line.background ?? []).map((voice, voiceIndex) => {
+      const voiceStartMs = voice.timeMs ?? mainLine.startMs;
+      return {
+        id: `${mainLine.id}-background-${voiceIndex}`,
+        text: voice.text,
+        startMs: voiceStartMs,
+        endMs: absoluteLyricEndTimeMs(voiceStartMs, voice.endTimeMs) ?? mainLine.endMs,
+        words: toTimedWords(voice.words),
+      };
+    });
     return [mainLine, ...backgroundLines];
   }), [lineEndTimesByIndex, lyrics]);
   const textPace = useMemo(() => paceLimit(timedLyrics), [timedLyrics]);
