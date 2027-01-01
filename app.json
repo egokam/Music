@@ -15,6 +15,9 @@
         "UIBackgroundModes": [
           "audio"
         ],
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
         "ITSAppUsesNonExemptEncryption": false
       }
     },

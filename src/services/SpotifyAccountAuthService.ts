@@ -1,29 +1,8 @@
 import { Alert } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
+import { SpotifyNativePlaybackService } from 'musiq-spotify-native';
 
-// Keep mobile authorization aligned with the public desktop client used by
-// Mystify in apple-music-rust. Spotify's device flow has no redirect URI, so
-// pairing also works in Expo Go.
-const MYSTIFY_SPOTIFY_CLIENT_ID = '65b708073fc0480ea92a077233ca87bd';
-const MYSTIFY_SPOTIFY_USER_AGENT = 'Spotify/1.3.14.3042';
-const DEVICE_AUTHORIZE_URL = 'https://accounts.spotify.com/oauth2/device/authorize';
-const TOKEN_URL = 'https://accounts.spotify.com/api/token';
-const SPOTIFY_ACCOUNT_SCOPES = [
-  'streaming',
-  'playlist-read-private',
-  'playlist-modify-private',
-  'playlist-modify-public',
-  'ugc-image-upload',
-  'user-read-private',
-  'user-read-email',
-  'user-library-read',
-  'user-follow-read',
-  'user-follow-modify',
-  'user-read-playback-state',
-  'user-modify-playback-state',
-  'app-remote-control',
-];
 const STORAGE_KEY = 'musiqapp-spotify-account-v1';
 const ACCESS_TOKEN_REFRESH_MARGIN_MS = 60_000;
 
@@ -41,6 +20,7 @@ type SpotifyTokenPayload = {
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
+  expires_at_ms?: number;
   scope?: string;
   error?: string;
   error_description?: string;
@@ -97,21 +77,9 @@ const readSpotifyError = (payload: SpotifyTokenPayload | SpotifyDeviceCodePayloa
 };
 
 const requestDeviceCode = async (): Promise<Required<Pick<SpotifyDeviceCodePayload, 'device_code' | 'verification_uri'>> & SpotifyDeviceCodePayload> => {
-  const response = await fetch(DEVICE_AUTHORIZE_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-      'User-Agent': MYSTIFY_SPOTIFY_USER_AGENT,
-    },
-    body: new URLSearchParams({
-      client_id: MYSTIFY_SPOTIFY_CLIENT_ID,
-      scope: SPOTIFY_ACCOUNT_SCOPES.join(' '),
-    }).toString(),
-  });
-  const payload = await response.json().catch(() => ({})) as SpotifyDeviceCodePayload;
-  if (!response.ok || !payload.device_code || !payload.verification_uri) {
-    throw new Error(readSpotifyError(payload, `Spotify could not start device sign-in (${response.status}).`));
+  const payload = await SpotifyNativePlaybackService.authAction<SpotifyDeviceCodePayload>('start');
+  if (!payload.device_code || !payload.verification_uri) {
+    throw new Error(readSpotifyError(payload, 'Spotify could not start device sign-in.'));
   }
   return payload as Required<Pick<SpotifyDeviceCodePayload, 'device_code' | 'verification_uri'>> & SpotifyDeviceCodePayload;
 };
@@ -126,30 +94,16 @@ const pollForDeviceApproval = async (
 
   while (Date.now() < deadline) {
     await sleep(intervalMs);
-    const response = await fetch(TOKEN_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-        'User-Agent': MYSTIFY_SPOTIFY_USER_AGENT,
-      },
-      body: new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-        device_code: deviceCode,
-        client_id: MYSTIFY_SPOTIFY_CLIENT_ID,
-      }).toString(),
-    });
-    const payload = await response.json().catch(() => ({})) as SpotifyTokenPayload;
-    if (response.ok && payload.access_token && payload.refresh_token) return payload;
-
-    if (payload.error === 'authorization_pending') continue;
-    if (payload.error === 'slow_down') {
-      intervalMs += 5_000;
+    const payload = await SpotifyNativePlaybackService.authAction<SpotifyTokenPayload & { state?: string }>('poll', deviceCode);
+    if (payload.state === 'approved' && payload.access_token && payload.refresh_token) return payload;
+    if (payload.state === 'pending') continue;
+    if (payload.state === 'slow_down') {
+      intervalMs = Math.min(intervalMs + 5_000, 60_000);
       continue;
     }
-    if (payload.error === 'expired_token') throw new Error('Spotify pairing expired. Please tap Connect Spotify and try again.');
-    if (payload.error === 'access_denied') throw new Error('Spotify sign-in was cancelled.');
-    throw new Error(readSpotifyError(payload, `Spotify sign-in failed (${response.status}).`));
+    if (payload.state === 'expired') throw new Error('Spotify pairing expired. Please tap Connect Spotify and try again.');
+    if (payload.state === 'denied') throw new Error('Spotify sign-in was cancelled.');
+    throw new Error(readSpotifyError(payload, 'Spotify sign-in failed.'));
   }
   throw new Error('Spotify pairing expired. Please tap Connect Spotify and try again.');
 };
@@ -163,36 +117,34 @@ const refreshAccessToken = async (forceRefresh = false): Promise<string | null> 
     return connection.accessToken;
   }
 
-  const response = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-      'User-Agent': MYSTIFY_SPOTIFY_USER_AGENT,
-    },
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: connection.refreshToken,
-      client_id: MYSTIFY_SPOTIFY_CLIENT_ID,
-    }).toString(),
-  });
-  const payload = await response.json().catch(() => ({})) as SpotifyTokenPayload;
-  if (!response.ok || !payload.access_token) {
-    if (payload.error === 'invalid_grant') {
+  let payload: SpotifyTokenPayload;
+  try {
+    payload = await SpotifyNativePlaybackService.authAction<SpotifyTokenPayload>('refresh', connection.refreshToken);
+  } catch (error) {
+    if (error instanceof Error && /invalid_grant/i.test(error.message)) {
       await SecureStore.deleteItemAsync(STORAGE_KEY).catch(() => undefined);
       return null;
     }
-    throw new Error(readSpotifyError(payload, `Spotify session renewal failed (${response.status}).`));
+    throw error;
   }
+  if (!payload.access_token) throw new Error(readSpotifyError(payload, 'Spotify session renewal failed.'));
 
   await saveConnection({
     accessToken: payload.access_token,
     refreshToken: payload.refresh_token || connection.refreshToken,
-    accessTokenExpiresAt: Date.now() + (payload.expires_in ?? 3_600) * 1_000,
+    accessTokenExpiresAt: payload.expires_at_ms ?? Date.now() + (payload.expires_in ?? 3_600) * 1_000,
     authorizedAt: connection.authorizedAt,
     scopes: scopesFromResponse(payload.scope, connection.scopes),
   });
   return payload.access_token;
+};
+
+const getSharedAccessToken = (forceRefresh = false): Promise<string | null> => {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = refreshAccessToken(forceRefresh).finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
 };
 
 export const SpotifyAccountAuthService = {
@@ -233,12 +185,13 @@ export const SpotifyAccountAuthService = {
         device.expires_in ?? 300,
         device.interval ?? 5,
       );
+      await SpotifyNativePlaybackService.authAction<{ ok: boolean }>('reset');
       await saveConnection({
         accessToken: token.access_token!,
         refreshToken: token.refresh_token!,
-        accessTokenExpiresAt: Date.now() + (token.expires_in ?? 3_600) * 1_000,
+        accessTokenExpiresAt: token.expires_at_ms ?? Date.now() + (token.expires_in ?? 3_600) * 1_000,
         authorizedAt: Date.now(),
-        scopes: scopesFromResponse(token.scope, SPOTIFY_ACCOUNT_SCOPES),
+        scopes: scopesFromResponse(token.scope, []),
       });
       WebBrowser.dismissBrowser();
     } catch (error) {
@@ -255,15 +208,11 @@ export const SpotifyAccountAuthService = {
   },
 
   async getAccessToken(forceRefresh = false): Promise<string | null> {
-    if (refreshInFlight) return refreshInFlight;
-    refreshInFlight = refreshAccessToken(forceRefresh).finally(() => {
-      refreshInFlight = null;
-    });
-    return refreshInFlight;
+    return getSharedAccessToken(forceRefresh);
   },
 
   async getPlaybackCredentials(): Promise<SpotifyPlaybackCredentials | null> {
-    const accessToken = await refreshAccessToken(false);
+    const accessToken = await getSharedAccessToken(false);
     if (!accessToken) return null;
     const connection = await readConnection();
     if (!connection?.refreshToken) return null;
@@ -276,5 +225,6 @@ export const SpotifyAccountAuthService = {
 
   async disconnect(): Promise<void> {
     await SecureStore.deleteItemAsync(STORAGE_KEY);
+    await SpotifyNativePlaybackService.authAction<{ ok: boolean }>('reset').catch(() => undefined);
   },
 };

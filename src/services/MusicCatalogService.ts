@@ -4,7 +4,6 @@ import type { LyricsAttribution, LyricsFormat, LyricsLookupDiagnostic, LyricLine
 import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
-import { SpotifyAccountAuthService } from './SpotifyAccountAuthService';
 import { SpotifyCatalogService } from './SpotifyCatalogService';
 import {
   LyricsProviderSettingsService,
@@ -1721,33 +1720,64 @@ const searchUnisonForTrack = async (track: Track, onIssue: (message: string) => 
   }
 };
 
+const utf8ByteLength = (character: string): number => {
+  const codePoint = character.codePointAt(0) ?? 0;
+  return codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+};
+
+const wordsFromMystifySyllables = (
+  text: string,
+  syllables: { start?: number; start_ms?: number; end_ms?: number | null }[],
+): LyricWord[] => {
+  if (!text || syllables.length === 0) return [];
+  const characters = Array.from(text);
+  const byteToCharacter = new Map<number, number>([[0, 0]]);
+  let byteOffset = 0;
+  characters.forEach((character, index) => {
+    byteOffset += utf8ByteLength(character);
+    byteToCharacter.set(byteOffset, index + 1);
+  });
+  const timed = syllables
+    .filter((syllable) => Number.isFinite(syllable.start) && Number.isFinite(syllable.start_ms))
+    .map((syllable) => ({
+      start: Math.max(0, Math.floor(syllable.start!)),
+      startTimeMs: Math.max(0, Math.floor(syllable.start_ms!)),
+      endTimeMs: Number.isFinite(syllable.end_ms) ? Math.max(0, Math.floor(syllable.end_ms!)) : null,
+    }))
+    .sort((left, right) => left.start - right.start);
+  const output: LyricWord[] = [];
+  let current: LyricWord | null = null;
+  for (let index = 0; index < timed.length; index += 1) {
+    const syllable = timed[index];
+    const nextStart = timed[index + 1]?.start ?? byteOffset;
+    const startIndex = byteToCharacter.get(syllable.start) ?? characters.length;
+    const endIndex = byteToCharacter.get(nextStart) ?? characters.length;
+    const segment = characters.slice(startIndex, Math.max(startIndex, endIndex)).join('');
+    const parts = segment.split(/(\s+)/u).filter(Boolean);
+    for (const part of parts) {
+      if (/^\s+$/u.test(part)) {
+        if (current) {
+          output.push(current);
+          current = null;
+        }
+        continue;
+      }
+      if (!current) {
+        current = { text: '', startTimeMs: syllable.startTimeMs, endTimeMs: syllable.endTimeMs, syllables: [] };
+      }
+      current.text += part;
+      current.endTimeMs = syllable.endTimeMs ?? current.endTimeMs;
+      current.syllables?.push({ text: part, startTimeMs: syllable.startTimeMs, endTimeMs: syllable.endTimeMs });
+    }
+  }
+  if (current?.text) output.push(current);
+  return output;
+};
+
 const searchSpotifyForTrack = async (
   track: Track,
-  accessToken: string | undefined,
   onIssue: (message: string) => void,
 ) => {
-  if (!accessToken) {
-    onIssue('Connect Spotify from Settings to search this source.');
-    return null;
-  }
-  let currentAccessToken = accessToken;
-  let refreshedAfterUnauthorized = false;
-  const fetchSpotifyJson = async (url: string, extraHeaders: Record<string, string> = {}) => {
-    const request = (token: string) => fetchProviderJson('Spotify', url, 700, {
-      ...extraHeaders,
-      Authorization: `Bearer ${token}`,
-    });
-    try {
-      return await request(currentAccessToken);
-    } catch (error) {
-      if (!(error instanceof Error) || !/HTTP 401\b/.test(error.message) || refreshedAfterUnauthorized) throw error;
-      refreshedAfterUnauthorized = true;
-      const renewedToken = await SpotifyAccountAuthService.getAccessToken(true);
-      if (!renewedToken) throw error;
-      currentAccessToken = renewedToken;
-      return request(currentAccessToken);
-    }
-  };
   try {
     const duration = durationSecondsForTrack(track);
     const spotifyId = track.provider === 'spotify' ? track.providerId?.trim() : '';
@@ -1774,46 +1804,28 @@ const searchSpotifyForTrack = async (
       const matchId = match.providerId?.trim();
       if (!matchId || seenTrackIds.has(matchId)) continue;
       seenTrackIds.add(matchId);
-      const payload = await fetchSpotifyJson(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(matchId)}?format=json&vocalRemoval=false&market=from_token`, {
-        'User-Agent': 'Spotify/1.3.14.3042',
-        'App-Platform': 'Win32',
-        'Spotify-App-Version': '1.3.14.3042',
-      });
-      const lyrics = asRecord(payload?.lyrics);
-      const lines = Array.isArray(lyrics?.lines) ? lyrics.lines.map(asRecord).filter((line): line is Record<string, unknown> => Boolean(line)) : [];
-      const syncType = String(lyrics?.syncType ?? '').toUpperCase();
-      if (syncType === 'UNSYNCED') {
-        const text = lines.map((line) => typeof line.words === 'string' ? line.words.trim() : '').filter(Boolean).join('\n');
-        const plain = text ? candidateFromPayload(track, { plain: text }, 'Spotify') : null;
-        if (plain) candidates.push(plain);
-        continue;
-      }
+      const payload = await SpotifyCatalogService.getLyrics(matchId);
+      const syncType = String(payload.sync_type ?? '').toUpperCase();
+      const isTimed = syncType !== 'UNSYNCED';
+      const lines = Array.isArray(payload.lines) ? payload.lines : [];
       const parsedLines: LyricLine[] = lines.flatMap((line) => {
         const text = typeof line.words === 'string' ? line.words.trim() : '';
-        const startMs = Number(line.startTimeMs);
-        const endValue = Number(line.endTimeMs);
-        if (!text || !Number.isFinite(startMs)) return [];
-        const syllables = Array.isArray(line.syllables) ? line.syllables.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
-        const remainingCharacters = Array.from(text);
-        const words: LyricWord[] = syllables.flatMap((syllable) => {
-          const characterCount = Number(syllable.numChars);
-          const directText = typeof syllable.text === 'string' ? syllable.text : '';
-          const word = directText || (Number.isFinite(characterCount) && characterCount > 0
-            ? remainingCharacters.splice(0, Math.floor(characterCount)).join('')
-            : '');
-          if (directText) remainingCharacters.splice(0, Array.from(directText).length);
-          const start = Number(syllable.startTimeMs);
-          const end = Number(syllable.endTimeMs);
-          const wordDuration = Number(syllable.durationMs);
-          const endTimeMs = Number.isFinite(end)
-            ? end
-            : Number.isFinite(wordDuration) && wordDuration > 0 ? start + wordDuration : null;
-          return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs }] : [];
-        });
-        const background = providerBackgroundVoices(line.background ?? line.secondary);
+        if (!text) return [];
+        const startMs = Number(line.start_ms);
+        const endMs = Number(line.end_ms);
+        const timedStart = isTimed && Number.isFinite(startMs) ? startMs : null;
+        const timedEnd = isTimed && Number.isFinite(endMs) ? endMs : null;
+        const words = wordsFromMystifySyllables(text, Array.isArray(line.syllables) ? line.syllables : []);
+        const backgroundText = typeof line.background_words === 'string' ? line.background_words.trim() : '';
+        const backgroundWords = backgroundText
+          ? wordsFromMystifySyllables(backgroundText, Array.isArray(line.background_syllables) ? line.background_syllables : [])
+          : [];
+        const background = backgroundText
+          ? [{ timeMs: timedStart, endTimeMs: timedEnd, text: backgroundText, ...(backgroundWords.length ? { words: backgroundWords } : {}) }]
+          : [];
         return [{
-          timeMs: startMs,
-          endTimeMs: Number.isFinite(endValue) ? endValue : null,
+          timeMs: timedStart,
+          endTimeMs: timedEnd,
           text,
           ...(words.length ? { words } : {}),
           ...(background.length ? { background } : {}),
@@ -1822,16 +1834,17 @@ const searchSpotifyForTrack = async (
       if (!parsedLines.length) continue;
       const worded = parsedLines.some((line) => line.words?.length);
       const hasBackgroundVocals = parsedLines.some((line) => line.background?.length);
+      const provider = payload.provider_display_name?.trim() || payload.provider?.trim() || 'Mystify';
       candidates.push({
         ...track,
         lyrics: parsedLines,
         syncedLyrics: lrcFromLyricLines(parsedLines) || undefined,
-        lyricsFormat: hasBackgroundVocals ? 'ttml' as const : worded ? 'word' as const : 'line' as const,
+        lyricsFormat: isTimed ? hasBackgroundVocals ? 'ttml' as const : worded ? 'word' as const : 'line' as const : 'plain' as const,
         lyricsTtml: worded || hasBackgroundVocals ? serializeTtmlLyrics(parsedLines) : undefined,
         lyricsAvailable: true,
-        hasSyncedLyrics: true,
-        lyricsSource: 'Spotify',
-        lyricsAttribution: providerAttribution('Spotify'),
+        hasSyncedLyrics: isTimed,
+        lyricsSource: provider,
+        lyricsAttribution: providerAttribution(provider),
       });
     }
     return candidates;
@@ -2112,12 +2125,7 @@ async function searchLyricsForChecker(
   if (preferences.enabled.kugou) searches.push(attempt('Kugou', () => searchKugouForTrack(track, (message) => addIssue('Kugou', message))));
   if (preferences.enabled.netease) searches.push(attempt('NetEase', () => searchNetEaseForTrack(track, (message) => addIssue('NetEase', message))));
   if (preferences.enabled.spotify) searches.push(attempt('Spotify', async () => {
-    const accessToken = await SpotifyAccountAuthService.getAccessToken();
-    if (!accessToken) {
-      addIssue('Spotify', 'Connect Spotify from Settings before using this lyrics source.');
-      return null;
-    }
-    return searchSpotifyForTrack(track, accessToken, (message) => addIssue('Spotify', message));
+    return searchSpotifyForTrack(track, (message) => addIssue('Spotify', message));
   }));
   await Promise.all(searches);
 

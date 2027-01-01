@@ -241,6 +241,11 @@ const mapNativeSpotifyTrack = (track: SpotifyNativeTrack): Track => {
   };
 };
 
+const isMystifySpotifyTrack = (track: Track | null | undefined): boolean => (
+  track?.provider === 'spotify'
+  && Boolean(track.localUri?.includes('musiq-rust-player/'))
+);
+
 const getNativePlaylistLoopMode = (
   activeTrack: Track | null,
   repeatMode: RepeatMode,
@@ -253,6 +258,7 @@ const getNativePlaylistLoopMode = (
   if (activeTrack?.provider === 'radio' || activeTrack?.provider === 'audius') {
     return nativeQueueMatches ? 'all' : 'none';
   }
+  if (isMystifySpotifyTrack(activeTrack)) return 'single';
   if (repeatMode === 'one') return 'single';
   return repeatMode === 'all' && nativeQueueMatches ? 'all' : 'none';
 };
@@ -321,22 +327,42 @@ export default function App() {
 
 function AppContent() {
   const { colors, isDark } = useAppearanceTheme();
+  const activeTrackRef = useRef<Track | null>(null);
   const startupFadeOpacity = useRef(new Animated.Value(0)).current;
   const startupFadeStarted = useRef(false);
   const expoPlaylist = useAudioPlaylist({ updateInterval: PLAYER_STATUS_UPDATE_INTERVAL_MS });
   const player = useMemo(() => ({
-    play: () => expoPlaylist.play(),
-    pause: () => expoPlaylist.pause(),
-    seekTo: (seconds: number) => expoPlaylist.seekTo(seconds),
+    play: () => {
+      expoPlaylist.play();
+      if (isMystifySpotifyTrack(activeTrackRef.current)) {
+        void SpotifyNativePlaybackService.playerAction('play').catch(() => undefined);
+      }
+    },
+    pause: () => {
+      expoPlaylist.pause();
+      if (isMystifySpotifyTrack(activeTrackRef.current)) {
+        void SpotifyNativePlaybackService.playerAction('pause').catch(() => undefined);
+      }
+    },
+    seekTo: (seconds: number) => {
+      const safeSeconds = Math.max(0, seconds);
+      if (isMystifySpotifyTrack(activeTrackRef.current)) {
+        void SpotifyNativePlaybackService.playerAction('seek', String(safeSeconds)).catch(() => undefined);
+      }
+      return expoPlaylist.seekTo(safeSeconds);
+    },
     setVolume: (volume: number) => {
       expoPlaylist.volume = volume;
+      if (isMystifySpotifyTrack(activeTrackRef.current)) {
+        void SpotifyNativePlaybackService.playerAction('volume', String(volume)).catch(() => undefined);
+      }
     },
     setActiveForLockScreen: (active: boolean, metadata?: AudioMetadata, options?: AudioLockScreenOptions) => expoPlaylist.setActiveForLockScreen(active, metadata, options),
     updateLockScreenMetadata: (metadata: AudioMetadata) => expoPlaylist.updateLockScreenMetadata(metadata),
     setPlaybackRate: (rate: number, _quality?: 'low' | 'medium' | 'high') => {
       expoPlaylist.playbackRate = rate;
     },
-  }), [expoPlaylist]);
+  }), [activeTrackRef, expoPlaylist]);
   const [playerVolume, setPlayerVolumeState] = useState(1);
   const [playerIsPlaying, setPlayerIsPlaying] = useState(false);
   const [playerDuration, setPlayerDuration] = useState(0);
@@ -423,7 +449,6 @@ function AppContent() {
   const playCountsRef = useRef<PlaybackCounts>({});
   const favoriteStateLoaded = useRef(false);
   const queueRef = useRef<Track[]>([]);
-  const activeTrackRef = useRef<Track | null>(null);
   const resolvedLyricsCacheRef = useRef(new Map<string, LyricsResolutionCacheEntry>());
   const lyricsResolutionRequestsRef = useRef(new Map<string, LyricsResolutionRequest>());
   const lyricsResolutionVersionsRef = useRef(new Map<string, number>());
@@ -441,6 +466,7 @@ function AppContent() {
   const pendingPlaylistTrackIdRef = useRef<string | null>(null);
   const spotifyPrepareRequestRef = useRef(0);
   const rewindSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fastForwardSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const searchGeneration = useRef(0);
   const handledFinishedTrack = useRef<string | null>(null);
   const loadingAudiusMixPages = useRef(new Set<string>());
@@ -1024,7 +1050,7 @@ function AppContent() {
       ? nextQueue
       : [selectedTrack, ...nextQueue];
 
-    if (selectedTrack.provider === 'spotify' && !selectedTrack.localUri) {
+    if ((selectedTrack.provider === 'spotify' && !selectedTrack.localUri) || isMystifySpotifyTrack(selectedTrack)) {
       player.pause();
       playerPlayingRef.current = false;
       setPlayerIsPlaying(false);
@@ -1074,21 +1100,36 @@ function AppContent() {
           const firstTrack = selectedTrack.spotifyContextUri ? spotifyQueue[0] : selectedTrack;
           const trackId = firstTrack.providerId || firstTrack.id.replace(/^spotify:/, '');
           if (!trackId) throw new Error('Spotify did not provide a playable track ID.');
-          const localUri = await SpotifyNativePlaybackService.prepareTrack(
+          const nextPlaybackQueue = selectedTrack.spotifyContextUri
+            ? spotifyQueue
+            : queueWithSelectedTrack;
+          const keepAliveByDuration = new Map<number, Promise<string>>();
+          const queueWithPlayableTrack = await Promise.all(nextPlaybackQueue.map(async (queuedTrack) => {
+            if (queuedTrack.provider !== 'spotify') return queuedTrack;
+            const duration = Math.max(1, queuedTrack.durationSeconds ?? 1);
+            let keepAliveRequest = keepAliveByDuration.get(duration);
+            if (!keepAliveRequest) {
+              keepAliveRequest = SpotifyNativePlaybackService.prepareKeepAliveTrack(duration);
+              keepAliveByDuration.set(duration, keepAliveRequest);
+            }
+            const keepAliveUri = await keepAliveRequest;
+            return { ...queuedTrack, localUri: keepAliveUri };
+          }));
+          if (requestId !== spotifyPrepareRequestRef.current) return;
+          const playableTrack = queueWithPlayableTrack.find((queuedTrack) => queuedTrack.id === firstTrack.id)
+            ?? { ...firstTrack, localUri: await SpotifyNativePlaybackService.prepareKeepAliveTrack(firstTrack.durationSeconds ?? 1) };
+          const nativeStatus = await SpotifyNativePlaybackService.startTrack(
             `spotify:track:${trackId}`,
             credentials.accessToken,
             credentials.refreshToken,
             credentials.accessTokenExpiresAt,
+            firstTrack.durationSeconds ?? 0,
           );
           if (requestId !== spotifyPrepareRequestRef.current) return;
 
-          const playableTrack = { ...firstTrack, localUri };
-          const nextPlaybackQueue = selectedTrack.spotifyContextUri
-            ? spotifyQueue
-            : queueWithSelectedTrack;
-          const queueWithPlayableTrack = nextPlaybackQueue.map((queuedTrack) => (
-            queuedTrack.id === playableTrack.id ? playableTrack : queuedTrack
-          ));
+          // Expo Audio carries the native lock-screen/media-session lifecycle in
+          // the background. This source is silent; the desktop Rust engine plays
+          // Mystify's GrowingReader through FileTrackSource and am_audio::Engine.
           activateTrack(playableTrack);
           updatePlaybackQueue(queueWithPlayableTrack);
           rebuildNativeQueue(queueWithPlayableTrack, playableTrack.id, false);
@@ -1111,6 +1152,7 @@ function AppContent() {
             didJustFinish: false,
             playbackRate: 1,
           });
+          playerCurrentTimeRef.current = nativeStatus.currentTime;
           player.play();
         } catch (error) {
           if (requestId !== spotifyPrepareRequestRef.current) return;
@@ -1128,6 +1170,9 @@ function AppContent() {
       return;
     }
 
+    if (isMystifySpotifyTrack(activeTrackRef.current)) {
+      void SpotifyNativePlaybackService.playerAction('stop').catch(() => undefined);
+    }
     activateTrack(selectedTrack);
     updatePlaybackQueue(queueWithSelectedTrack);
     rebuildNativeQueue(queueWithSelectedTrack, selectedTrack.id, false);
@@ -1309,6 +1354,10 @@ function AppContent() {
     const queueTrack = queueRef.current.find((track) => track.id === trackId);
     if (!queueTrack) return;
     const selectedTrack = downloadsRef.current.find((track) => track.id === trackId) ?? queueTrack;
+    if (isMystifySpotifyTrack(selectedTrack) && activeTrackRef.current?.id !== selectedTrack.id) {
+      playSelectedTrack(selectedTrack, queueRef.current);
+      return;
+    }
     if (activeTrackRef.current?.id !== trackId) activateTrack(selectedTrack);
     try {
       player.updateLockScreenMetadata({
@@ -1325,7 +1374,7 @@ function AppContent() {
       const queueIndex = queueRef.current.findIndex((track) => track.id === selectedTrack.id);
       if (queueIndex >= queueRef.current.length - 5) void loadMoreAudiusMixTracks(selectedTrack.mixId);
     }
-  }, [activateTrack, loadMoreAudiusMixTracks, player, rebuildNativeQueue, updatePlaybackQueue]);
+  }, [activateTrack, loadMoreAudiusMixTracks, playSelectedTrack, player, rebuildNativeQueue, updatePlaybackQueue]);
 
   const togglePlayback = useCallback(() => {
     if (playerPlayingRef.current) player.pause();
@@ -1341,14 +1390,28 @@ function AppContent() {
   }, []);
 
   const beginFastForward = useCallback(() => {
+    if (isMystifySpotifyTrack(activeTrackRef.current)) {
+      if (fastForwardSeekIntervalRef.current) clearInterval(fastForwardSeekIntervalRef.current);
+      fastForwardSeekIntervalRef.current = setInterval(() => {
+        const targetPosition = playerCurrentTimeRef.current + 0.2;
+        playerCurrentTimeRef.current = targetPosition;
+        void player.seekTo(targetPosition);
+      }, 100);
+      return;
+    }
     playerPlaybackRateRef.current = 2;
     player.setPlaybackRate(2, 'high');
-  }, [player]);
+  }, [activeTrackRef, player]);
 
   const endFastForward = useCallback(() => {
+    if (fastForwardSeekIntervalRef.current) {
+      clearInterval(fastForwardSeekIntervalRef.current);
+      fastForwardSeekIntervalRef.current = null;
+    }
+    if (isMystifySpotifyTrack(activeTrackRef.current)) return;
     playerPlaybackRateRef.current = 1;
     player.setPlaybackRate(1, 'high');
-  }, [player]);
+  }, [activeTrackRef, player]);
 
   const toggleQueueAutoplay = useCallback(() => {
     setAutoplayEnabled((enabled) => !enabled);
@@ -1467,7 +1530,17 @@ function AppContent() {
   }, [autoplayEnabled, loadMoreAudiusMixTracks, navigateNativeQueueToTrack, player, playSelectedTrack, repeatMode]);
 
   const handlePlayerStatus = useCallback((status: PlayerPlaybackStatus) => {
+    const active = activeTrackRef.current;
+    if (isMystifySpotifyTrack(active)) {
+      if (status.playing !== playerPlayingRef.current) {
+        void SpotifyNativePlaybackService.playerAction(status.playing ? 'play' : 'pause').catch(() => undefined);
+      }
+      if (Math.abs(status.currentTime - playerCurrentTimeRef.current) > 1.5) {
+        void SpotifyNativePlaybackService.playerAction('seek', String(status.currentTime)).catch(() => undefined);
+      }
+    }
     playerCurrentTimeRef.current = status.currentTime;
+    publishPlayerPlaybackStatus(status);
 
     if (playerPlayingRef.current !== status.playing) {
       playerPlayingRef.current = status.playing;
@@ -1487,6 +1560,48 @@ function AppContent() {
       advanceQueue(true);
     }
   }, [advanceQueue]);
+
+  useEffect(() => {
+    const active = activeTrack;
+    if (!active || !isMystifySpotifyTrack(active)) return;
+    let mounted = true;
+    let polling = false;
+    let lastError: string | null = null;
+    const poll = async () => {
+      if (polling || !mounted || activeTrackRef.current?.id !== active.id) return;
+      polling = true;
+      try {
+        const status = await SpotifyNativePlaybackService.playerAction('status');
+        if (!mounted || activeTrackRef.current?.id !== active.id) return;
+        handlePlayerStatus({
+          trackId: active.id,
+          currentTime: status.currentTime,
+          duration: status.duration,
+          playing: status.playing,
+          didJustFinish: status.didJustFinish,
+          playbackRate: playerPlaybackRateRef.current,
+        });
+        if (status.error && status.error !== lastError) {
+          lastError = status.error;
+          Alert.alert('Spotify playback stopped', status.error);
+        }
+      } catch {
+        // Track changes invalidate an in-flight status request; the next track owns playback state.
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), PLAYER_STATUS_UPDATE_INTERVAL_MS);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void poll();
+    });
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+      appStateSubscription.remove();
+    };
+  }, [activeTrack?.id, activeTrack?.localUri, activeTrack?.provider, handlePlayerStatus]);
 
   const skipNext = useCallback(() => advanceQueue(false), [advanceQueue]);
 
@@ -1592,6 +1707,7 @@ function AppContent() {
 
   useEffect(() => () => {
     if (rewindSeekIntervalRef.current) clearInterval(rewindSeekIntervalRef.current);
+    if (fastForwardSeekIntervalRef.current) clearInterval(fastForwardSeekIntervalRef.current);
   }, []);
 
   // AudioPlayer.volume is its documented mutable API; Expo's hooks lint rule does not recognize it.

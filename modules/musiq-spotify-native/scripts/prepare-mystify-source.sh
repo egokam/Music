@@ -8,9 +8,14 @@ SOURCE_REV="6957a4f2743c0fed9c27ff1ee7a53b71fb7c0938"
 if [[ ! -f "$SOURCE_ROOT/vendor/mystify-backend/crates/mystify-core/Cargo.toml" ]]; then
   mkdir -p "$(dirname "$SOURCE_ROOT")"
   git clone --filter=blob:none --no-checkout https://github.com/egokam/Music.git "$SOURCE_ROOT"
+fi
+
+if [[ ! -f "$SOURCE_ROOT/crates/am-audio/Cargo.toml" || ! -f "$SOURCE_ROOT/vendor/rust-glass/Cargo.toml" ]]; then
   git -C "$SOURCE_ROOT" sparse-checkout init --cone
-  git -C "$SOURCE_ROOT" sparse-checkout set vendor/mystify-backend
-  git -C "$SOURCE_ROOT" fetch --depth=1 origin "$SOURCE_REV"
+  git -C "$SOURCE_ROOT" sparse-checkout set crates vendor/mystify-backend vendor/rust-glass
+  if ! git -C "$SOURCE_ROOT" cat-file -e "$SOURCE_REV^{commit}" 2>/dev/null; then
+    git -C "$SOURCE_ROOT" fetch --depth=1 origin "$SOURCE_REV"
+  fi
   git -C "$SOURCE_ROOT" checkout --detach "$SOURCE_REV"
 fi
 
