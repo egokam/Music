@@ -1,0 +1,102 @@
+name: Build and publish iOS release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-26
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Read app version
+        id: app_version
+        run: |
+          version="$(node -e 'process.stdout.write(require("./app.json").expo.version)')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "app.json expo.version must be in x.y.z format; got: $version" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Make sure the version has not been released already
+        env:
+          APP_VERSION: ${{ steps.app_version.outputs.value }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${APP_VERSION}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release $tag already exists. Update app.json to a new version first." >&2
+            exit 1
+          fi
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Set up Rust for Mystify Spotify playback
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Generate the iOS project
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods dependencies
+        run: pod install --project-directory=ios
+
+      - name: Archive and package the release IPA
+        env:
+          APP_VERSION: ${{ steps.app_version.outputs.value }}
+        run: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          if [[ -z "$workspace" ]]; then
+            echo "No iOS Xcode workspace was generated." >&2
+            exit 1
+          fi
+          scheme="$(basename "$workspace" .xcworkspace)"
+
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/Musiqapp.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            archive
+
+          app_path="$(find build/Musiqapp.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)"
+          if [[ -z "$app_path" ]]; then
+            echo "Xcode archive did not contain an iOS app." >&2
+            exit 1
+          fi
+
+          mkdir -p build/ipa/Payload
+          cp -R "$app_path" build/ipa/Payload/
+          ipa_path="$PWD/build/Music${APP_VERSION}.ipa"
+          (cd build/ipa && zip -qry "$ipa_path" Payload)
+
+      - name: Publish the GitHub release
+        env:
+          APP_VERSION: ${{ steps.app_version.outputs.value }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${APP_VERSION}" \
+            "build/Music${APP_VERSION}.ipa" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Music v${APP_VERSION}" \
+            --generate-notes

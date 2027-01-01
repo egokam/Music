@@ -1,4 +1,4 @@
-name: Build iOS IPA for Sideloadly
+name: Build iOS dev IPA
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  build-unsigned-ipa:
+  build-dev-ipa:
     runs-on: macos-26
     steps:
       - name: Check out source
@@ -18,6 +18,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Read app version
+        id: app_version
+        run: |
+          version="$(node -e 'process.stdout.write(require("./app.json").expo.version)')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "app.json expo.version must be in x.y.z format; got: $version" >&2
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install JavaScript dependencies
         run: npm ci
@@ -33,9 +43,16 @@ jobs:
       - name: Install CocoaPods dependencies
         run: pod install --project-directory=ios
 
-      - name: Archive an unsigned iPhone app
+      - name: Archive and package the dev IPA
+        env:
+          APP_VERSION: ${{ steps.app_version.outputs.value }}
         run: |
+          set -euo pipefail
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          if [[ -z "$workspace" ]]; then
+            echo "No iOS Xcode workspace was generated." >&2
+            exit 1
+          fi
           scheme="$(basename "$workspace" .xcworkspace)"
 
           xcodebuild \
@@ -51,14 +68,20 @@ jobs:
             archive
 
           app_path="$(find build/Musiqapp.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)"
+          if [[ -z "$app_path" ]]; then
+            echo "Xcode archive did not contain an iOS app." >&2
+            exit 1
+          fi
+
           mkdir -p build/ipa/Payload
           cp -R "$app_path" build/ipa/Payload/
-          (cd build/ipa && zip -qry ../Musiqapp-unsigned.ipa Payload)
+          ipa_path="$PWD/build/MusicDev${APP_VERSION}.ipa"
+          (cd build/ipa && zip -qry "$ipa_path" Payload)
 
-      - name: Upload unsigned IPA
+      - name: Upload dev IPA
         uses: actions/upload-artifact@v4
         with:
-          name: music
-          path: build/Musiqapp-unsigned.ipa
+          name: MusicDev${{ steps.app_version.outputs.value }}.ipa
+          path: build/MusicDev${{ steps.app_version.outputs.value }}.ipa
           if-no-files-found: error
           retention-days: 7
