@@ -445,7 +445,7 @@ const SpotifyShelfCard = memo(({
     <PressableCard
       style={{ width, marginRight: 13 }}
       onPress={onPress}
-      accessibilityLabel={`Open ${title} in Spotify`}
+      accessibilityLabel={`Play ${title} in Musiqapp`}
     >
       <View style={{ width, height: width, borderRadius: 20, overflow: 'hidden', backgroundColor: '#161619', borderWidth: 1, borderColor: '#28282D', justifyContent: 'center', alignItems: 'center' }}>
         {artwork && !artworkFailed ? (
@@ -460,7 +460,7 @@ const SpotifyShelfCard = memo(({
         </View>
         <Text numberOfLines={2} style={{ color: 'white', fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.45, textAlign: 'center', paddingHorizontal: 13, textShadowColor: 'rgba(0,0,0,0.9)', textShadowRadius: 8 }}>{title}</Text>
         <View style={{ position: 'absolute', bottom: 12, right: 12, width: 31, height: 31, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.58)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}>
-          <Ionicons name="open-outline" size={15} color="white" />
+          <Ionicons name="play" size={14} color="white" />
         </View>
       </View>
       <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700', marginTop: 10 }}>{title}</Text>
@@ -517,11 +517,13 @@ const SpotifyShelfError = ({
   accent,
   onRetry,
   onReconnect,
+  showReconnect = true,
 }: {
   message: string;
   accent: string;
   onRetry: () => void;
   onReconnect: () => void;
+  showReconnect?: boolean;
 }) => (
   <View style={{ minHeight: 122, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 15 }}>
     <Text style={{ color: '#A1A1A6', fontSize: 12, fontWeight: '600', textAlign: 'center' }}>{message}</Text>
@@ -529,9 +531,11 @@ const SpotifyShelfError = ({
       <TouchableOpacity onPress={onRetry} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Retry Spotify loading" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#252529' }}>
         <Text style={{ color: 'white', fontSize: 12, fontWeight: '700' }}>Retry</Text>
       </TouchableOpacity>
-      <TouchableOpacity onPress={onReconnect} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Reconnect Spotify" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: accent }}>
-        <Text style={{ color: 'white', fontSize: 12, fontWeight: '800' }}>Reconnect Spotify</Text>
-      </TouchableOpacity>
+      {showReconnect ? (
+        <TouchableOpacity onPress={onReconnect} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Reconnect Spotify" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: accent }}>
+          <Text style={{ color: 'white', fontSize: 12, fontWeight: '800' }}>Reconnect Spotify</Text>
+        </TouchableOpacity>
+      ) : null}
     </View>
   </View>
 );
@@ -1015,13 +1019,24 @@ export const HomeScreen = () => {
     }
   }, [loadSpotifyHome]);
 
-  const openSpotifyUrl = useCallback(async (url: string) => {
-    try {
-      await Linking.openURL(url);
-    } catch {
-      Alert.alert('Could not open Spotify', 'Try opening this item from Spotify again.');
-    }
-  }, []);
+  const playSpotifyContext = useCallback((item: SpotifyMadeForYouCard | SpotifyPlaylist) => {
+    const contextUri = item.id.startsWith('spotify:') ? item.id : `spotify:playlist:${item.id}`;
+    const track: Track = {
+      id: `spotify-context:${contextUri}`,
+      provider: 'spotify',
+      spotifyContextUri: contextUri,
+      title: 'title' in item ? item.title : item.name,
+      artist: 'subtitle' in item ? item.subtitle : item.owner,
+      album: '',
+      duration: '—',
+      durationSeconds: 0,
+      artwork: item.artwork,
+      shareUrl: item.url,
+      downloadUrl: null,
+      downloadAllowed: false,
+    };
+    playTrack(track, [track]);
+  }, [playTrack]);
 
   const playStation = useCallback((station: RadioStation) => {
     const track = toStationTrack(station);
@@ -1100,6 +1115,14 @@ export const HomeScreen = () => {
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
             ) : !spotifyConnected ? (
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
+            ) : spotifyHomeContent.homeError ? (
+              <SpotifyShelfError
+                message={spotifyHomeContent.homeError}
+                accent="#FA243C"
+                onRetry={() => void loadSpotifyHome()}
+                onReconnect={connectSpotify}
+                showReconnect={!/client\/request not allowed/i.test(spotifyHomeContent.homeError)}
+              />
             ) : spotifyMadeForYouCards.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
                 {spotifyMadeForYouCards.map((card) => (
@@ -1109,7 +1132,7 @@ export const HomeScreen = () => {
                     subtitle={card.subtitle}
                     artwork={card.artwork}
                     width={cardWidth}
-                    onPress={() => void openSpotifyUrl(card.url)}
+                    onPress={() => playSpotifyContext(card)}
                   />
                 ))}
               </ScrollView>
@@ -1180,6 +1203,14 @@ export const HomeScreen = () => {
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} />
             ) : !spotifyConnected ? (
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked />
+            ) : spotifyHomeContent.homeError ? (
+              <SpotifyShelfError
+                message={spotifyHomeContent.homeError}
+                accent="#FA243C"
+                onRetry={() => void loadSpotifyHome()}
+                onReconnect={connectSpotify}
+                showReconnect={!/client\/request not allowed/i.test(spotifyHomeContent.homeError)}
+              />
             ) : spotifyHomeContent.topMixes.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
                 {spotifyHomeContent.topMixes.map((mix) => (
@@ -1189,7 +1220,7 @@ export const HomeScreen = () => {
                     subtitle={mix.subtitle}
                     artwork={mix.artwork}
                     width={cardWidth}
-                    onPress={() => void openSpotifyUrl(mix.url)}
+                    onPress={() => playSpotifyContext(mix)}
                   />
                 ))}
               </ScrollView>
@@ -1210,7 +1241,13 @@ export const HomeScreen = () => {
             ) : !spotifyConnected ? (
               <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
             ) : spotifyError && spotifyHomeContent.playlists.length === 0 ? (
-              <SpotifyShelfError message={spotifyError} accent="#FA243C" onRetry={() => void loadSpotifyHome()} onReconnect={connectSpotify} />
+              <SpotifyShelfError
+                message={spotifyError}
+                accent="#FA243C"
+                onRetry={() => void loadSpotifyHome()}
+                onReconnect={connectSpotify}
+                showReconnect={!/client\/request not allowed/i.test(spotifyError)}
+              />
             ) : spotifyHomeContent.playlists.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
                 {spotifyHomeContent.playlists.map((playlist: SpotifyPlaylist) => (
@@ -1220,7 +1257,13 @@ export const HomeScreen = () => {
                     subtitle={`${playlist.owner} · ${playlist.trackCount} tracks`}
                     artwork={playlist.artwork}
                     width={cardWidth}
-                    onPress={() => void openSpotifyUrl(playlist.url)}
+                    onPress={() => playSpotifyContext({
+                      id: playlist.id,
+                      title: playlist.name,
+                      subtitle: playlist.owner,
+                      artwork: playlist.artwork,
+                      url: playlist.url,
+                    })}
                   />
                 ))}
               </ScrollView>

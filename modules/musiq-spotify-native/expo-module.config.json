@@ -1,0 +1,14 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["MusiqSpotifyPlaybackModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.musiqspotify.MusiqSpotifyPlaybackModule"],
+    "publication": {
+      "groupId": "site.egokam.musiqapp",
+      "artifactId": "musiq-spotify-native",
+      "repository": "local-maven-repo"
+    }
+  }
+}

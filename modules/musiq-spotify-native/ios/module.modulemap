@@ -1,0 +1,4 @@
+module MusiqSpotifyPlayback {
+  header "include/MusiqSpotifyPlayback.h"
+  export *
+}

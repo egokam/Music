@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'site.egokam.musiqapp'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.musiqspotify'
+  sourceSets {
+    main {
+      jniLibs.srcDir("$buildDir/generated/jniLibs")
+      assets.srcDir('../resources')
+    }
+  }
+}
+
+tasks.register('buildMusiqSpotifyRust', Exec) {
+  commandLine 'bash', file('../scripts/build-android-rust.sh').absolutePath
+}
+
+tasks.named('preBuild').configure {
+  dependsOn tasks.named('buildMusiqSpotifyRust')
+}

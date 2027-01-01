@@ -76,6 +76,7 @@ export type Track = {
   artworkFileUri?: string;
   provider?: string;
   providerId?: string;
+  spotifyContextUri?: string;
   mixId?: string;
   mixOffset?: number;
   fileExtension?: string;

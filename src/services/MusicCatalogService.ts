@@ -5,6 +5,7 @@ import { deduplicateSyncedLyrics, parseLyrics } from './LyricsParser';
 import { OfflineMusicService } from './OfflineMusicService';
 import { PlaylistStorageService } from './PlaylistStorageService';
 import { SpotifyAccountAuthService } from './SpotifyAccountAuthService';
+import { SpotifyCatalogService } from './SpotifyCatalogService';
 import {
   LyricsProviderSettingsService,
   type LyricsProviderOrderId,
@@ -1748,32 +1749,35 @@ const searchSpotifyForTrack = async (
     }
   };
   try {
-    const query = new URLSearchParams({ q: `track:${track.title} artist:${track.artist}`, type: 'track', limit: '50' });
-    const search = await fetchSpotifyJson(`https://api.spotify.com/v1/search?${query.toString()}`);
-    const trackPage = asRecord(search?.tracks);
-    const items = Array.isArray(trackPage?.items) ? trackPage.items.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
     const duration = durationSecondsForTrack(track);
-    const matches = items.filter((item) => {
-      const title = typeof item.name === 'string' ? item.name : '';
-      const artists = Array.isArray(item.artists) ? item.artists.map(asRecord).filter(Boolean).map((artist) => String(artist?.name ?? '')).join(', ') : '';
-      const itemDuration = typeof item.duration_ms === 'number' ? item.duration_ms / 1000 : undefined;
+    const spotifyId = track.provider === 'spotify' ? track.providerId?.trim() : '';
+    const searchResults = spotifyId
+      ? [track]
+      : (await SpotifyCatalogService.search(`${track.title} ${track.artist}`)).tracks;
+    const matches = searchResults.filter((item) => {
+      const title = item.title;
+      const artists = item.artist;
+      const itemDuration = item.durationSeconds;
       return trackTextMatches(title, track.title)
         && trackTextMatches(artists, track.artist)
         && (!duration || !itemDuration || Math.abs(duration - itemDuration) <= 5);
     });
     matches.sort((left, right) => {
-      const distance = (item: Record<string, unknown>) => typeof item.duration_ms === 'number' && duration
-        ? Math.abs(item.duration_ms / 1000 - duration)
+      const distance = (item: Track) => item.durationSeconds && duration
+        ? Math.abs(item.durationSeconds - duration)
         : Number.MAX_SAFE_INTEGER;
       return distance(left) - distance(right);
     });
     const candidates: Track[] = [];
     const seenTrackIds = new Set<string>();
     for (const match of matches) {
-      if (typeof match.id !== 'string' || seenTrackIds.has(match.id)) continue;
-      seenTrackIds.add(match.id);
-      const payload = await fetchSpotifyJson(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(match.id)}?format=json&market=from_token`, {
-        'App-Platform': 'WebPlayer',
+      const matchId = match.providerId?.trim();
+      if (!matchId || seenTrackIds.has(matchId)) continue;
+      seenTrackIds.add(matchId);
+      const payload = await fetchSpotifyJson(`https://spclient.wg.spotify.com/color-lyrics/v2/track/${encodeURIComponent(matchId)}?format=json&vocalRemoval=false&market=from_token`, {
+        'User-Agent': 'Spotify/1.3.14.3042',
+        'App-Platform': 'Win32',
+        'Spotify-App-Version': '1.3.14.3042',
       });
       const lyrics = asRecord(payload?.lyrics);
       const lines = Array.isArray(lyrics?.lines) ? lyrics.lines.map(asRecord).filter((line): line is Record<string, unknown> => Boolean(line)) : [];
@@ -1790,11 +1794,21 @@ const searchSpotifyForTrack = async (
         const endValue = Number(line.endTimeMs);
         if (!text || !Number.isFinite(startMs)) return [];
         const syllables = Array.isArray(line.syllables) ? line.syllables.map(asRecord).filter((item): item is Record<string, unknown> => Boolean(item)) : [];
+        const remainingCharacters = Array.from(text);
         const words: LyricWord[] = syllables.flatMap((syllable) => {
-          const word = typeof syllable.text === 'string' ? syllable.text : '';
+          const characterCount = Number(syllable.numChars);
+          const directText = typeof syllable.text === 'string' ? syllable.text : '';
+          const word = directText || (Number.isFinite(characterCount) && characterCount > 0
+            ? remainingCharacters.splice(0, Math.floor(characterCount)).join('')
+            : '');
+          if (directText) remainingCharacters.splice(0, Array.from(directText).length);
           const start = Number(syllable.startTimeMs);
+          const end = Number(syllable.endTimeMs);
           const wordDuration = Number(syllable.durationMs);
-          return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs: Number.isFinite(wordDuration) ? start + wordDuration : null }] : [];
+          const endTimeMs = Number.isFinite(end)
+            ? end
+            : Number.isFinite(wordDuration) && wordDuration > 0 ? start + wordDuration : null;
+          return word && Number.isFinite(start) ? [{ text: word, startTimeMs: start, endTimeMs }] : [];
         });
         const background = providerBackgroundVoices(line.background ?? line.secondary);
         return [{

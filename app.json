@@ -145,7 +145,8 @@
           }
         }
       ],
-      "expo-app-intents"
+      "expo-app-intents",
+      "expo-web-browser"
     ],
     "extra": {
       "eas": {

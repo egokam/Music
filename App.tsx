@@ -34,7 +34,8 @@ import { OfflineMusicService } from './src/services/OfflineMusicService';
 import { Id3SynchronizedLyricsService } from './src/services/Id3SynchronizedLyricsService';
 import { PlaylistStorageService } from './src/services/PlaylistStorageService';
 import { SpotifyCatalogService } from './src/services/SpotifyCatalogService';
-import { SpotifyPlaybackService } from './src/services/SpotifyPlaybackService';
+import { SpotifyAccountAuthService } from './src/services/SpotifyAccountAuthService';
+import { SpotifyNativePlaybackService, type SpotifyNativeTrack } from 'musiq-spotify-native';
 import type { PlaylistCoverSelection, PlaylistSummary, Track } from './src/types';
 import './styles.css';
 
@@ -217,6 +218,27 @@ const getNativePlaylistEntries = (queue: Track[], downloadedTracks: Track[]): Na
       },
     }];
   });
+};
+
+const mapNativeSpotifyTrack = (track: SpotifyNativeTrack): Track => {
+  const id = track.uri.replace(/^spotify:track:/, '');
+  const durationSeconds = Math.max(0, track.durationMs / 1_000);
+  return {
+    id: `spotify:${id}`,
+    provider: 'spotify',
+    providerId: id,
+    title: track.title,
+    artist: track.artist || 'Unknown artist',
+    album: track.album || 'Spotify',
+    durationSeconds,
+    duration: durationSeconds > 0
+      ? `${Math.floor(durationSeconds / 60)}:${String(Math.floor(durationSeconds % 60)).padStart(2, '0')}`
+      : '—',
+    artwork: track.artwork,
+    shareUrl: `https://open.spotify.com/track/${encodeURIComponent(id)}`,
+    downloadUrl: null,
+    downloadAllowed: false,
+  };
 };
 
 const getNativePlaylistLoopMode = (
@@ -417,6 +439,7 @@ function AppContent() {
   const getPlaylistTrackId = useCallback((index: number) => playlistTrackIdsRef.current[index] ?? null, []);
   const playlistTrackSourceKeysRef = useRef<string[]>([]);
   const pendingPlaylistTrackIdRef = useRef<string | null>(null);
+  const spotifyPrepareRequestRef = useRef(0);
   const rewindSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const searchGeneration = useRef(0);
   const handledFinishedTrack = useRef<string | null>(null);
@@ -994,43 +1017,108 @@ function AppContent() {
   }, [getLyricsResolutionVersion, incrementPlayCount, resolveTrackLyrics]);
 
   const playSelectedTrack = useCallback((track: Track, nextQueue: Track[]) => {
+    const requestId = ++spotifyPrepareRequestRef.current;
     const offlineTrack = downloadsRef.current.find((saved) => saved.id === track.id);
     const selectedTrack = offlineTrack ?? track;
     const queueWithSelectedTrack = nextQueue.some((item) => item.id === selectedTrack.id)
       ? nextQueue
       : [selectedTrack, ...nextQueue];
 
-    if (selectedTrack.provider === 'spotify' && selectedTrack.providerId && !selectedTrack.localUri) {
-      activateTrack(selectedTrack);
-      updatePlaybackQueue(queueWithSelectedTrack);
-      rebuildNativeQueue([selectedTrack], selectedTrack.id, false);
-      playerCurrentTimeRef.current = 0;
-      playerDurationRef.current = selectedTrack.durationSeconds ?? 0;
-      playerPlayingRef.current = true;
-      setPlayerDuration(selectedTrack.durationSeconds ?? 0);
-      setPlayerIsPlaying(true);
-      publishPlayerPlaybackStatus({
-        trackId: selectedTrack.id,
-        currentTime: 0,
-        duration: selectedTrack.durationSeconds ?? 0,
-        playing: true,
-        didJustFinish: false,
-        playbackRate: 1,
-      });
-      void SpotifyPlaybackService.playTrack(selectedTrack.providerId).catch((error) => {
-        if (activeTrackRef.current?.id !== selectedTrack.id) return;
-        playerPlayingRef.current = false;
-        setPlayerIsPlaying(false);
-        publishPlayerPlaybackStatus({
-          trackId: selectedTrack.id,
-          currentTime: playerCurrentTimeRef.current,
-          duration: playerDurationRef.current,
-          playing: false,
-          didJustFinish: false,
-          playbackRate: 1,
-        });
-        Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'Spotify could not start playback.');
-      });
+    if (selectedTrack.provider === 'spotify' && !selectedTrack.localUri) {
+      player.pause();
+      playerPlayingRef.current = false;
+      setPlayerIsPlaying(false);
+      void (async () => {
+        try {
+          const credentials = await SpotifyAccountAuthService.getPlaybackCredentials();
+          if (!credentials) throw new Error('Connect Spotify again before playing this track.');
+
+          let spotifyQueue: Track[];
+          if (selectedTrack.spotifyContextUri) {
+            const context = selectedTrack.spotifyContextUri;
+            if (context.startsWith('spotify:playlist:')) {
+              const playlistTracks = await SpotifyNativePlaybackService.loadPlaylistTracks(
+                context,
+                credentials.accessToken,
+                credentials.refreshToken,
+                credentials.accessTokenExpiresAt,
+              );
+              spotifyQueue = playlistTracks.map(mapNativeSpotifyTrack);
+            } else if (context.startsWith('spotify:album:')) {
+              const id = context.slice('spotify:album:'.length);
+              spotifyQueue = await SpotifyCatalogService.getAlbumTracks({
+                id,
+                name: selectedTrack.title,
+                artist: selectedTrack.artist,
+                artwork: selectedTrack.artwork,
+                releaseDate: '',
+                trackCount: 0,
+                url: selectedTrack.shareUrl ?? '',
+              });
+            } else if (context.startsWith('spotify:artist:')) {
+              const id = context.slice('spotify:artist:'.length);
+              spotifyQueue = await SpotifyCatalogService.getArtistTracks({
+                id,
+                name: selectedTrack.title,
+                artwork: selectedTrack.artwork,
+                url: selectedTrack.shareUrl ?? '',
+              });
+            } else {
+              throw new Error('This Spotify collection cannot be played by the local player.');
+            }
+            if (spotifyQueue.length === 0) throw new Error('Spotify did not return playable tracks for this collection.');
+          } else {
+            spotifyQueue = queueWithSelectedTrack;
+          }
+
+          const firstTrack = selectedTrack.spotifyContextUri ? spotifyQueue[0] : selectedTrack;
+          const trackId = firstTrack.providerId || firstTrack.id.replace(/^spotify:/, '');
+          if (!trackId) throw new Error('Spotify did not provide a playable track ID.');
+          const localUri = await SpotifyNativePlaybackService.prepareTrack(
+            `spotify:track:${trackId}`,
+            credentials.accessToken,
+            credentials.refreshToken,
+            credentials.accessTokenExpiresAt,
+          );
+          if (requestId !== spotifyPrepareRequestRef.current) return;
+
+          const playableTrack = { ...firstTrack, localUri };
+          const nextPlaybackQueue = selectedTrack.spotifyContextUri
+            ? spotifyQueue
+            : queueWithSelectedTrack;
+          const queueWithPlayableTrack = nextPlaybackQueue.map((queuedTrack) => (
+            queuedTrack.id === playableTrack.id ? playableTrack : queuedTrack
+          ));
+          activateTrack(playableTrack);
+          updatePlaybackQueue(queueWithPlayableTrack);
+          rebuildNativeQueue(queueWithPlayableTrack, playableTrack.id, false);
+          playerCurrentTimeRef.current = 0;
+          playerDurationRef.current = playableTrack.durationSeconds ?? 0;
+          playerPlayingRef.current = true;
+          setPlayerDuration(playableTrack.durationSeconds ?? 0);
+          setPlayerIsPlaying(true);
+          player.setActiveForLockScreen(true, {
+            title: playableTrack.title,
+            artist: playableTrack.artist,
+            albumTitle: playableTrack.album,
+            ...(playableTrack.artwork ? { artworkUrl: playableTrack.artwork } : {}),
+          }, { showNextTrack: true, showPreviousTrack: true });
+          publishPlayerPlaybackStatus({
+            trackId: playableTrack.id,
+            currentTime: 0,
+            duration: playableTrack.durationSeconds ?? 0,
+            playing: true,
+            didJustFinish: false,
+            playbackRate: 1,
+          });
+          player.play();
+        } catch (error) {
+          if (requestId !== spotifyPrepareRequestRef.current) return;
+          playerPlayingRef.current = false;
+          setPlayerIsPlaying(false);
+          Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'The Mystify audio engine could not prepare this Spotify track.');
+        }
+      })();
       return;
     }
 
@@ -1237,20 +1325,9 @@ function AppContent() {
       const queueIndex = queueRef.current.findIndex((track) => track.id === selectedTrack.id);
       if (queueIndex >= queueRef.current.length - 5) void loadMoreAudiusMixTracks(selectedTrack.mixId);
     }
-  }, [activateTrack, loadMoreAudiusMixTracks, player]);
+  }, [activateTrack, loadMoreAudiusMixTracks, player, rebuildNativeQueue, updatePlaybackQueue]);
 
   const togglePlayback = useCallback(() => {
-    if (activeTrackRef.current?.provider === 'spotify') {
-      const shouldResume = !playerPlayingRef.current;
-      playerPlayingRef.current = shouldResume;
-      setPlayerIsPlaying(shouldResume);
-      void (shouldResume ? SpotifyPlaybackService.resume() : SpotifyPlaybackService.pause()).catch((error) => {
-        playerPlayingRef.current = !shouldResume;
-        setPlayerIsPlaying(!shouldResume);
-        Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'Spotify could not change playback.');
-      });
-      return;
-    }
     if (playerPlayingRef.current) player.pause();
     else player.play();
   }, [player]);
@@ -1264,10 +1341,6 @@ function AppContent() {
   }, []);
 
   const beginFastForward = useCallback(() => {
-    if (activeTrackRef.current?.provider === 'spotify') {
-      void SpotifyPlaybackService.seek(playerCurrentTimeRef.current + 5).catch(() => undefined);
-      return;
-    }
     playerPlaybackRateRef.current = 2;
     player.setPlaybackRate(2, 'high');
   }, [player]);
@@ -1333,12 +1406,8 @@ function AppContent() {
     }
 
     if (trackFinished && repeatMode === 'one' && activeTrackRef.current) {
-      if (activeTrackRef.current.provider === 'spotify') {
-        void SpotifyPlaybackService.seek(0).then(() => SpotifyPlaybackService.resume()).catch(() => undefined);
-      } else {
-        void player.seekTo(0);
-        player.play();
-      }
+      void player.seekTo(0);
+      player.play();
       return;
     }
 
@@ -1397,68 +1466,6 @@ function AppContent() {
       advanceQueue(true);
     }
   }, [advanceQueue]);
-
-  useEffect(() => {
-    if (activeTrack?.provider !== 'spotify' || !activeTrack.providerId) return undefined;
-    let mounted = true;
-    let polling = false;
-
-    const refreshSpotifyPlayback = async () => {
-      if (polling) return;
-      polling = true;
-      try {
-        const state = await SpotifyPlaybackService.getPlaybackState();
-        if (!mounted) return;
-        const currentTrack = activeTrackRef.current;
-        if (!currentTrack || currentTrack.provider !== 'spotify') return;
-
-        if (state?.trackId && currentTrack.providerId !== state.trackId) {
-          const queuedTrack = queueRef.current.find((track) => (
-            track.provider === 'spotify' && track.providerId === state.trackId
-          ));
-          if (queuedTrack) {
-            activateTrack(queuedTrack);
-            return;
-          }
-          const changedTrack = await SpotifyCatalogService.getTrackById(state.trackId).catch(() => null);
-          if (!mounted || activeTrackRef.current?.id !== currentTrack.id || !changedTrack) return;
-          updatePlaybackQueue([changedTrack]);
-          activateTrack(changedTrack);
-          return;
-        }
-
-        const duration = state?.durationSeconds ?? currentTrack.durationSeconds ?? 0;
-        const currentTime = state?.progressSeconds ?? playerCurrentTimeRef.current;
-        const finished = Boolean(
-          state
-          && !state.isPlaying
-          && duration > 0
-          && currentTime >= duration - 1.5,
-        );
-        const status: PlayerPlaybackStatus = {
-          trackId: currentTrack.id,
-          currentTime,
-          duration,
-          playing: state?.isPlaying ?? false,
-          didJustFinish: finished,
-          playbackRate: 1,
-        };
-        publishPlayerPlaybackStatus(status);
-        handlePlayerStatus(status);
-      } catch {
-        // Keep the last remote player status if Spotify is briefly unreachable.
-      } finally {
-        polling = false;
-      }
-    };
-
-    void refreshSpotifyPlayback();
-    const interval = setInterval(() => { void refreshSpotifyPlayback(); }, 2_000);
-    return () => {
-      mounted = false;
-      clearInterval(interval);
-    };
-  }, [activeTrack?.id, activeTrack?.provider, activeTrack?.providerId, activateTrack, handlePlayerStatus, updatePlaybackQueue]);
 
   const skipNext = useCallback(() => advanceQueue(false), [advanceQueue]);
 
@@ -1522,19 +1529,6 @@ function AppContent() {
       return;
     }
 
-    if (activeTrack?.provider === 'spotify') {
-      if (playerCurrentTimeRef.current > 3) {
-        void SpotifyPlaybackService.seek(0).catch(() => undefined);
-        return;
-      }
-      const currentQueue = queueRef.current.length > 0 ? queueRef.current : tracksRef.current;
-      const currentIndex = currentQueue.findIndex((track) => track.id === activeTrack.id);
-      const previousTrack = currentIndex > 0 ? currentQueue[currentIndex - 1] : null;
-      if (previousTrack) playSelectedTrack(previousTrack, currentQueue);
-      else void SpotifyPlaybackService.previous().catch(() => undefined);
-      return;
-    }
-
     if (!pendingPlaylistTrackIdRef.current && playerCurrentTimeRef.current > 3) {
       void player.seekTo(0);
       return;
@@ -1550,18 +1544,10 @@ function AppContent() {
   }, [navigateNativeQueueToTrack, playSelectedTrack, player]);
 
   const seekTo = useCallback((seconds: number) => {
-    if (activeTrackRef.current?.provider === 'spotify') {
-      void SpotifyPlaybackService.seek(seconds).catch(() => undefined);
-      return;
-    }
     void player.seekTo(Math.max(0, seconds));
   }, [player]);
 
   const beginRewind = useCallback(() => {
-    if (activeTrackRef.current?.provider === 'spotify') {
-      void SpotifyPlaybackService.seek(Math.max(0, playerCurrentTimeRef.current - 5)).catch(() => undefined);
-      return;
-    }
     if (rewindSeekIntervalRef.current) clearInterval(rewindSeekIntervalRef.current);
     const startPosition = playerCurrentTimeRef.current;
     const startedAt = Date.now();
@@ -1593,11 +1579,6 @@ function AppContent() {
     const nextVolume = Math.max(0, Math.min(1, volume));
     playerVolumeRef.current = nextVolume;
     setPlayerVolumeState(nextVolume);
-
-    if (activeTrackRef.current?.provider === 'spotify') {
-      void SpotifyPlaybackService.setVolume(nextVolume).catch(() => undefined);
-      return;
-    }
 
     const manager = systemVolumeManager.current;
     if (manager) {
@@ -2348,7 +2329,7 @@ function AppContent() {
           <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} animated />
           <PlayerStatusBridge
             playlist={expoPlaylist}
-            enabled={activeTrack?.provider !== 'spotify'}
+            enabled={activeTrack?.provider !== 'spotify' || Boolean(activeTrack.localUri)}
             onStatus={handlePlayerStatus}
             onTrackIndexChange={handlePlaylistTrackIndexChange}
             getTrackIdForIndex={getPlaylistTrackId}

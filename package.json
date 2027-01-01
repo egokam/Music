@@ -43,7 +43,10 @@
     "expo-secure-store": "~58.0.3",
     "expo-status-bar": "~58.0.4",
     "expo-system-ui": "~58.0.7",
+    "expo-web-browser": "~58.1.0",
+    "expo-modules-core": "~58.0.30",
     "music-metadata": "^10.5.1",
+    "musiq-spotify-native": "file:modules/musiq-spotify-native",
     "nativewind": "^2.0.11",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
@@ -75,7 +78,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "eas-build-pre-install": "bash modules/musiq-spotify-native/scripts/eas-build-pre-install.sh"
   },
   "react-native-audio-api": {
     "enableFFmpeg": true

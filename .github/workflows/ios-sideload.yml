@@ -9,18 +9,9 @@ permissions:
 jobs:
   build-unsigned-ipa:
     runs-on: macos-26
-    env:
-      EXPO_PUBLIC_SPOTIFY_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_SPOTIFY_CLIENT_ID || vars.EXPO_PUBLIC_SPOTIFY_CLIENT_ID }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Verify Spotify sign-in configuration
-        run: |
-          if [ -z "$EXPO_PUBLIC_SPOTIFY_CLIENT_ID" ]; then
-            echo "::error::Add EXPO_PUBLIC_SPOTIFY_CLIENT_ID as a repository Actions secret or variable before building the IPA."
-            exit 1
-          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -30,6 +21,11 @@ jobs:
 
       - name: Install JavaScript dependencies
         run: npm ci
+
+      - name: Set up Rust for Mystify Spotify playback
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
 
       - name: Generate the iOS project
         run: npx expo prebuild --platform ios --no-install

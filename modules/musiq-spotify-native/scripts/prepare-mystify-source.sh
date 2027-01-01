@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODULE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE_ROOT="$MODULE_ROOT/rust/vendor/apple-music-rust"
+SOURCE_REV="6957a4f2743c0fed9c27ff1ee7a53b71fb7c0938"
+
+if [[ ! -f "$SOURCE_ROOT/vendor/mystify-backend/crates/mystify-core/Cargo.toml" ]]; then
+  mkdir -p "$(dirname "$SOURCE_ROOT")"
+  git clone --filter=blob:none --no-checkout https://github.com/egokam/Music.git "$SOURCE_ROOT"
+  git -C "$SOURCE_ROOT" sparse-checkout init --cone
+  git -C "$SOURCE_ROOT" sparse-checkout set vendor/mystify-backend
+  git -C "$SOURCE_ROOT" fetch --depth=1 origin "$SOURCE_REV"
+  git -C "$SOURCE_ROOT" checkout --detach "$SOURCE_REV"
+fi
+
+python3 - "$SOURCE_ROOT/vendor/mystify-backend/Cargo.toml" <<'PY'
+import pathlib
+import sys
+
+manifest = pathlib.Path(sys.argv[1])
+text = manifest.read_text()
+old = 'reqwest = { version = "0.12", features = ["json", "socks"] }'
+new = 'reqwest = { version = "0.12", default-features = false, features = ["json", "socks", "rustls-tls-webpki-roots", "cookies", "gzip"] }'
+if old in text:
+    manifest.write_text(text.replace(old, new, 1))
+elif new not in text:
+    raise SystemExit("Mystify reqwest manifest changed; update the mobile TLS compatibility patch.")
+PY

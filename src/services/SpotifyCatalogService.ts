@@ -13,6 +13,7 @@ export type SpotifyPlaylist = {
 export type SpotifyHomeContent = {
   playlists: SpotifyPlaylist[];
   playlistsError?: string;
+  homeError?: string;
   topTracks: Track[];
   madeForYouTitle: string;
   madeForYou: SpotifyMadeForYouCard[];
@@ -51,51 +52,16 @@ export type SpotifySearchResults = {
   artists: SpotifyArtistResult[];
 };
 
-type SpotifyImage = { url?: string | null };
-type SpotifyPaging<T> = { items?: T[] | null };
-type SpotifyArtistPayload = {
-  id?: string | null;
-  name?: string | null;
-  images?: SpotifyImage[] | null;
-  external_urls?: { spotify?: string | null } | null;
-};
-type SpotifyAlbumPayload = {
-  id?: string | null;
-  name?: string | null;
-  images?: SpotifyImage[] | null;
-  artists?: SpotifyArtistPayload[] | null;
-  release_date?: string | null;
-  total_tracks?: number | null;
-  external_urls?: { spotify?: string | null } | null;
-};
-type SpotifyPlaylistPayload = {
-  id?: string | null;
-  name?: string | null;
-  images?: SpotifyImage[] | null;
-  owner?: { display_name?: string | null } | null;
-  items?: { total?: number | null } | null;
-  tracks?: { total?: number | null } | null;
-  external_urls?: { spotify?: string | null } | null;
-};
-type SpotifyTrackPayload = {
-  id?: string | null;
-  name?: string | null;
-  duration_ms?: number | null;
-  artists?: SpotifyArtistPayload[] | null;
-  album?: SpotifyAlbumPayload | null;
-  external_urls?: { spotify?: string | null } | null;
-  is_local?: boolean | null;
-};
-type SpotifySearchPayload = {
-  tracks?: SpotifyPaging<SpotifyTrackPayload> | null;
-  albums?: SpotifyPaging<SpotifyAlbumPayload> | null;
-  artists?: SpotifyPaging<SpotifyArtistPayload> | null;
-};
-
-const SPOTIFY_API = 'https://api.spotify.com/v1';
 const SPOTIFY_PATHFINDER = 'https://api-partner.spotify.com/pathfinder/v2/query';
 const SPOTIFY_HOME_QUERY_HASH = 'b15801631eddd11480e2ffff75f2e7e68678c3f2fa4e9893829ee6b7dff1ff0b';
+const SPOTIFY_SEARCH_QUERY_HASH = 'dd4baf2c2759133c5422531bda654eadd8363589991778e0496abb8b9d9a40bc';
+const SPOTIFY_GET_TRACK_QUERY_HASH = 'e7b1bf4e95cb3d733d48b442f93006e9712fd504e8b88d7a82e6e3bac9306a6b';
+const SPOTIFY_GET_ALBUM_QUERY_HASH = '0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f';
+const SPOTIFY_ARTIST_OVERVIEW_QUERY_HASH = 'eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7';
+const SPOTIFY_LIBRARY_QUERY_HASH = '83c39c86ce0bd2f045ba068154ef1bf7a75483951fa1c7f1bf28a77b9540f38c';
 const HOME_PAGE_SIZE = 24;
+const MYSTIFY_DESKTOP_VERSION = '1.3.14.3042';
+const MYSTIFY_USER_AGENT = `Spotify/${MYSTIFY_DESKTOP_VERSION}`;
 
 const getSpotifyErrorDetail = async (response: Response): Promise<string> => {
   const body = await response.text().catch(() => '');
@@ -116,14 +82,17 @@ const getSpotifyErrorDetail = async (response: Response): Promise<string> => {
 const describeSpotifyError = (path: string, status: number, detail: string) => {
   const endpoint = path.split('?')[0];
   const normalized = detail.toLowerCase();
-  if (status === 403 && /user may not be registered|not on (?:the )?allowlist|not allowlisted/.test(normalized)) {
-    return 'This Spotify account is not on the app’s tester list. In Spotify Developer Dashboard, open the app → User Management and add the exact email for the account you signed in with, then tap Retry.';
+  if (status === 403 && /client\/request not allowed/.test(normalized)) {
+    return `Spotify blocked Mystify's private ${endpoint} request (Client/request not allowed). Your account signed in, but reconnecting cannot change this client restriction.`;
+  }
+  if (status === 403 && /active premium subscription|required for the owner of the app/.test(normalized)) {
+    return 'Spotify rejected this Mystify catalog request because its client access is restricted. Reconnect Spotify and try again later.';
   }
   if (status === 403 && /scope|permission|insufficient/.test(normalized)) {
-    return `Spotify denied ${endpoint} because this connection is missing permission. Tap Reconnect Spotify and approve the requested access.${detail ? ` Spotify: ${detail}` : ''}`;
+    return `Spotify denied the Mystify ${endpoint} request.${detail ? ` Spotify: ${detail}` : ' Reconnect Spotify and try again.'}`;
   }
   if (status === 403) {
-    return `Spotify denied ${endpoint} (403)${detail ? `: ${detail}` : '.'} Check this account in your app’s Developer Dashboard → User Management. If the Spotify message mentions permission or scope, reconnect and approve access.`;
+    return `Spotify denied the Mystify ${endpoint} request (403)${detail ? `: ${detail}` : '. The private desktop catalog may be restricted for this account.'}`;
   }
   if (status === 429) return 'Spotify is temporarily rate-limiting requests. Try again shortly.';
   return `Spotify returned ${status} while loading ${endpoint}${detail ? `: ${detail}` : '.'}`;
@@ -132,72 +101,6 @@ const describeSpotifyError = (path: string, status: number, detail: string) => {
 const formatDuration = (durationMs: number) => {
   const seconds = Math.max(0, Math.floor(durationMs / 1_000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-};
-
-const mapPlaylist = (playlist: SpotifyPlaylistPayload): SpotifyPlaylist | null => {
-  const id = playlist.id?.trim();
-  if (!id) return null;
-  return {
-    id,
-    name: playlist.name?.trim() || 'Spotify playlist',
-    artwork: playlist.images?.find((image) => image.url)?.url ?? '',
-    owner: playlist.owner?.display_name?.trim() || 'Spotify',
-    trackCount: playlist.items?.total ?? playlist.tracks?.total ?? 0,
-    url: playlist.external_urls?.spotify || `https://open.spotify.com/playlist/${encodeURIComponent(id)}`,
-  };
-};
-
-const mapTrack = (
-  item: SpotifyTrackPayload | null | undefined,
-  options: { dateAdded?: string | null; albumName?: string; artwork?: string } = {},
-): Track | null => {
-  const id = item?.id?.trim();
-  const title = item?.name?.trim();
-  if (!item || !id || !title || item.is_local) return null;
-
-  const durationSeconds = Math.max(0, Math.floor((item.duration_ms ?? 0) / 1_000));
-  const artist = item.artists?.map((entry) => entry.name?.trim()).filter(Boolean).join(', ') || 'Unknown artist';
-  const albumName = item.album?.name?.trim() || options.albumName || 'Spotify';
-  return {
-    id: `spotify:${id}`,
-    provider: 'spotify',
-    providerId: id,
-    title,
-    artist,
-    album: albumName,
-    durationSeconds,
-    duration: durationSeconds > 0 ? formatDuration(item.duration_ms ?? 0) : '—',
-    artwork: item.album?.images?.find((image) => image.url)?.url ?? options.artwork ?? '',
-    shareUrl: item.external_urls?.spotify || `https://open.spotify.com/track/${encodeURIComponent(id)}`,
-    dateAdded: options.dateAdded ?? undefined,
-    downloadUrl: null,
-    downloadAllowed: false,
-  };
-};
-
-const mapAlbum = (album: SpotifyAlbumPayload): SpotifyAlbumResult | null => {
-  const id = album.id?.trim();
-  if (!id) return null;
-  return {
-    id,
-    name: album.name?.trim() || 'Spotify album',
-    artist: album.artists?.map((artist) => artist.name?.trim()).filter(Boolean).join(', ') || 'Unknown artist',
-    artwork: album.images?.find((image) => image.url)?.url ?? '',
-    releaseDate: album.release_date?.trim() ?? '',
-    trackCount: album.total_tracks ?? 0,
-    url: album.external_urls?.spotify || `https://open.spotify.com/album/${encodeURIComponent(id)}`,
-  };
-};
-
-const mapArtist = (artist: SpotifyArtistPayload): SpotifyArtistResult | null => {
-  const id = artist.id?.trim();
-  if (!id) return null;
-  return {
-    id,
-    name: artist.name?.trim() || 'Spotify artist',
-    artwork: artist.images?.find((image) => image.url)?.url ?? '',
-    url: artist.external_urls?.spotify || `https://open.spotify.com/artist/${encodeURIComponent(id)}`,
-  };
 };
 
 const findImageUrl = (value: unknown, depth = 0): string => {
@@ -327,9 +230,27 @@ const parseSpotifyHomeSections = (payload: unknown): Pick<SpotifyHomeContent, 'm
   };
 };
 
-const fetchSpotify = async <T,>(path: string, signal?: AbortSignal): Promise<T> => {
-  const request = (token: string) => fetch(`${SPOTIFY_API}${path}`, {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+const fetchMystifyQuery = async <T,>(
+  operationName: string,
+  hash: string,
+  variables: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<T> => {
+  const request = (token: string) => fetch(SPOTIFY_PATHFINDER, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': MYSTIFY_USER_AGENT,
+      'App-Platform': 'Win32',
+      'Spotify-App-Version': MYSTIFY_DESKTOP_VERSION,
+    },
+    body: JSON.stringify({
+      operationName,
+      extensions: { persistedQuery: { version: 1, sha256Hash: hash } },
+      variables,
+    }),
     ...(signal ? { signal } : {}),
   });
 
@@ -343,104 +264,309 @@ const fetchSpotify = async <T,>(path: string, signal?: AbortSignal): Promise<T> 
   }
   if (!response.ok) {
     const detail = await getSpotifyErrorDetail(response);
-    throw new Error(describeSpotifyError(path, response.status, detail));
+    throw new Error(describeSpotifyError(operationName, response.status, detail));
   }
-  return await response.json() as T;
+  const payload = await response.json() as T & { errors?: { message?: unknown }[] };
+  const firstError = payload.errors?.find((error) => typeof error.message === 'string')?.message;
+  if (typeof firstError === 'string') {
+    throw new Error(`Spotify catalog request failed: ${firstError.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
+  }
+  return payload;
+};
+
+const spotifyIdFromUri = (uri: string, expectedType: string): string => {
+  const match = uri.match(new RegExp(`^spotify:${expectedType}:([^:?]+)`));
+  return match?.[1] ?? '';
+};
+
+const entityFromWrapper = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object') return null;
+  const wrapper = value as Record<string, unknown>;
+  const item = wrapper.item && typeof wrapper.item === 'object' ? wrapper.item as Record<string, unknown> : wrapper;
+  const data = item.data && typeof item.data === 'object' ? item.data as Record<string, unknown> : null;
+  return data?.__typename ? data : item;
+};
+
+const nestedItems = (value: unknown): unknown[] => {
+  if (!value || typeof value !== 'object') return [];
+  const items = (value as Record<string, unknown>).items;
+  return Array.isArray(items) ? items : [];
+};
+
+const getString = (value: unknown, key: string): string => {
+  if (!value || typeof value !== 'object') return '';
+  const result = (value as Record<string, unknown>)[key];
+  return typeof result === 'string' ? result.trim() : '';
+};
+
+const getWrappedUri = (value: unknown): string => {
+  const direct = getString(value, 'uri') || getString(value, '_uri');
+  if (direct || !value || typeof value !== 'object') return direct;
+  const item = (value as Record<string, unknown>).item;
+  return getString(item, 'uri') || getString(item, '_uri');
+};
+
+const mapMystifyTrack = (wrapper: unknown, fallback: { albumName?: string; artwork?: string } = {}): Track | null => {
+  const entity = entityFromWrapper(wrapper);
+  if (!entity) return null;
+  const uri = getString(entity, 'uri') || getString(entity, '_uri') || getWrappedUri(wrapper);
+  const id = spotifyIdFromUri(uri, 'track');
+  const title = getString(entity, 'name');
+  if (!id || !title) return null;
+
+  const artistRows = [
+    ...nestedItems(entity.artists),
+    ...nestedItems(entity.firstArtist),
+    ...nestedItems(entity.otherArtists),
+  ];
+  const artists = artistRows.map((row) => {
+    if (!row || typeof row !== 'object') return '';
+    const artist = row as Record<string, unknown>;
+    const profile = artist.profile && typeof artist.profile === 'object' ? artist.profile as Record<string, unknown> : null;
+    return getString(profile, 'name') || getString(artist, 'name');
+  }).filter(Boolean);
+  const album = entity.albumOfTrack && typeof entity.albumOfTrack === 'object'
+    ? entity.albumOfTrack as Record<string, unknown>
+    : null;
+  const duration = entity.duration && typeof entity.duration === 'object'
+    ? Number((entity.duration as Record<string, unknown>).totalMilliseconds ?? 0)
+    : entity.trackDuration && typeof entity.trackDuration === 'object'
+      ? Number((entity.trackDuration as Record<string, unknown>).totalMilliseconds ?? 0)
+      : 0;
+  const durationMs = Number.isFinite(duration) ? Math.max(0, Math.floor(duration)) : 0;
+  const albumName = getString(album, 'name') || fallback.albumName || 'Spotify';
+  const albumArt = album?.coverArt ?? entity.coverArt;
+  return {
+    id: `spotify:${id}`,
+    provider: 'spotify',
+    providerId: id,
+    title,
+    artist: artists.join(', ') || 'Unknown artist',
+    album: albumName,
+    durationSeconds: Math.floor(durationMs / 1_000),
+    duration: durationMs > 0 ? formatDuration(durationMs) : '—',
+    artwork: findImageUrl(albumArt) || fallback.artwork || '',
+    shareUrl: `https://open.spotify.com/track/${encodeURIComponent(id)}`,
+    downloadUrl: null,
+    downloadAllowed: false,
+  };
+};
+
+const mapMystifyAlbum = (wrapper: unknown): SpotifyAlbumResult | null => {
+  const entity = entityFromWrapper(wrapper);
+  if (!entity) return null;
+  const uri = getString(entity, 'uri') || getWrappedUri(wrapper);
+  const id = spotifyIdFromUri(uri, 'album');
+  if (!id) return null;
+  const artists = nestedItems(entity.artists).map((row) => {
+    if (!row || typeof row !== 'object') return '';
+    const value = row as Record<string, unknown>;
+    const profile = value.profile && typeof value.profile === 'object' ? value.profile as Record<string, unknown> : null;
+    return getString(profile, 'name') || getString(value, 'name');
+  }).filter(Boolean);
+  const dateObject = entity.date && typeof entity.date === 'object' ? entity.date as Record<string, unknown> : null;
+  const year = dateObject && typeof dateObject.year === 'number' ? String(dateObject.year) : getString(dateObject, 'year');
+  const releaseDate = getString(dateObject, 'isoString').split('T')[0]
+    || year
+    || '';
+  const tracks = entity.tracksV2 && typeof entity.tracksV2 === 'object' ? entity.tracksV2 as Record<string, unknown> : null;
+  const total = Number(tracks?.totalCount ?? entity.totalTracks ?? 0);
+  return {
+    id,
+    name: getString(entity, 'name') || 'Spotify album',
+    artist: artists.join(', ') || 'Unknown artist',
+    artwork: findImageUrl(entity.coverArt),
+    releaseDate,
+    trackCount: Number.isFinite(total) ? total : 0,
+    url: `https://open.spotify.com/album/${encodeURIComponent(id)}`,
+  };
+};
+
+const mapMystifyArtist = (wrapper: unknown): SpotifyArtistResult | null => {
+  const entity = entityFromWrapper(wrapper);
+  if (!entity) return null;
+  const uri = getString(entity, 'uri') || getWrappedUri(wrapper);
+  const id = spotifyIdFromUri(uri, 'artist');
+  if (!id) return null;
+  const profile = entity.profile && typeof entity.profile === 'object' ? entity.profile as Record<string, unknown> : null;
+  const visuals = entity.visuals && typeof entity.visuals === 'object' ? entity.visuals as Record<string, unknown> : null;
+  return {
+    id,
+    name: getString(profile, 'name') || getString(entity, 'name') || 'Spotify artist',
+    artwork: findImageUrl(visuals?.avatarImage) || findImageUrl(entity.visualIdentity),
+    url: `https://open.spotify.com/artist/${encodeURIComponent(id)}`,
+  };
+};
+
+const mapMystifyPlaylist = (wrapper: unknown): SpotifyPlaylist | null => {
+  const entity = entityFromWrapper(wrapper);
+  if (!entity) return null;
+  const uri = getWrappedUri(wrapper) || getString(entity, 'uri');
+  const id = spotifyIdFromUri(uri, 'playlist');
+  if (!id) return null;
+  const owner = entity.ownerV2 && typeof entity.ownerV2 === 'object'
+    ? (entity.ownerV2 as Record<string, unknown>).data
+    : null;
+  const images = nestedItems(entity.images);
+  const firstImage = images[0];
+  const count = Number(entity.trackCount ?? (entity.items && typeof entity.items === 'object'
+    ? (entity.items as Record<string, unknown>).totalCount
+    : undefined) ?? (entity.tracks && typeof entity.tracks === 'object'
+      ? (entity.tracks as Record<string, unknown>).totalCount
+      : undefined) ?? 0);
+  return {
+    id,
+    name: getString(entity, 'name') || 'Spotify playlist',
+    artwork: findImageUrl(firstImage) || findImageUrl(entity.images),
+    owner: getString(owner, 'name') || 'Spotify',
+    trackCount: Number.isFinite(count) ? count : 0,
+    url: `https://open.spotify.com/playlist/${encodeURIComponent(id)}`,
+  };
 };
 
 // Mirrors the PC app's Mystify Pathfinder home query to read Spotify's home shelves.
 // Spotify may change this private endpoint; top-mix cards are only available while it works.
 const fetchMystifyHomeFeed = async (): Promise<Pick<SpotifyHomeContent, 'madeForYouTitle' | 'madeForYou' | 'topMixesTitle' | 'topMixes'>> => {
-  const makeRequest = (token: string) => fetch(SPOTIFY_PATHFINDER, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      'App-Platform': 'Win32',
-      'Spotify-App-Version': '1.3.14.3042',
-    },
-    body: JSON.stringify({
-      operationName: 'home',
-      extensions: { persistedQuery: { version: 1, sha256Hash: SPOTIFY_HOME_QUERY_HASH } },
-      variables: {
-        includeHomeChapterVideoCards: false,
-        homeEndUserIntegration: 'INTEGRATION_DESKTOP',
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        sp_t: '',
-        facet: '',
-        sectionItemsLimit: 10,
-        includeEpisodeContentRatingsV2: false,
-      },
-    }),
+  const payload = await fetchMystifyQuery<unknown>('home', SPOTIFY_HOME_QUERY_HASH, {
+    includeHomeChapterVideoCards: false,
+    homeEndUserIntegration: 'INTEGRATION_DESKTOP',
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    sp_t: '',
+    facet: '',
+    sectionItemsLimit: 10,
+    includeEpisodeContentRatingsV2: false,
   });
-
-  let token = await SpotifyAccountAuthService.getAccessToken();
-  if (!token) return parseSpotifyHomeSections(null);
-  let response = await makeRequest(token);
-  if (response.status === 401) {
-    token = await SpotifyAccountAuthService.getAccessToken(true);
-    if (!token) return parseSpotifyHomeSections(null);
-    response = await makeRequest(token);
-  }
-  if (!response.ok) return parseSpotifyHomeSections(null);
-  return parseSpotifyHomeSections(await response.json());
+  return parseSpotifyHomeSections(payload);
 };
 
 export const SpotifyCatalogService = {
   async getHomeContent(): Promise<SpotifyHomeContent> {
-    const query = `?limit=${HOME_PAGE_SIZE}&offset=0`;
-    const [playlistResult, topTrackPage, personalizedHome] = await Promise.all([
-      fetchSpotify<SpotifyPaging<SpotifyPlaylistPayload>>(`/me/playlists${query}`)
-        .then((page) => ({ page, error: '' }))
+    const [playlistResult, homeResult] = await Promise.all([
+      fetchMystifyQuery<unknown>('libraryV3', SPOTIFY_LIBRARY_QUERY_HASH, {
+        filters: null,
+        order: null,
+        textFilter: null,
+        features: ['LIKED_SONGS', 'YOUR_EPISODES_V2', 'PRERELEASES', 'PRERELEASES_V2', 'EVENTS'],
+        limit: HOME_PAGE_SIZE,
+        offset: 0,
+        flatten: false,
+        expandedFolders: null,
+        folderUri: null,
+        includeFoldersWhenFlattening: true,
+      })
+        .then((payload) => ({ payload, error: '' }))
         .catch((error: unknown) => ({
-          page: null,
+          payload: null,
           error: error instanceof Error ? error.message : 'Spotify playlists could not be loaded.',
         })),
-      fetchSpotify<SpotifyPaging<SpotifyTrackPayload>>('/me/top/tracks?limit=20&time_range=medium_term').catch(() => ({ items: [] })),
-      fetchMystifyHomeFeed().catch(() => ({ ...parseSpotifyHomeSections(null) })),
+      fetchMystifyHomeFeed()
+        .then((content) => ({ content, error: '' }))
+        .catch((error: unknown) => ({
+          content: parseSpotifyHomeSections(null),
+          error: error instanceof Error ? error.message : 'Spotify recommendations could not be loaded.',
+        })),
     ]);
 
+    const libraryRoot = playlistResult.payload && typeof playlistResult.payload === 'object'
+      ? (playlistResult.payload as Record<string, unknown>).data
+      : null;
+    const me = libraryRoot && typeof libraryRoot === 'object' ? (libraryRoot as Record<string, unknown>).me : null;
+    const library = me && typeof me === 'object' ? (me as Record<string, unknown>).libraryV3 : null;
+    const rawLibraryItems = library && typeof library === 'object' ? (library as Record<string, unknown>).items : null;
+    const libraryItems = Array.isArray(rawLibraryItems) ? rawLibraryItems : [];
+    const playlists = libraryItems
+      .map((entry) => mapMystifyPlaylist(entry))
+      .filter((entry): entry is SpotifyPlaylist => entry !== null);
+
     return {
-      playlists: (playlistResult.page?.items ?? []).map(mapPlaylist).filter((item): item is SpotifyPlaylist => item !== null),
+      playlists,
       playlistsError: playlistResult.error,
-      topTracks: (topTrackPage.items ?? []).map((track) => mapTrack(track)).filter((item): item is Track => item !== null),
-      ...personalizedHome,
+      homeError: homeResult.error,
+      topTracks: [],
+      ...homeResult.content,
     };
   },
 
   async search(query: string, signal?: AbortSignal): Promise<SpotifySearchResults> {
     const trimmed = query.trim();
     if (!trimmed) return { tracks: [], albums: [], artists: [] };
-    const params = new URLSearchParams({ q: trimmed, type: 'track,album,artist', limit: '8' });
-    const data = await fetchSpotify<SpotifySearchPayload>(`/search?${params.toString()}`, signal);
+    const data = await fetchMystifyQuery<unknown>('searchDesktop', SPOTIFY_SEARCH_QUERY_HASH, {
+      searchTerm: trimmed,
+      offset: 0,
+      limit: 30,
+      numberOfTopResults: 5,
+      includeAudiobooks: true,
+      includeArtistHasConcertsField: false,
+      includePreReleases: true,
+      includeAlbumPreReleases: false,
+      includeAuthors: true,
+      includeEpisodeContentRatingsV2: false,
+      isPrefix: null,
+      sectionFilters: ['GENERIC'],
+      clientFeatures: [],
+    }, signal);
+    const root = data && typeof data === 'object' ? (data as Record<string, unknown>).data : null;
+    const search = root && typeof root === 'object' ? (root as Record<string, unknown>).searchV2 : null;
+    const searchData = search && typeof search === 'object' ? search as Record<string, unknown> : {};
+    const tracksV2 = searchData.tracksV2 && typeof searchData.tracksV2 === 'object'
+      ? searchData.tracksV2 as Record<string, unknown>
+      : null;
+    const albumsV2 = searchData.albumsV2 && typeof searchData.albumsV2 === 'object'
+      ? searchData.albumsV2 as Record<string, unknown>
+      : null;
     return {
-      tracks: (data.tracks?.items ?? []).map((track) => mapTrack(track)).filter((track): track is Track => track !== null),
-      albums: (data.albums?.items ?? []).map(mapAlbum).filter((album): album is SpotifyAlbumResult => album !== null),
-      artists: (data.artists?.items ?? []).map(mapArtist).filter((artist): artist is SpotifyArtistResult => artist !== null),
+      tracks: nestedItems(tracksV2).map((track) => mapMystifyTrack(track)).filter((track): track is Track => track !== null),
+      albums: nestedItems(albumsV2).map(mapMystifyAlbum).filter((album): album is SpotifyAlbumResult => album !== null),
+      artists: nestedItems(searchData.artists).map(mapMystifyArtist).filter((artist): artist is SpotifyArtistResult => artist !== null),
     };
   },
 
   async getTrackById(trackId: string): Promise<Track | null> {
-    const payload = await fetchSpotify<SpotifyTrackPayload>(`/tracks/${encodeURIComponent(trackId)}`);
-    return mapTrack(payload);
+    const payload = await fetchMystifyQuery<unknown>('getTrack', SPOTIFY_GET_TRACK_QUERY_HASH, {
+      uri: `spotify:track:${trackId}`,
+    });
+    const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).data : null;
+    const track = data && typeof data === 'object' ? (data as Record<string, unknown>).trackUnion : null;
+    return mapMystifyTrack(track);
   },
 
   async getAlbumTracks(album: SpotifyAlbumResult): Promise<Track[]> {
-    const params = new URLSearchParams({ limit: '50' });
-    const page = await fetchSpotify<SpotifyPaging<SpotifyTrackPayload>>(`/albums/${encodeURIComponent(album.id)}/tracks?${params.toString()}`);
-    return (page.items ?? []).map((track) => mapTrack(track, { albumName: album.name, artwork: album.artwork })).filter((track): track is Track => track !== null);
+    const payload = await fetchMystifyQuery<unknown>('getAlbum', SPOTIFY_GET_ALBUM_QUERY_HASH, {
+      uri: `spotify:album:${album.id}`,
+      locale: '',
+      offset: 0,
+      limit: 50,
+    });
+    const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).data : null;
+    const albumUnion = data && typeof data === 'object' ? (data as Record<string, unknown>).albumUnion : null;
+    const tracksV2 = albumUnion && typeof albumUnion === 'object'
+      ? (albumUnion as Record<string, unknown>).tracksV2
+      : null;
+    return nestedItems(tracksV2).map((entry) => {
+      if (!entry || typeof entry !== 'object') return null;
+      const track = (entry as Record<string, unknown>).track ?? entry;
+      return mapMystifyTrack(track, { albumName: album.name, artwork: album.artwork });
+    }).filter((track): track is Track => track !== null);
   },
 
   async getArtistTracks(artist: SpotifyArtistResult): Promise<Track[]> {
-    // Spotify removed the artist top-tracks endpoint. A scoped catalog search
-    // keeps artist results on the supported Web API surface.
-    const params = new URLSearchParams({
-      q: `artist:"${artist.name.replace(/["\\]/g, ' ').trim()}"`,
-      type: 'track',
-      limit: '50',
+    const payload = await fetchMystifyQuery<unknown>('queryArtistOverview', SPOTIFY_ARTIST_OVERVIEW_QUERY_HASH, {
+      uri: `spotify:artist:${artist.id}`,
+      locale: '',
+      preReleaseV2: false,
+      includeMusicVideoPreviews: false,
     });
-    const page = await fetchSpotify<SpotifySearchPayload>(`/search?${params.toString()}`);
-    return (page.tracks?.items ?? []).map((track) => mapTrack(track)).filter((track): track is Track => track !== null);
+    const data = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).data : null;
+    const artistUnion = data && typeof data === 'object' ? (data as Record<string, unknown>).artistUnion : null;
+    const discography = artistUnion && typeof artistUnion === 'object'
+      ? (artistUnion as Record<string, unknown>).discography
+      : null;
+    const topTracks = discography && typeof discography === 'object'
+      ? (discography as Record<string, unknown>).topTracks
+      : null;
+    return nestedItems(topTracks).map((entry) => {
+      if (!entry || typeof entry !== 'object') return null;
+      return mapMystifyTrack((entry as Record<string, unknown>).track ?? entry);
+    }).filter((track): track is Track => track !== null);
   },
 };
