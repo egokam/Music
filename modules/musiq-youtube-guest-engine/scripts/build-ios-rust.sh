@@ -20,12 +20,22 @@ case "$PLATFORM_NAME:$CURRENT_ARCH" in
   *) echo "Unsupported Rust iOS target: $PLATFORM_NAME/$CURRENT_ARCH" >&2; exit 1 ;;
 esac
 
+OUTPUT_DIR="$MODULE_ROOT/ios/build/$PLATFORM_NAME-$CURRENT_ARCH"
+OUTPUT_LIBRARY="$OUTPUT_DIR/libsonora_yt_mobile_bridge.a"
+if [[ "${MUSIQ_YT_RUST_PREBUILT:-0}" == "1" ]]; then
+  if [[ ! -s "$OUTPUT_LIBRARY" ]]; then
+    echo "Prebuilt YouTube Music Rust library is missing: $OUTPUT_LIBRARY" >&2
+    exit 1
+  fi
+  echo "Using prebuilt YouTube Music Rust library: $OUTPUT_LIBRARY"
+  exit 0
+fi
+
 rustup toolchain install 1.100.0 --profile minimal >/dev/null
 rustup target add "$TARGET" --toolchain 1.100.0 >/dev/null
 cd "$RUST_ROOT"
 cargo +1.100.0 build --locked --release --target "$TARGET" -p sonora-yt-mobile-bridge
 
-OUTPUT_DIR="$MODULE_ROOT/ios/build/$PLATFORM_NAME-$CURRENT_ARCH"
 mkdir -p "$OUTPUT_DIR"
 cp "$RUST_ROOT/target/$TARGET/release/libsonora_yt_mobile_bridge.a" \
-  "$OUTPUT_DIR/libsonora_yt_mobile_bridge.a"
+  "$OUTPUT_LIBRARY"

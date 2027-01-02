@@ -35,6 +35,7 @@ jobs:
       - name: Set up Rust for YouTube Music playback
         uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.0
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
 
       - name: Generate the iOS project
@@ -43,9 +44,13 @@ jobs:
       - name: Install CocoaPods dependencies
         run: pod install --project-directory=ios
 
+      - name: Build YouTube Music Rust engine for iOS
+        run: bash modules/musiq-youtube-guest-engine/scripts/build-ios-rust.sh iphoneos arm64
+
       - name: Archive and package the dev IPA
         env:
           APP_VERSION: ${{ steps.app_version.outputs.value }}
+          MUSIQ_YT_RUST_PREBUILT: '1'
         run: |
           set -euo pipefail
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
@@ -62,6 +67,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/Musiqapp.xcarchive" \
+            -resultBundlePath "$PWD/build/MusicDev${APP_VERSION}.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY='' \
@@ -77,6 +83,15 @@ jobs:
           cp -R "$app_path" build/ipa/Payload/
           ipa_path="$PWD/build/MusicDev${APP_VERSION}.ipa"
           (cd build/ipa && zip -qry "$ipa_path" Payload)
+
+      - name: Upload Xcode result bundle on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicDev${{ steps.app_version.outputs.value }}-xcode-result
+          path: build/MusicDev${{ steps.app_version.outputs.value }}.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload dev IPA
         uses: actions/upload-artifact@v4
