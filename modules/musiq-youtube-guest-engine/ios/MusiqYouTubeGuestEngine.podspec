@@ -29,6 +29,7 @@ Pod::Spec.new do |s|
   s.script_phase = {
     :name => 'Build YouTube guest Rust engine',
     :execution_position => :before_compile,
-    :script => 'bash "${PODS_TARGET_SRCROOT}/../scripts/build-ios-rust.sh" "${PLATFORM_NAME}" "${CURRENT_ARCH}"'
+    :script => 'bash "${PODS_TARGET_SRCROOT}/../scripts/build-ios-rust.sh" "${PLATFORM_NAME}" "${CURRENT_ARCH}"',
+    :output_files => ['${PODS_TARGET_SRCROOT}/build/${PLATFORM_NAME}-${CURRENT_ARCH}/libsonora_yt_mobile_bridge.a']
   }
 end

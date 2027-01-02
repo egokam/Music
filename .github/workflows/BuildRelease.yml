@@ -48,6 +48,9 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
 
+      - name: Build YouTube guest Rust engine
+        run: bash modules/musiq-youtube-guest-engine/scripts/build-ios-rust.sh iphoneos arm64
+
       - name: Generate the iOS project
         run: npx expo prebuild --platform ios --no-install
 
@@ -57,6 +60,7 @@ jobs:
       - name: Archive and package the release IPA
         env:
           APP_VERSION: ${{ steps.app_version.outputs.value }}
+          MUSIQ_YT_RUST_PREBUILT: 1
         run: |
           set -euo pipefail
           workspace="$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)"
