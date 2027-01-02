@@ -20,6 +20,11 @@ case "$PLATFORM_NAME:$CURRENT_ARCH" in
   *) echo "Unsupported Rust iOS target: $PLATFORM_NAME/$CURRENT_ARCH" >&2; exit 1 ;;
 esac
 
+# Keep Rust/QuickJS object files on the same deployment floor as the iOS pod.
+# Without this, rustc defaults to iOS 10.0 and the final app link can fail on
+# newer Darwin stack-check symbols even though the app itself targets iOS 16.
+export IPHONEOS_DEPLOYMENT_TARGET=16.0
+
 OUTPUT_DIR="$MODULE_ROOT/ios/build/$PLATFORM_NAME-$CURRENT_ARCH"
 OUTPUT_LIBRARY="$OUTPUT_DIR/libsonora_yt_mobile_bridge.a"
 if [[ "${MUSIQ_YT_RUST_PREBUILT:-0}" == "1" ]]; then
