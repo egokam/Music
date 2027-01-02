@@ -6,6 +6,12 @@ RUST_ROOT="$MODULE_ROOT/rust"
 PLATFORM_NAME="${1:-iphoneos}"
 CURRENT_ARCH="${2:-arm64}"
 
+# Xcode can pass undefined_arch to a pod script phase during an archive.
+# Device archives are arm64 and the standalone workflow prebuilds that slice.
+if [[ "$PLATFORM_NAME" == "iphoneos" && "$CURRENT_ARCH" == "undefined_arch" ]]; then
+  CURRENT_ARCH="arm64"
+fi
+
 if ! command -v rustup >/dev/null 2>&1; then
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
 fi

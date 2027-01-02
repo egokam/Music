@@ -10,20 +10,20 @@ Pod::Spec.new do |s|
   s.platform = :ios, '16.0'
   s.swift_version = '5.9'
   s.static_framework = true
-  s.source_files = 'ios/**/*.{h,swift}'
-  s.public_header_files = 'ios/include/MusiqYouTubeGuestEngine.h'
-  s.preserve_paths = 'scripts/build-ios-rust.sh', 'rust/**/*'
+  s.source_files = '*.swift', 'include/*.h'
+  s.public_header_files = 'include/MusiqYouTubeGuestEngine.h'
   s.dependency 'ExpoModulesCore'
   s.frameworks = 'AVFoundation', 'AudioToolbox', 'CoreAudio', 'MediaPlayer', 'Security', 'SystemConfiguration'
   s.libraries = 'c++'
   s.pod_target_xcconfig = {
-    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/ios/include/MusiqYouTubeGuestEngine-Bridging-Header.h',
-    'LIBRARY_SEARCH_PATHS' => '$(PODS_TARGET_SRCROOT)/ios/build/$(PLATFORM_NAME)-$(CURRENT_ARCH)',
+    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/include/MusiqYouTubeGuestEngine-Bridging-Header.h',
+    'LIBRARY_SEARCH_PATHS[sdk=iphoneos*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphoneos-arm64',
+    'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphonesimulator-$(CURRENT_ARCH)',
     'OTHER_LDFLAGS' => '$(inherited) -lsonora_yt_mobile_bridge'
   }
   s.script_phase = {
     :name => 'Build YouTube guest Rust engine',
     :execution_position => :before_compile,
-    :script => 'bash "${PODS_TARGET_SRCROOT}/scripts/build-ios-rust.sh" "${PLATFORM_NAME}" "${CURRENT_ARCH}"'
+    :script => 'bash "${PODS_TARGET_SRCROOT}/../scripts/build-ios-rust.sh" "${PLATFORM_NAME}" "${CURRENT_ARCH}"'
   }
 end
