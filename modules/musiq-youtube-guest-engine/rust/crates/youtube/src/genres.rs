@@ -27,7 +27,6 @@ const PAGES: usize = 8;
 const CATEGORIES: &str = "FEmusic_moods_and_genres";
 const CATEGORY: &str = "FEmusic_moods_and_genres_category";
 const THUMB: u32 = 120;
-const ARTIST_PAGE: &str = "MUSIC_PAGE_TYPE_ARTIST";
 const SEPARATOR: &str = " • ";
 
 /// The home feed. YouTube hands it out a few shelves at a time behind a continuation, and
@@ -202,6 +201,25 @@ pub(crate) async fn genre(api: &YtMusic, params: &str) -> Result<GenreDetail> {
     })
 }
 
+/// Reads the same country-selected chart shelves exposed by YouTube Music's Explore page.
+pub(crate) async fn charts(api: &YtMusic, country: &str) -> Result<Vec<GenreSection>> {
+    let answer = api
+        .execute(
+            "browse",
+            Client::Music,
+            json!({
+                "browseId": "FEmusic_charts",
+                "formData": {"selectedValues": [country]},
+            }),
+        )
+        .await?;
+
+    Ok(parse::find_renderers(&answer, "musicCarouselShelfRenderer")
+        .into_iter()
+        .filter_map(section)
+        .collect())
+}
+
 fn section(shelf: &Value) -> Option<GenreSection> {
     let title = shelf_title(shelf).unwrap_or_default();
     let items = items(shelf);
@@ -371,18 +389,38 @@ fn counted(part: &str) -> bool {
 }
 
 fn artist(node: &Value) -> Option<SavedArtist> {
-    let renderer = node.at(&["musicTwoRowItemRenderer"])?;
-    if page_type(renderer) != Some(ARTIST_PAGE) {
-        return None;
-    }
-    let id = renderer.str_at(&["navigationEndpoint", "browseEndpoint", "browseId"])?;
+    let renderer = node
+        .at(&["musicTwoRowItemRenderer"])
+        .or_else(|| node.at(&["musicResponsiveListItemRenderer"]))?;
+    let id = renderer
+        .str_at(&["navigationEndpoint", "browseEndpoint", "browseId"])
+        .or_else(|| {
+            renderer.str_at(&[
+                "flexColumns",
+                "0",
+                "musicResponsiveListItemFlexColumnRenderer",
+                "text",
+                "runs",
+                "0",
+                "navigationEndpoint",
+                "browseEndpoint",
+                "browseId",
+            ])
+        })?;
     if !id.starts_with("UC") {
         return None;
     }
 
     Some(SavedArtist {
         id: ItemId::provider(id),
-        name: renderer.run_text(&["title"])?,
+        name: renderer.run_text(&["title"]).or_else(|| {
+            renderer.run_text(&[
+                "flexColumns",
+                "0",
+                "musicResponsiveListItemFlexColumnRenderer",
+                "text",
+            ])
+        })?,
         cover: wire::cover(&parse::thumbnails(renderer)),
         added_at: None,
     })

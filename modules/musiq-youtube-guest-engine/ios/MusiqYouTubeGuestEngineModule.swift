@@ -20,6 +20,12 @@ public final class MusiqYouTubeGuestEngineModule: Module {
       }
     }
 
+    AsyncFunction("catalog") { (request: String) throws -> String in
+      try self.withHandle { handle in
+        self.consume(request.withCString { musiq_yt_guest_engine_catalog(handle, $0) })
+      }
+    }
+
     AsyncFunction("load") { (trackId: String, atMillis: Double) throws -> String in
       try self.withHandle { handle in
         self.consume(trackId.withCString { musiq_yt_guest_engine_load(handle, $0, UInt64(max(0, atMillis))) })

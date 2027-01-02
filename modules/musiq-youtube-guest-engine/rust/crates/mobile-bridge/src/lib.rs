@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
-use music::{MusicApi, PlaybackEvent, Player, Track, TrackId};
+use music::{
+    Album, GenreItem, GenreSection, HomeFeed, MediaKind, MusicApi, PlaybackEvent, Player,
+    Playlist, SavedArtist, Track, TrackId,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sonora_yt_guest_engine::{GuestEngine, TokenSource, default_playback_config, start_token_bridge};
@@ -162,6 +165,159 @@ fn map_track(track: Track, api: &dyn MusicApi) -> Value {
     })
 }
 
+fn map_album(album: &Album, api: &dyn MusicApi) -> Value {
+    let id = album.id.as_str();
+    json!({
+        "id": format!("youtube-music:album:{id}"),
+        "kind": "album",
+        "title": album.name,
+        "subtitle": album.artists,
+        "artwork": album.cover,
+        "trackCount": (album.track_count > 0).then_some(album.track_count),
+        "browseId": id,
+        "shareUrl": api.share_url(MediaKind::Album, id),
+    })
+}
+
+fn map_artist(artist: &SavedArtist, api: &dyn MusicApi) -> Value {
+    let id = artist.id.as_str();
+    json!({
+        "id": format!("youtube-music:artist:{id}"),
+        "kind": "artist",
+        "title": artist.name,
+        "subtitle": artist.name,
+        "artwork": artist.cover,
+        "browseId": id,
+        "shareUrl": api.share_url(MediaKind::Artist, id),
+    })
+}
+
+fn map_playlist(playlist: &Playlist, api: &dyn MusicApi) -> Value {
+    let id = playlist.id.as_str();
+    json!({
+        "id": format!("youtube-music:playlist:{id}"),
+        "kind": "playlist",
+        "title": playlist.name,
+        "subtitle": playlist.owner,
+        "artwork": playlist.cover,
+        "trackCount": (playlist.track_count > 0).then_some(playlist.track_count),
+        "owner": playlist.owner,
+        "playlistId": id,
+        "shareUrl": api.share_url(MediaKind::Playlist, id),
+    })
+}
+
+fn map_genre_item(item: &GenreItem, api: &dyn MusicApi) -> Option<Value> {
+    match item {
+        GenreItem::Track(track) => Some(map_track(track.clone(), api)),
+        GenreItem::Album(album) => Some(map_album(album, api)),
+        GenreItem::Artist(artist) => Some(map_artist(artist, api)),
+        GenreItem::Playlist(playlist) => Some(map_playlist(playlist, api)),
+        GenreItem::Genre(_) => None,
+    }
+}
+
+fn map_section(section: &GenreSection, api: &dyn MusicApi) -> Value {
+    let items = section.items.iter().filter_map(|item| map_genre_item(item, api)).collect::<Vec<_>>();
+    json!({"title": section.title, "items": items})
+}
+
+fn map_home(home: HomeFeed, api: &dyn MusicApi) -> Value {
+    let mut sections = Vec::new();
+    let listen_again = home.listen_again.iter().filter_map(|item| map_genre_item(item, api)).collect::<Vec<_>>();
+    if !listen_again.is_empty() {
+        sections.push(json!({"title": "Listen again", "items": listen_again}));
+    }
+    if let Some(quick_picks) = home.quick_picks {
+        let items = quick_picks.into_iter().map(|track| map_track(track, api)).collect::<Vec<_>>();
+        if !items.is_empty() {
+            sections.push(json!({"title": "Quick picks", "items": items}));
+        }
+    }
+    sections.extend(home.sections.iter().map(|section| map_section(section, api)));
+    json!({"sections": sections})
+}
+
+fn catalog_request(engine: &EngineBridge, request: Value) -> Result<Value> {
+    let operation = request.get("operation").and_then(Value::as_str)
+        .context("catalog request is missing an operation")?;
+    let api = engine.engine.api();
+    match operation {
+        "search" => {
+            let query = request.get("query").and_then(Value::as_str).unwrap_or_default().trim();
+            anyhow::ensure!(!query.is_empty(), "search query is empty");
+            let (tracks, albums, artists, playlists) = engine.runtime.block_on(async {
+                tokio::join!(
+                    api.search(query),
+                    api.search_albums(query),
+                    api.search_artists(query),
+                    api.search_playlists(query),
+                )
+            });
+            let mut issues = Vec::new();
+            let tracks = match tracks {
+                Ok(items) => items.into_iter().map(|item| map_track(item, api.as_ref())).collect::<Vec<_>>(),
+                Err(error) => { issues.push(format!("YouTube Music songs search failed: {error:#}")); Vec::new() }
+            };
+            let albums = match albums {
+                Ok(items) => items.iter().map(|item| map_album(item, api.as_ref())).collect::<Vec<_>>(),
+                Err(error) => { issues.push(format!("YouTube Music albums search failed: {error:#}")); Vec::new() }
+            };
+            let artists = match artists {
+                Ok(items) => items.iter().map(|item| map_artist(item, api.as_ref())).collect::<Vec<_>>(),
+                Err(error) => { issues.push(format!("YouTube Music artists search failed: {error:#}")); Vec::new() }
+            };
+            let playlists = match playlists {
+                Ok(items) => items.iter().map(|item| map_playlist(item, api.as_ref())).collect::<Vec<_>>(),
+                Err(error) => { issues.push(format!("YouTube Music playlists search failed: {error:#}")); Vec::new() }
+            };
+            anyhow::ensure!(issues.len() < 4, "{}", issues.join("; "));
+            Ok(json!({"tracks": tracks, "albums": albums, "artists": artists, "playlists": playlists, "issues": issues}))
+        }
+        "song" => {
+            let id = request.get("id").and_then(Value::as_str).context("song request is missing an id")?;
+            let track = engine.runtime.block_on(api.track(id))?;
+            Ok(map_track(track, api.as_ref()))
+        }
+        "albumTracks" => {
+            let id = request.get("id").and_then(Value::as_str).context("album request is missing an id")?;
+            let tracks = engine.runtime.block_on(api.album_tracks(id))?;
+            Ok(Value::Array(tracks.into_iter().map(|track| map_track(track, api.as_ref())).collect()))
+        }
+        "artistTracks" => {
+            let id = request.get("id").and_then(Value::as_str).context("artist request is missing an id")?;
+            let tracks = engine.runtime.block_on(api.artist_tracks(id))?;
+            Ok(Value::Array(tracks.into_iter().map(|track| map_track(track, api.as_ref())).collect()))
+        }
+        "playlist" => {
+            let id = request.get("id").and_then(Value::as_str).context("playlist request is missing an id")?;
+            let limit = request.get("limit").and_then(Value::as_u64).unwrap_or(100).min(500) as usize;
+            let mut playlist = engine.runtime.block_on(api.playlist(id))?;
+            playlist.tracks.truncate(limit);
+            Ok(json!({
+                "playlist": map_playlist(&playlist.playlist, api.as_ref()),
+                "tracks": playlist.tracks.into_iter().map(|track| map_track(track, api.as_ref())).collect::<Vec<_>>(),
+            }))
+        }
+        "home" | "recommendations" => {
+            let home = engine.runtime.block_on(api.home())?;
+            Ok(map_home(home, api.as_ref()))
+        }
+        "charts" => {
+            let country = request.get("country").and_then(Value::as_str).unwrap_or("US");
+            anyhow::ensure!(
+                country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_uppercase()),
+                "country must be an uppercase two-letter code"
+            );
+            let sections = engine.runtime.block_on(api.charts(country))?;
+            Ok(json!({
+                "sections": sections.iter().map(|section| map_section(section, api.as_ref())).collect::<Vec<_>>(),
+            }))
+        }
+        other => anyhow::bail!("unknown catalog operation: {other}"),
+    }
+}
+
 fn create_engine(data_dir: &str, cache_dir: &str) -> Result<Box<EngineBridge>> {
     let data = PathBuf::from(data_dir);
     anyhow::ensure!(data.is_absolute(), "app data directory must be absolute");
@@ -258,6 +414,16 @@ pub unsafe extern "C" fn musiq_yt_guest_engine_search(handle: u64, query: *const
         let tracks = engine.runtime.block_on(engine.engine.search(&query))?;
         let api = engine.engine.api();
         Ok(tracks.into_iter().map(|track| map_track(track, api.as_ref())).collect::<Vec<_>>())
+    })())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn musiq_yt_guest_engine_catalog(handle: u64, request: *const c_char) -> *mut c_char {
+    result_json((|| {
+        let engine = engine_ref(handle)?;
+        let request = unsafe { read_c_string(request)? };
+        let request = serde_json::from_str(&request).context("catalog request is not valid JSON")?;
+        catalog_request(engine, request)
     })())
 }
 
@@ -471,6 +637,20 @@ mod android_jni {
         let response = from_java(&mut env, &query).map_or_else(
             |error| json!({"ok": false, "error": error.to_string()}).to_string(),
             |query| take_c_string(unsafe { musiq_yt_guest_engine_search(handle as u64, CString::new(query).unwrap_or_default().as_ptr()) }),
+        );
+        to_java(&mut env, response)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_expo_modules_musiqyoutube_MusiqYouTubeGuestEngineModule_nativeCatalog(
+        mut env: JNIEnv<'_>, _this: JObject<'_>, handle: jlong, request: JString<'_>,
+    ) -> jstring {
+        let response = from_java(&mut env, &request).map_or_else(
+            |error| json!({"ok": false, "error": error.to_string()}).to_string(),
+            |request| {
+                let request = CString::new(request).unwrap_or_default();
+                take_c_string(unsafe { musiq_yt_guest_engine_catalog(handle as u64, request.as_ptr()) })
+            },
         );
         to_java(&mut env, response)
     }

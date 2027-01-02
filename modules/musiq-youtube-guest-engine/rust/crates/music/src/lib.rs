@@ -596,6 +596,11 @@ pub trait MusicApi: Send + Sync {
         Ok(HomeFeed::default())
     }
 
+    /// The provider's public charts for a two-letter country code.
+    async fn charts(&self, _country: &str) -> Result<Vec<GenreSection>> {
+        anyhow::bail!("country charts are not supported by this provider")
+    }
+
     /// The home feed as it fills, so a page draws its first shelves before its last have
     /// arrived. Defaults to `home` delivered at once, so a provider that has the feed in one go
     /// writes nothing.

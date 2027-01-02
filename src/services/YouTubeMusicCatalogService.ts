@@ -45,10 +45,12 @@ export type YouTubeMusicSearchResults = {
 
 type JsonRecord = Record<string, unknown>;
 
-const API_BASE_URL = (process.env.EXPO_PUBLIC_YTMUSIC_API_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const API_BASE_URL = (process.env.EXPO_PUBLIC_YTMUSIC_API_URL ?? '').trim().replace(/\/+$/, '');
 const REQUEST_TIMEOUT_MS = 20_000;
 const CACHE_TTL_MS = 120_000;
 const responseCache = new Map<string, { expiresAt: number; value: unknown }>();
+let nativeHomeSectionsCache: { expiresAt: number; value: Promise<YouTubeMusicSection[]> } | null = null;
+const shouldUseNativeCatalog = () => YouTubeGuestEngine.available && !API_BASE_URL;
 
 const asRecord = (value: unknown): JsonRecord | null => (
   value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : null
@@ -78,6 +80,9 @@ const mergeAbortSignal = (externalSignal?: AbortSignal) => {
 };
 
 const requestJson = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
+  if (!API_BASE_URL) {
+    throw new Error('The YouTube Music catalog needs the native engine or an explicitly configured catalog server. Rebuild the app with the native engine enabled.');
+  }
   const url = `${API_BASE_URL}${path}`;
   const cacheKey = path;
   if (!signal) {
@@ -210,19 +215,54 @@ const mapSections = (value: unknown): YouTubeMusicSection[] => {
   });
 };
 
+const getNativeHomeSections = () => {
+  if (nativeHomeSectionsCache && nativeHomeSectionsCache.expiresAt > Date.now()) {
+    return nativeHomeSectionsCache.value;
+  }
+  const value = YouTubeGuestEngine.catalog('home').then(mapSections).catch((error: unknown) => {
+    nativeHomeSectionsCache = null;
+    throw error;
+  });
+  nativeHomeSectionsCache = { expiresAt: Date.now() + CACHE_TTL_MS, value };
+  return value;
+};
+
 const makeSearchPath = (query: string, filter: YouTubeMusicSearchFilter) => (
   `/api/search?q=${encodeURIComponent(query)}&filter=${filter}&limit=20`
 );
 
 export const YouTubeMusicCatalogService = {
   async search(query: string, signal?: AbortSignal): Promise<YouTubeMusicSearchResults> {
-    const nativeSearch = YouTubeGuestEngine.available
-      ? YouTubeGuestEngine.search(query).then((items) => items.map(mapNativeTrack)).catch(() => null)
-      : Promise.resolve(null);
-    const [nativeTracks] = await Promise.all([nativeSearch]);
-    const filters: YouTubeMusicSearchFilter[] = nativeTracks?.length
-      ? ['albums', 'artists', 'playlists']
-      : ['songs', 'videos', 'albums', 'artists', 'playlists'];
+    if (shouldUseNativeCatalog()) {
+      const result = await YouTubeGuestEngine.catalog<{
+        tracks?: NativeGuestTrack[];
+        albums?: unknown[];
+        artists?: unknown[];
+        playlists?: unknown[];
+        issues?: string[];
+      }>('search', { query });
+      const issues = Array.isArray(result.issues) ? result.issues : [];
+      const tracks = Array.isArray(result.tracks) ? result.tracks.map(mapNativeTrack) : [];
+      if (issues.length === 4 && !tracks.length) throw new Error(issues[0] || 'YouTube Music search failed.');
+      return {
+        tracks,
+        albums: (result.albums ?? []).flatMap((item) => {
+          const collection = mapCollection(item);
+          return collection?.kind === 'album' ? [collection] : [];
+        }),
+        artists: (result.artists ?? []).flatMap((item) => {
+          const collection = mapCollection(item);
+          return collection?.kind === 'artist' ? [collection] : [];
+        }),
+        playlists: (result.playlists ?? []).flatMap((item) => {
+          const collection = mapCollection(item);
+          return collection?.kind === 'playlist' ? [collection] : [];
+        }),
+        issues,
+      };
+    }
+
+    const filters: YouTubeMusicSearchFilter[] = ['songs', 'videos', 'albums', 'artists', 'playlists'];
     const responses = await Promise.allSettled(filters.map((filter) => (
       requestJson<{ items?: unknown[] }>(makeSearchPath(query, filter), signal)
     )));
@@ -242,12 +282,11 @@ export const YouTubeMusicCatalogService = {
         issues.push(response.reason instanceof Error ? response.reason.message : `YouTube Music ${filter} search failed.`);
       }
     });
-    if (issues.length === filters.length && !nativeTracks?.length) {
+    if (issues.length === filters.length) {
       throw new Error(issues[0] || 'YouTube Music search failed.');
     }
 
     const uniqueTracks = new Map<string, YouTubeMusicTrack>();
-    nativeTracks?.forEach((track) => uniqueTracks.set(track.videoId, track));
     [...(items.songs ?? []), ...(items.videos ?? [])].forEach((item) => {
       if ('videoId' in item && !uniqueTracks.has(item.videoId)) uniqueTracks.set(item.videoId, item);
     });
@@ -261,20 +300,39 @@ export const YouTubeMusicCatalogService = {
   },
 
   async getSong(videoId: string): Promise<YouTubeMusicTrack | null> {
+    if (shouldUseNativeCatalog()) {
+      const track = await YouTubeGuestEngine.catalog<NativeGuestTrack | null>('song', { id: videoId });
+      return track ? mapNativeTrack(track) : null;
+    }
     return mapTrack(await requestJson(`/api/songs/${encodeURIComponent(videoId)}`));
   },
 
   async getAlbumTracks(browseId: string): Promise<YouTubeMusicTrack[]> {
+    if (shouldUseNativeCatalog()) {
+      const tracks = await YouTubeGuestEngine.catalog<NativeGuestTrack[]>('albumTracks', { id: browseId });
+      return tracks.map(mapNativeTrack);
+    }
     const payload = asRecord(await requestJson(`/api/albums/${encodeURIComponent(browseId)}`));
     return mapTracks(payload?.tracks);
   },
 
   async getArtistTracks(browseId: string): Promise<YouTubeMusicTrack[]> {
+    if (shouldUseNativeCatalog()) {
+      const tracks = await YouTubeGuestEngine.catalog<NativeGuestTrack[]>('artistTracks', { id: browseId });
+      return tracks.map(mapNativeTrack);
+    }
     const payload = asRecord(await requestJson(`/api/artists/${encodeURIComponent(browseId)}`));
     return mapTracks(payload?.tracks);
   },
 
   async getPlaylist(playlistId: string, limit = 100): Promise<{ playlist: YouTubeMusicCollection | null; tracks: YouTubeMusicTrack[] }> {
+    if (shouldUseNativeCatalog()) {
+      const payload = await YouTubeGuestEngine.catalog<{ playlist?: unknown; tracks?: NativeGuestTrack[] }>('playlist', { id: playlistId, limit });
+      return {
+        playlist: mapCollection(payload.playlist),
+        tracks: (payload.tracks ?? []).map(mapNativeTrack),
+      };
+    }
     const payload = asRecord(await requestJson(`/api/playlists/${encodeURIComponent(playlistId)}?limit=${limit}`));
     return {
       playlist: mapCollection(payload?.playlist),
@@ -283,10 +341,16 @@ export const YouTubeMusicCatalogService = {
   },
 
   async getRecommendations(): Promise<YouTubeMusicSection[]> {
+    if (shouldUseNativeCatalog()) {
+      return getNativeHomeSections();
+    }
     return mapSections(await requestJson('/api/recommendations'));
   },
 
   async getCharts(country = 'US'): Promise<YouTubeMusicSection[]> {
+    if (shouldUseNativeCatalog()) {
+      return mapSections(await YouTubeGuestEngine.catalog('charts', { country }));
+    }
     return mapSections(await requestJson(`/api/charts?country=${encodeURIComponent(country)}`));
   },
 };

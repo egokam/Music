@@ -7,6 +7,7 @@ uint64_t musiq_yt_guest_engine_create(const char *data_dir, const char *cache_di
 char *musiq_yt_guest_engine_last_error(void);
 void musiq_yt_guest_engine_destroy(uint64_t handle);
 char *musiq_yt_guest_engine_search(uint64_t handle, const char *query);
+char *musiq_yt_guest_engine_catalog(uint64_t handle, const char *request);
 char *musiq_yt_guest_engine_load(uint64_t handle, const char *track_id, uint64_t at_millis);
 char *musiq_yt_guest_engine_play(uint64_t handle);
 char *musiq_yt_guest_engine_pause(uint64_t handle);

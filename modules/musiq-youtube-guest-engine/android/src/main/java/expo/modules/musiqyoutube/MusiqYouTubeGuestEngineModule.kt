@@ -18,6 +18,7 @@ class MusiqYouTubeGuestEngineModule : Module() {
 
   private external fun nativeCreate(dataDirectory: String, cacheDirectory: String): Long
   private external fun nativeSearch(handle: Long, query: String): String
+  private external fun nativeCatalog(handle: Long, request: String): String
   private external fun nativeLoad(handle: Long, trackId: String, atMillis: Long): String
   private external fun nativePlay(handle: Long): String
   private external fun nativePause(handle: Long): String
@@ -52,6 +53,7 @@ class MusiqYouTubeGuestEngineModule : Module() {
     }
 
     AsyncFunction("search") { query: String -> nativeSearch(requireHandle(), query) }
+    AsyncFunction("catalog") { request: String -> nativeCatalog(requireHandle(), request) }
     AsyncFunction("load") { trackId: String, atMillis: Double -> nativeLoad(requireHandle(), trackId, atMillis.toLong().coerceAtLeast(0L)) }
     AsyncFunction("play") {
       val response = nativePlay(requireHandle())

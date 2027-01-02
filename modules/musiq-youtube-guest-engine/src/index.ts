@@ -31,6 +31,7 @@ export type GuestPlaybackStatus = {
 type NativeEngineModule = {
   initialize(): Promise<boolean>;
   search(query: string): Promise<string>;
+  catalog(request: string): Promise<string>;
   load(trackId: string, atMillis: number): Promise<string>;
   play(): Promise<string>;
   pause(): Promise<string>;
@@ -93,6 +94,12 @@ export const YouTubeGuestEngine = {
   async search(query: string): Promise<NativeGuestTrack[]> {
     await this.initialize();
     return unwrap<NativeGuestTrack[]>(await requireModule().search(query));
+  },
+
+  async catalog<T>(operation: string, values: Record<string, string | number> = {}): Promise<T> {
+    await this.initialize();
+    const request = JSON.stringify({ operation, ...values });
+    return unwrap<T>(await requireModule().catalog(request));
   },
 
   async load(trackId: string, atSeconds = 0) {

@@ -13,8 +13,8 @@ use music::features::{
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
-    Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
-    SUGGESTIONS, SavedArtist, SkipSegment, Track, UserProfile, escape,
+    Genre, GenreDetail, GenreSection, HomeFeed, MediaKind, MusicApi, Pages, Playlist,
+    PlaylistDetail, RadioSeed, SUGGESTIONS, SavedArtist, SkipSegment, Track, UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -561,6 +561,10 @@ impl MusicApi for YouTubeClient {
             whole = lot?;
         }
         Ok(whole)
+    }
+
+    async fn charts(&self, country: &str) -> Result<Vec<GenreSection>> {
+        genres::charts(&self.api, country).await
     }
 
     async fn home_paged(&self) -> Result<Feed> {
