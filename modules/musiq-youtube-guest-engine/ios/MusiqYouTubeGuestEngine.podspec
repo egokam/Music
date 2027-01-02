@@ -10,13 +10,12 @@ Pod::Spec.new do |s|
   s.platform = :ios, '16.0'
   s.swift_version = '5.9'
   s.static_framework = true
-  s.source_files = '*.swift', 'include/*.h'
+  s.source_files = '*.swift', 'include/MusiqYouTubeGuestEngine.h'
   s.public_header_files = 'include/MusiqYouTubeGuestEngine.h'
   s.dependency 'ExpoModulesCore'
   s.frameworks = 'AVFoundation', 'AudioToolbox', 'CoreAudio', 'MediaPlayer', 'Security', 'SystemConfiguration'
   s.libraries = 'c++'
   s.pod_target_xcconfig = {
-    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/include/MusiqYouTubeGuestEngine-Bridging-Header.h',
     'LIBRARY_SEARCH_PATHS[sdk=iphoneos*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphoneos-arm64',
     'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphonesimulator-$(CURRENT_ARCH)',
     'OTHER_LDFLAGS' => '$(inherited) -lsonora_yt_mobile_bridge'
