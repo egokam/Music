@@ -17,8 +17,14 @@ Pod::Spec.new do |s|
   s.libraries = 'c++'
   s.pod_target_xcconfig = {
     'LIBRARY_SEARCH_PATHS[sdk=iphoneos*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphoneos-arm64',
-    'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphonesimulator-$(CURRENT_ARCH)',
-    'OTHER_LDFLAGS' => '$(inherited) -lsonora_yt_mobile_bridge'
+    'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]' => '$(inherited) $(PODS_TARGET_SRCROOT)/build/iphonesimulator-$(CURRENT_ARCH)'
+  }
+  # This is a static framework, so its target-level linker flags are not
+  # propagated to the app's final link. Force-load the Rust archive from the
+  # user target, where its C symbols are referenced by the Swift module.
+  s.user_target_xcconfig = {
+    'OTHER_LDFLAGS[sdk=iphoneos*]' => '$(inherited) -force_load $(SRCROOT)/../modules/musiq-youtube-guest-engine/ios/build/iphoneos-arm64/libsonora_yt_mobile_bridge.a',
+    'OTHER_LDFLAGS[sdk=iphonesimulator*]' => '$(inherited) -force_load $(SRCROOT)/../modules/musiq-youtube-guest-engine/ios/build/iphonesimulator-$(CURRENT_ARCH)/libsonora_yt_mobile_bridge.a'
   }
   s.script_phase = {
     :name => 'Build YouTube guest Rust engine',
