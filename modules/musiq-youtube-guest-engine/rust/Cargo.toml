@@ -1,0 +1,96 @@
+[workspace]
+resolver = "3"
+members = ["crates/music", "crates/sound", "crates/engine", "crates/lyrics", "crates/widevine", "crates/youtube", "crates/guest-engine", "crates/mobile-bridge"]
+
+[workspace.package]
+version = "0.54.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+aes = "0.9"
+alsa = "0.11"
+anyhow = "1.0"
+ardftsrc = "0.5"
+async-trait = "0.1"
+base64 = "0.23"
+bytes = "1"
+cc = "1"
+cpal = "0.18"
+ctr = "0.10"
+deunicode = "1.6"
+dirs = "7"
+engine = { path = "crates/engine" }
+fastrand = "2.5"
+flate2 = "1"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
+kakasi = "0.1"
+libc = "0.2"
+log = "0.4"
+lyrics = { path = "crates/lyrics" }
+mdns-sd = "0.22"
+music = { path = "crates/music" }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStatusItem", "NSWorkspace"] }
+objc2-core-audio = "0.3"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+percent-encoding = "2.3"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+pulseaudio = "0.3.2"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "brotli", "deflate", "form", "gzip", "json", "query", "rustls-no-provider", "http2", "socks"] }
+ring = "0.17"
+rodio = { version = "0.22", default-features = false, features = ["playback", "experimental"] }
+roxmltree = "0.21"
+rtrb = "0.4"
+rustfft = "6.4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-platform-verifier = "0.7"
+rusty_aac = { version = "=2.3.0", default-features = false }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["raw_value"] }
+sha1 = "0.11"
+sha2 = "0.11"
+smallvec = { version = "1.16", features = ["union"] }
+sound = { path = "crates/sound" }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "id3v2", "mkv", "ogg", "isomp4"] }
+tempfile = "3.27"
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "fs", "io-util", "macros", "process", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+unicode-normalization = "0.1"
+widevine = { path = "crates/widevine" }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Power", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+youtube = { path = "crates/youtube" }
+ytmusic = { git = "https://github.com/sonorahq/ytmusic-rs", rev = "f625709" }
+
+[patch.crates-io]
+symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
+
+[workspace.lints.clippy]
+redundant_clone = "warn"
+needless_collect = "warn"
+dbg_macro = "warn"
+empty_drop = "warn"
+
+[profile.dev.package.sound]
+opt-level = 3
+
+[profile.dev.package.engine]
+opt-level = 3

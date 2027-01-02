@@ -1,8 +1,0 @@
-Mystify Spotify playback integration
-
-The native Spotify playback integration uses Mystify's mystify-core and mystify-audio crates from the egokam/Music PcVersion source tree. The full Mystify MIT license is in Mystify-LICENSE.txt.
-
-The PlayPlay compatibility data and implementation resources in mystify-core/src/playplay/data are derived from SpotiRip-Lossless and are licensed CC BY-NC-SA 4.0. The original notice is bundled in PlayPlay-NOTICE.md. Commercial redistribution requires replacing those resources with equivalents generated from a licensed or clean source, or complying with the CC BY-NC-SA 4.0 terms.
-
-SpotiRip-Lossless: https://github.com/mcbabel/SpotiRip-Lossless
-CC BY-NC-SA 4.0: https://creativecommons.org/licenses/by-nc-sa/4.0/

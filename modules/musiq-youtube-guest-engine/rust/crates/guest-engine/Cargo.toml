@@ -1,0 +1,17 @@
+[package]
+name = "sonora-yt-guest-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+dirs.workspace = true
+music.workspace = true
+sound.workspace = true
+tokio.workspace = true
+youtube.workspace = true
+
+[lints]
+workspace = true

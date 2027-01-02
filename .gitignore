@@ -38,6 +38,11 @@ youtube-cookies.txt
 # typescript
 *.tsbuildinfo
 
+# Python backend
+__pycache__/
+*.py[cod]
+.venv/
+
 # generated native folders
 /ios
 /android

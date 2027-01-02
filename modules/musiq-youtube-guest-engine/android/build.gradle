@@ -1,0 +1,32 @@
+group = 'expo.modules.musiqyoutube'
+version = '0.1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+  namespace 'expo.modules.musiqyoutube'
+  defaultConfig {
+    minSdkVersion 24
+  }
+
+  sourceSets.main.jniLibs.srcDirs = ['src/main/jniLibs']
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+}
+
+def rustScript = new File(projectDir, '../scripts/build-android-rust.sh')
+tasks.register('buildYouTubeGuestRustEngine', Exec) {
+  inputs.files(fileTree(new File(projectDir, '../rust')) { include '**/*.rs', '**/Cargo.toml', '**/Cargo.lock' })
+  inputs.file(rustScript)
+  outputs.dir(new File(projectDir, 'src/main/jniLibs'))
+  commandLine 'bash', rustScript.absolutePath
+  doFirst {
+    environment 'ANDROID_NDK_HOME', android.ndkDirectory.absolutePath
+  }
+}
+
+tasks.named('preBuild').configure {
+  dependsOn tasks.named('buildYouTubeGuestRustEngine')
+}

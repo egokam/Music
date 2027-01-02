@@ -39,7 +39,7 @@ export type PlaylistDetailPresentation = {
   designId?: PlaylistCoverDesignId;
   palette: [string, string, string];
   isLocalFavorites?: boolean;
-  isSpotifyPlaylist?: boolean;
+  isYouTubeMusicPlaylist?: boolean;
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -253,7 +253,7 @@ const PlaylistHero = ({
   const quietControlBackground = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)';
   const playForeground = isDark ? '#211619' : '#FFFFFF';
   const artworkSource = playlist.artwork
-    ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') && !playlist.isSpotifyPlaylist ? { headers: getMusicApiHeaders() } : {}) }
+    ? { uri: playlist.artwork, ...(playlist.artwork.startsWith('http') && !playlist.isYouTubeMusicPlaylist ? { headers: getMusicApiHeaders() } : {}) }
     : null;
 
   return (

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ElementRef } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { useEffect, useMemo, useRef, useState, type ElementRef } from 'react';
 import { ThemedSafeAreaView as SafeAreaView, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View } from '../contexts/AppearanceThemeContext';
 import {
   Alert,
@@ -16,8 +15,7 @@ import { TrackActionsSheet } from '../components/songs/TrackActionsSheet';
 import { TrackListSkeleton } from '../components/Skeleton';
 import { getMusicApiHeaders, MusicCatalogService, type TrackEditChanges } from '../services/MusicCatalogService';
 import { AudiusCatalogService } from '../services/AudiusCatalogService';
-import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
-import { SpotifyCatalogService, type SpotifyAlbumResult, type SpotifyArtistResult, type SpotifySearchResults } from '../services/SpotifyCatalogService';
+import { YouTubeMusicCatalogService, type YouTubeMusicCollection, type YouTubeMusicSearchResults } from '../services/YouTubeMusicCatalogService';
 import type { PlaylistSummary, Track } from '../types';
 import type { SongMenuAnchor } from '../components/songs/SongListItem';
 
@@ -31,17 +29,19 @@ type ArtistResult = {
   artwork: string;
   sourceLabel: string;
   sourceTrack?: Track;
-  spotifyArtist?: SpotifyArtistResult;
+  youtubeMusicArtist?: YouTubeMusicCollection;
 };
-type SpotifyCollection = {
-  kind: 'album' | 'artist';
+type MusicCollection = {
+  kind: 'album' | 'artist' | 'playlist';
   id: string;
   name: string;
   subtitle: string;
   artwork: string;
+  browseId?: string | null;
+  playlistId?: string | null;
 };
 
-const emptySpotifyResults = (): SpotifySearchResults => ({ tracks: [], albums: [], artists: [] });
+const emptyYouTubeMusicResults = (): YouTubeMusicSearchResults => ({ tracks: [], albums: [], artists: [], playlists: [], issues: [] });
 
 const RECENTS_KEY = 'musiqapp_recent_searches_v1';
 const MAX_RECENTS = 6;
@@ -174,46 +174,27 @@ const SearchTrackRow = ({
   );
 };
 
-const SearchAlbumRow = ({ album, onPress, isLast }: { album: SpotifyAlbumResult; onPress: () => void; isLast: boolean }) => (
+const SearchCollectionRow = ({ collection, onPress, isLast }: { collection: YouTubeMusicCollection; onPress: () => void; isLast: boolean }) => (
   <TouchableOpacity
     onPress={onPress}
     accessibilityRole="button"
-    accessibilityLabel={`Open album ${album.name} by ${album.artist}`}
+    accessibilityLabel={`Open ${collection.kind} ${collection.title}`}
     style={{ minHeight: 76, paddingLeft: 20, flexDirection: 'row', alignItems: 'center' }}
   >
-    {album.artwork ? (
-      <Image source={{ uri: album.artwork }} resizeMode="cover" style={{ width: 52, height: 52, borderRadius: 8, backgroundColor: '#2C2C2E' }} />
+    {collection.artwork ? (
+      <Image source={{ uri: collection.artwork }} resizeMode="cover" style={{ width: 52, height: 52, borderRadius: 8, backgroundColor: '#2C2C2E' }} />
     ) : (
       <View style={{ width: 52, height: 52, borderRadius: 8, backgroundColor: '#202023', alignItems: 'center', justifyContent: 'center' }}>
         <ThemedIonicons name="albums" size={22} color="#A1A1A6" />
       </View>
     )}
     <View style={{ flex: 1, minHeight: 76, marginLeft: 12, justifyContent: 'center', borderBottomWidth: isLast ? 0 : 1, borderBottomColor: '#2C2C2E' }}>
-      <Text numberOfLines={1} style={{ color: '#F5F5F7', fontSize: 16, fontWeight: '600' }}>{album.name}</Text>
-      <Text numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 14, marginTop: 3 }}>Album · {album.artist}</Text>
-      <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 12, marginTop: 3 }}>{album.releaseDate || 'Spotify'} · {album.trackCount} tracks</Text>
+      <Text numberOfLines={1} style={{ color: '#F5F5F7', fontSize: 16, fontWeight: '600' }}>{collection.title}</Text>
+      <Text numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 14, marginTop: 3 }}>{collection.kind === 'playlist' ? 'Playlist' : collection.kind === 'artist' ? 'Artist' : 'Album'}{collection.subtitle ? ` · ${collection.subtitle}` : ''}</Text>
+      {collection.trackCount ? <Text numberOfLines={1} style={{ color: '#8E8E93', fontSize: 12, marginTop: 3 }}>{collection.trackCount} tracks</Text> : null}
     </View>
     <View style={{ width: 48, alignItems: 'center' }}><ThemedIonicons name="chevron-forward" size={20} color="#8E8E93" /></View>
   </TouchableOpacity>
-);
-
-const SpotifyConnectPrompt = ({ onPress, loading }: { onPress: () => void; loading: boolean }) => (
-  <View style={{ marginHorizontal: 20, marginBottom: 22, padding: 18, borderRadius: 18, backgroundColor: '#171719', borderWidth: 1, borderColor: '#2C2C2E' }}>
-    <Text style={{ color: '#F5F5F7', fontSize: 17, fontWeight: '700' }}>Connect Spotify to search</Text>
-    <Text style={{ color: '#A1A1A6', fontSize: 14, lineHeight: 20, marginTop: 6 }}>
-      Find Spotify tracks, albums, and artists. Playback uses your active Spotify device and requires Premium.
-    </Text>
-    <TouchableOpacity
-      onPress={onPress}
-      disabled={loading}
-      accessibilityRole="button"
-      accessibilityLabel="Connect Spotify"
-      style={{ minHeight: 44, marginTop: 14, paddingHorizontal: 18, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#FA243C', opacity: loading ? 0.7 : 1 }}
-    >
-      {loading ? <ActivityIndicator size="small" color="white" /> : <ThemedIonicons name="musical-notes" size={19} color="white" />}
-      <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>{loading ? 'Connecting…' : 'Connect Spotify'}</Text>
-    </TouchableOpacity>
-  </View>
 );
 
 export const SearchScreen = () => {
@@ -226,13 +207,10 @@ export const SearchScreen = () => {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
   const [results, setResults] = useState<Track[]>([]);
-  const [spotifyResults, setSpotifyResults] = useState<SpotifySearchResults>(emptySpotifyResults);
+  const [youTubeMusicResults, setYouTubeMusicResults] = useState<YouTubeMusicSearchResults>(emptyYouTubeMusicResults);
   const [loading, setLoading] = useState(false);
   const [searchNotice, setSearchNotice] = useState('');
-  const [spotifyConnected, setSpotifyConnected] = useState(false);
-  const [spotifyConnectionChecked, setSpotifyConnectionChecked] = useState(false);
-  const [spotifyConnectLoading, setSpotifyConnectLoading] = useState(false);
-  const [selectedCollection, setSelectedCollection] = useState<SpotifyCollection | null>(null);
+  const [selectedCollection, setSelectedCollection] = useState<MusicCollection | null>(null);
   const [collectionTracks, setCollectionTracks] = useState<Track[]>([]);
   const [collectionLoading, setCollectionLoading] = useState(false);
   const collectionRequestId = useRef(0);
@@ -261,16 +239,6 @@ export const SearchScreen = () => {
   const favoriteIds = useMemo(() => new Set(actions.favoriteTracks.map((track) => track.id)), [actions.favoriteTracks]);
   const downloadedIds = useMemo(() => new Set(actions.downloadedTrackIds), [actions.downloadedTrackIds]);
   const downloadingIds = useMemo(() => new Set(actions.downloadingTrackIds), [actions.downloadingTrackIds]);
-
-  useFocusEffect(useCallback(() => {
-    let mounted = true;
-    void SpotifyAccountAuthService.hasHomeAccess().then((connected) => {
-      if (mounted) setSpotifyConnected(connected);
-    }).finally(() => {
-      if (mounted) setSpotifyConnectionChecked(true);
-    });
-    return () => { mounted = false; };
-  }, []));
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -314,7 +282,7 @@ export const SearchScreen = () => {
     if (!trimmedQuery) return;
 
     let cancelled = false;
-    const spotifyRequestController = new AbortController();
+    const catalogRequestController = new AbortController();
 
     const timeout = setTimeout(() => {
       void (async () => {
@@ -344,30 +312,32 @@ export const SearchScreen = () => {
           }
         }
 
-        let spotifyPayload = emptySpotifyResults();
-        let spotifyFailureMessage = '';
+        let catalogPayload = emptyYouTubeMusicResults();
+        let catalogFailureMessage = '';
         let audiusTracks: Track[] = [];
         let audiusFailed = false;
         if (scope === 'universal') {
-          const [spotifySearch, audiusSearch] = await Promise.allSettled([
-            spotifyConnected ? SpotifyCatalogService.search(trimmedQuery, spotifyRequestController.signal) : Promise.resolve(emptySpotifyResults()),
+          const [catalogSearch, audiusSearch] = await Promise.allSettled([
+            YouTubeMusicCatalogService.search(trimmedQuery, catalogRequestController.signal),
             AudiusCatalogService.searchTracks(trimmedQuery),
           ]);
-          if (spotifySearch.status === 'fulfilled') spotifyPayload = spotifySearch.value;
-          else spotifyFailureMessage = spotifySearch.reason instanceof Error ? spotifySearch.reason.message : 'Spotify search is temporarily unavailable.';
+          if (catalogSearch.status === 'fulfilled') {
+            catalogPayload = catalogSearch.value;
+            if (catalogPayload.issues.length > 0) catalogFailureMessage = 'Some YouTube Music search categories are temporarily unavailable.';
+          } else catalogFailureMessage = catalogSearch.reason instanceof Error ? catalogSearch.reason.message : 'YouTube Music search is temporarily unavailable.';
           if (audiusSearch.status === 'fulfilled') audiusTracks = audiusSearch.value;
           else audiusFailed = true;
         }
 
         if (cancelled) return;
-        setSpotifyResults(spotifyPayload);
-        const nextResults = [...libraryMatches, ...audiusTracks, ...spotifyPayload.tracks];
+        setYouTubeMusicResults(catalogPayload);
+        const nextResults = [...libraryMatches, ...audiusTracks, ...catalogPayload.tracks];
         const uniqueResults = [...new Map(nextResults.map((track) => [track.id, track])).values()];
         setResults(uniqueResults);
         const notices = [
           libraryFailed ? 'Your local library could not be read. Showing cached tracks.' : '',
           !actions.apiConnected && scope === 'library' ? 'Your local library is still loading.' : '',
-          spotifyFailureMessage,
+          catalogFailureMessage,
           audiusFailed ? 'Audius search is temporarily unavailable.' : '',
         ].filter(Boolean);
         setSearchNotice(notices.join(' '));
@@ -377,76 +347,57 @@ export const SearchScreen = () => {
 
     return () => {
       cancelled = true;
-      spotifyRequestController.abort();
+      catalogRequestController.abort();
       clearTimeout(timeout);
     };
-  }, [actions.apiConnected, cachedMatches, favoriteIds, localTracks, query, scope, spotifyConnected]);
+  }, [actions.apiConnected, cachedMatches, favoriteIds, localTracks, query, scope]);
 
   const artists = useMemo<ArtistResult[]>(() => {
     const seen = new Set<string>();
     const found: ArtistResult[] = [];
-    spotifyResults.artists.forEach((artist) => {
-      const key = normalizeSearchText(artist.name);
+    youTubeMusicResults.artists.forEach((artist) => {
+      const key = normalizeSearchText(artist.title);
       if (!key || seen.has(key)) return;
       seen.add(key);
-      found.push({ name: artist.name, artwork: artist.artwork, sourceLabel: 'Spotify', spotifyArtist: artist });
+      found.push({ name: artist.title, artwork: artist.artwork, sourceLabel: 'YouTube Music', youtubeMusicArtist: artist });
     });
     visibleResults.forEach((track) => {
       const name = track.artist.trim();
       const key = normalizeSearchText(name);
       if (!name || seen.has(key)) return;
       seen.add(key);
-      const source = track.provider === 'spotify' ? 'Spotify' : isLibraryTrack(track) ? 'Your Library' : 'Audius';
+      const source = track.provider === 'youtube-music' ? 'YouTube Music' : isLibraryTrack(track) ? 'Your Library' : 'Audius';
       found.push({ name, artwork: track.artwork, sourceLabel: source, sourceTrack: track });
     });
     return found.slice(0, 6);
-  }, [spotifyResults.artists, visibleResults]);
+  }, [youTubeMusicResults.artists, visibleResults]);
 
   const addRecent = (entry: RecentEntry) => {
     setRecents((current) => [entry, ...current.filter((item) => item.id !== entry.id)].slice(0, MAX_RECENTS));
   };
 
-  const connectSpotify = async () => {
-    setSpotifyConnectLoading(true);
-    try {
-      await SpotifyAccountAuthService.connectAndSave();
-      setSpotifyConnected(true);
-      setSpotifyConnectionChecked(true);
-    } catch (error) {
-      Alert.alert('Spotify connection failed', error instanceof Error ? error.message : 'Could not connect to Spotify.');
-    } finally {
-      setSpotifyConnectLoading(false);
-    }
-  };
-
-  const openSpotifyCollection = async (collection: SpotifyCollection, artist?: SpotifyArtistResult) => {
+  const openYouTubeMusicCollection = async (collection: MusicCollection) => {
     const requestId = ++collectionRequestId.current;
     setSelectedCollection(collection);
     setCollectionTracks([]);
     setCollectionLoading(true);
     Keyboard.dismiss();
     try {
-      const tracks = artist
-        ? await SpotifyCatalogService.getArtistTracks(artist)
-        : await SpotifyCatalogService.getAlbumTracks({
-          id: collection.id,
-          name: collection.name,
-          artist: collection.subtitle,
-          artwork: collection.artwork,
-          releaseDate: '',
-          trackCount: 0,
-          url: `https://open.spotify.com/album/${encodeURIComponent(collection.id)}`,
-        });
+      const tracks = collection.kind === 'artist'
+        ? await YouTubeMusicCatalogService.getArtistTracks(collection.browseId ?? collection.id)
+        : collection.kind === 'playlist'
+          ? (await YouTubeMusicCatalogService.getPlaylist(collection.playlistId ?? collection.id)).tracks
+          : await YouTubeMusicCatalogService.getAlbumTracks(collection.browseId ?? collection.id);
       if (requestId === collectionRequestId.current) setCollectionTracks(tracks);
     } catch (error) {
       if (requestId !== collectionRequestId.current) return;
-      Alert.alert('Could not load Spotify tracks', error instanceof Error ? error.message : 'Spotify could not load this collection.');
+      Alert.alert('Could not load YouTube Music tracks', error instanceof Error ? error.message : 'YouTube Music could not load this collection.');
     } finally {
       if (requestId === collectionRequestId.current) setCollectionLoading(false);
     }
   };
 
-  const closeSpotifyCollection = () => {
+  const closeCatalogCollection = () => {
     collectionRequestId.current += 1;
     setSelectedCollection(null);
     setCollectionTracks([]);
@@ -454,31 +405,31 @@ export const SearchScreen = () => {
   };
 
   const searchThis = (nextQuery: string, nextScope: SearchScope = scope) => {
-    closeSpotifyCollection();
+    closeCatalogCollection();
     if (nextQuery === query && nextScope === scope) return;
     setScope(nextScope);
     setQuery(nextQuery);
     setLoading(Boolean(nextQuery.trim()));
     setSearchNotice('');
-    setSpotifyResults(emptySpotifyResults());
+    setYouTubeMusicResults(emptyYouTubeMusicResults());
   };
 
   const updateScope = (nextScope: SearchScope) => {
     if (nextScope === scope) return;
-    closeSpotifyCollection();
+    closeCatalogCollection();
     setScope(nextScope);
     setLoading(Boolean(query.trim()));
     setSearchNotice('');
-    setSpotifyResults(emptySpotifyResults());
+    setYouTubeMusicResults(emptyYouTubeMusicResults());
   };
 
   const updateQuery = (nextQuery: string) => {
     if (nextQuery === query) return;
-    closeSpotifyCollection();
+    closeCatalogCollection();
     setQuery(nextQuery);
     setLoading(Boolean(nextQuery.trim()));
     setSearchNotice('');
-    setSpotifyResults(emptySpotifyResults());
+    setYouTubeMusicResults(emptyYouTubeMusicResults());
   };
 
   const selectTrack = (track: Track, queue: Track[] = results) => {
@@ -494,14 +445,15 @@ export const SearchScreen = () => {
       artwork: artist.artwork,
       source: artist.sourceLabel,
     });
-    if (artist.spotifyArtist) {
-      void openSpotifyCollection({
+    if (artist.youtubeMusicArtist) {
+      void openYouTubeMusicCollection({
         kind: 'artist',
-        id: artist.spotifyArtist.id,
-        name: artist.spotifyArtist.name,
-        subtitle: 'Spotify artist',
-        artwork: artist.spotifyArtist.artwork,
-      }, artist.spotifyArtist);
+        id: artist.youtubeMusicArtist.id,
+        name: artist.youtubeMusicArtist.title,
+        subtitle: artist.youtubeMusicArtist.subtitle,
+        artwork: artist.youtubeMusicArtist.artwork,
+        browseId: artist.youtubeMusicArtist.browseId,
+      });
       return;
     }
     searchThis(artist.name);
@@ -528,8 +480,8 @@ export const SearchScreen = () => {
     }
   };
 
-  const sourceLabel = (track: Track) => track.provider === 'spotify'
-    ? 'From Spotify'
+  const sourceLabel = (track: Track) => track.provider === 'youtube-music'
+    ? 'From YouTube Music'
     : isLibraryTrack(track) ? 'From Your Library' : 'From Audius';
   const searchBottomGap = keyboardVisible ? 8 : actions.hasActiveTrack ? 170 + insets.bottom : 96 + insets.bottom;
 
@@ -646,21 +598,15 @@ export const SearchScreen = () => {
                   <Text style={{ color: '#8E8E93', fontSize: 15 }}>Your recent searches will appear here.</Text>
                 </View>
               )}
-              {scope === 'universal' && spotifyConnectionChecked && !spotifyConnected ? (
-                <SpotifyConnectPrompt onPress={() => void connectSpotify()} loading={spotifyConnectLoading} />
-              ) : null}
             </View>
           ) : (
             <View>
               {loading && visibleResults.length === 0 ? <TrackListSkeleton count={5} /> : null}
               {searchNotice ? <Text style={{ color: '#A1A1A6', fontSize: 13, marginHorizontal: 20, marginBottom: 14 }}>{searchNotice}</Text> : null}
-              {scope === 'universal' && spotifyConnectionChecked && !spotifyConnected ? (
-                <SpotifyConnectPrompt onPress={() => void connectSpotify()} loading={spotifyConnectLoading} />
-              ) : null}
               {selectedCollection ? (
                 <View>
                   <TouchableOpacity
-                    onPress={closeSpotifyCollection}
+                    onPress={closeCatalogCollection}
                     accessibilityRole="button"
                     accessibilityLabel="Back to search results"
                     style={{ height: 42, marginHorizontal: 20, marginBottom: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
@@ -677,35 +623,19 @@ export const SearchScreen = () => {
                       </View>
                     )}
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ color: '#A1A1A6', fontSize: 12, fontWeight: '700', textTransform: 'uppercase' }}>Spotify {selectedCollection.kind}</Text>
+                      <Text style={{ color: '#A1A1A6', fontSize: 12, fontWeight: '700', textTransform: 'uppercase' }}>YouTube Music {selectedCollection.kind}</Text>
                       <Text numberOfLines={2} style={{ color: '#F5F5F7', fontSize: 20, lineHeight: 25, fontWeight: '800', marginTop: 3 }}>{selectedCollection.name}</Text>
                       <Text numberOfLines={1} style={{ color: '#A1A1A6', fontSize: 13, marginTop: 4 }}>{selectedCollection.subtitle}</Text>
                       {collectionTracks.length > 0 ? <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 3 }}>{collectionTracks.length} tracks</Text> : null}
                     </View>
                   </View>
-                  {collectionTracks.length > 0 ? (
-                    <View style={{ marginHorizontal: 20, marginBottom: 14, flexDirection: 'row', gap: 10 }}>
-                      <TouchableOpacity onPress={() => { const firstTrack = collectionTracks[0]; if (firstTrack) actions.playTrack(firstTrack, collectionTracks); }} accessibilityRole="button" accessibilityLabel={`Play ${selectedCollection.name}`} style={{ minWidth: 112, height: 42, paddingHorizontal: 18, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FA243C' }}>
-                        <Text style={{ color: 'white', fontSize: 14, fontWeight: '700' }}>Play</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => {
-                          const shuffled = [...collectionTracks].sort(() => Math.random() - 0.5);
-                          const firstTrack = shuffled[0];
-                          if (firstTrack) actions.playTrack(firstTrack, shuffled);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Shuffle ${selectedCollection.name}`}
-                        style={{ minWidth: 112, height: 42, paddingHorizontal: 18, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#262629', borderWidth: 1, borderColor: '#38383B' }}
-                      >
-                        <Text style={{ color: '#F5F5F7', fontSize: 14, fontWeight: '700' }}>Shuffle</Text>
-                      </TouchableOpacity>
-                    </View>
-                  ) : null}
+                  <Text style={{ marginHorizontal: 20, marginBottom: 14, color: '#8E8E93', fontSize: 12, lineHeight: 17 }}>
+                    Guest catalog metadata is available here. In-app audio playback is unavailable without a supported audio source.
+                  </Text>
                   {collectionLoading ? <TrackListSkeleton count={6} /> : null}
                   {!collectionLoading && collectionTracks.length === 0 ? (
                     <View style={{ paddingHorizontal: 20, paddingTop: 10 }}>
-                      <Text style={{ color: '#8E8E93', fontSize: 15 }}>Spotify did not return tracks for this {selectedCollection.kind}.</Text>
+                      <Text style={{ color: '#8E8E93', fontSize: 15 }}>YouTube Music did not return tracks for this {selectedCollection.kind}.</Text>
                     </View>
                   ) : null}
                 </View>
@@ -743,15 +673,28 @@ export const SearchScreen = () => {
                   ))}
                 </View>
               ) : null}
-              {!selectedCollection && scope === 'universal' && spotifyResults.albums.length > 0 ? (
+              {!selectedCollection && scope === 'universal' && youTubeMusicResults.albums.length > 0 ? (
                 <View style={{ marginBottom: 14 }}>
                   <Text style={{ color: '#F5F5F7', fontSize: 19, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 }}>Albums</Text>
-                  {spotifyResults.albums.map((album, index) => (
-                    <SearchAlbumRow
+                  {youTubeMusicResults.albums.map((album, index) => (
+                    <SearchCollectionRow
                       key={album.id}
-                      album={album}
-                      onPress={() => void openSpotifyCollection({ kind: 'album', id: album.id, name: album.name, subtitle: album.artist, artwork: album.artwork })}
-                      isLast={index === spotifyResults.albums.length - 1}
+                      collection={album}
+                      onPress={() => void openYouTubeMusicCollection({ ...album, name: album.title })}
+                      isLast={index === youTubeMusicResults.albums.length - 1}
+                    />
+                  ))}
+                </View>
+              ) : null}
+              {!selectedCollection && scope === 'universal' && youTubeMusicResults.playlists.length > 0 ? (
+                <View style={{ marginBottom: 14 }}>
+                  <Text style={{ color: '#F5F5F7', fontSize: 19, fontWeight: '700', marginHorizontal: 20, marginBottom: 8 }}>Playlists</Text>
+                  {youTubeMusicResults.playlists.map((playlist, index) => (
+                    <SearchCollectionRow
+                      key={playlist.id}
+                      collection={playlist}
+                      onPress={() => void openYouTubeMusicCollection({ ...playlist, name: playlist.title })}
+                      isLast={index === youTubeMusicResults.playlists.length - 1}
                     />
                   ))}
                 </View>
@@ -770,7 +713,7 @@ export const SearchScreen = () => {
                   isLast={index === visibleResults.length - 1}
                 />
               ))}
-              {!loading && !collectionLoading && visibleResults.length === 0 && (!selectedCollection || !collectionLoading) && spotifyResults.albums.length === 0 && artists.length === 0 ? (
+              {!loading && !collectionLoading && visibleResults.length === 0 && (!selectedCollection || !collectionLoading) && youTubeMusicResults.albums.length === 0 && youTubeMusicResults.playlists.length === 0 && artists.length === 0 ? (
                 <View style={{ paddingHorizontal: 20, paddingTop: 10 }}>
                   <Text style={{ color: '#8E8E93', fontSize: 15 }}>No matches found.</Text>
                 </View>

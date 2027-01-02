@@ -28,8 +28,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SkeletonBlock, SkeletonPulse } from '../components/Skeleton';
 import { usePlaybackActions } from '../contexts/PlaybackContext';
 import { NativeBackButton } from '../components/songs/SongsHeader';
-import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
-import { SpotifyCatalogService, type SpotifyHomeContent, type SpotifyMadeForYouCard, type SpotifyPlaylist } from '../services/SpotifyCatalogService';
+import { YouTubeMusicCatalogService, type YouTubeMusicCollection, type YouTubeMusicSection, type YouTubeMusicTrack } from '../services/YouTubeMusicCatalogService';
 import type { Track } from '../types';
 
 type HomeNavigation = BottomTabNavigationProp<{
@@ -42,9 +41,9 @@ type HomeNavigation = BottomTabNavigationProp<{
         params: {
           playlistId: string;
           title: string;
-          spotifyPlaylistId: string;
-          spotifyArtwork: string;
-          spotifyOwner: string;
+          youtubeMusicPlaylistId: string;
+          youtubeMusicArtwork: string;
+          youtubeMusicOwner: string;
         };
       }
     | undefined;
@@ -437,17 +436,19 @@ const DiscoveryCardSkeleton = () => (
   </SkeletonPulse>
 );
 
-const SpotifyShelfCard = memo(({
+const CatalogShelfCard = memo(({
   title,
   subtitle,
   artwork,
   width,
+  kind,
   onPress,
 }: {
   title: string;
   subtitle: string;
   artwork: string;
   width: number;
+  kind: 'song' | 'playlist';
   onPress: () => void;
 }) => {
   const [failedArtwork, setFailedArtwork] = useState('');
@@ -457,7 +458,7 @@ const SpotifyShelfCard = memo(({
     <PressableCard
       style={{ width, marginRight: 13 }}
       onPress={onPress}
-      accessibilityLabel={`Play ${title} in Musiqapp`}
+      accessibilityLabel={`${kind === 'song' ? 'View' : 'Open'} YouTube Music ${kind} ${title}`}
     >
       <View style={{ width, height: width, borderRadius: 20, overflow: 'hidden', backgroundColor: '#161619', borderWidth: 1, borderColor: '#28282D', justifyContent: 'center', alignItems: 'center' }}>
         {artwork && !artworkFailed ? (
@@ -466,13 +467,12 @@ const SpotifyShelfCard = memo(({
           <LinearGradient colors={['#282027', '#111114', '#09090A']} style={{ position: 'absolute', width: '100%', height: '100%' }} />
         )}
         <LinearGradient colors={['rgba(0,0,0,0.12)', 'rgba(0,0,0,0.68)']} locations={[0.12, 1]} style={{ position: 'absolute', width: '100%', height: '100%' }} />
-        <View style={{ position: 'absolute', top: 13, flexDirection: 'row', alignItems: 'center', gap: 5, opacity: 0.94 }}>
-          <FontAwesome name="spotify" size={14} color="#1ED760" />
-          <Text style={{ color: 'white', fontSize: 10, fontWeight: '800', letterSpacing: 1.1 }}>SPOTIFY</Text>
+        <View style={{ position: 'absolute', top: 12, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}>
+          <Text style={{ color: 'white', fontSize: 9, fontWeight: '800', letterSpacing: 0.7 }}>YOUTUBE MUSIC</Text>
         </View>
         <Text numberOfLines={2} style={{ color: 'white', fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.45, textAlign: 'center', paddingHorizontal: 13, textShadowColor: 'rgba(0,0,0,0.9)', textShadowRadius: 8 }}>{title}</Text>
         <View style={{ position: 'absolute', bottom: 12, right: 12, width: 31, height: 31, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.58)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}>
-          <Ionicons name="play" size={14} color="white" />
+          <Ionicons name="chevron-forward" size={14} color="white" />
         </View>
       </View>
       <Text numberOfLines={1} style={{ color: 'white', fontSize: 15, fontWeight: '700', marginTop: 10 }}>{title}</Text>
@@ -480,18 +480,12 @@ const SpotifyShelfCard = memo(({
     </PressableCard>
   );
 });
-SpotifyShelfCard.displayName = 'SpotifyShelfCard';
+CatalogShelfCard.displayName = 'CatalogShelfCard';
 
-const SpotifyShelfSkeleton = ({
+const CatalogShelfSkeleton = ({
   width,
-  onConnect,
-  locked,
-  showConnect = true,
 }: {
   width: number;
-  onConnect: () => void;
-  locked: boolean;
-  showConnect?: boolean;
 }) => (
   <View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
@@ -504,7 +498,7 @@ const SpotifyShelfSkeleton = ({
               <SkeletonBlock style={{ position: 'absolute', bottom: 17, left: 15, width: '67%', height: 13, borderRadius: 7 }} />
             </SkeletonPulse>
             <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' }}>
-              {locked ? <Ionicons name="lock-closed" size={17} color="#B5B5BC" /> : <ActivityIndicator size="small" color="#B5B5BC" />}
+              <ActivityIndicator size="small" color="#B5B5BC" />
             </View>
           </View>
           <SkeletonBlock style={{ width: '70%', height: 14, borderRadius: 7, marginTop: 10 }} />
@@ -512,42 +506,22 @@ const SpotifyShelfSkeleton = ({
         </View>
       ))}
     </ScrollView>
-    {locked && showConnect ? (
-      <View style={{ alignItems: 'center', paddingTop: 12, paddingBottom: 2 }}>
-        <Text style={{ color: '#A1A1A6', fontSize: 13, fontWeight: '600', textAlign: 'center', marginBottom: 12 }}>Connect Spotify to unlock your music</Text>
-        <TouchableOpacity onPress={onConnect} activeOpacity={0.82} accessibilityRole="button" accessibilityLabel="Connect Spotify" style={{ minHeight: 46, minWidth: 180, borderRadius: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, paddingHorizontal: 19, backgroundColor: '#FA243C' }}>
-          <FontAwesome name="spotify" size={19} color="white" />
-          <Text style={{ color: 'white', fontSize: 14, fontWeight: '800' }}>Connect Spotify</Text>
-        </TouchableOpacity>
-      </View>
-    ) : null}
   </View>
 );
 
-const SpotifyShelfError = ({
+const CatalogShelfError = ({
   message,
-  accent,
   onRetry,
-  onReconnect,
-  showReconnect = true,
 }: {
   message: string;
-  accent: string;
   onRetry: () => void;
-  onReconnect: () => void;
-  showReconnect?: boolean;
 }) => (
   <View style={{ minHeight: 122, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 15 }}>
     <Text style={{ color: '#A1A1A6', fontSize: 12, fontWeight: '600', textAlign: 'center' }}>{message}</Text>
     <View style={{ flexDirection: 'row', gap: 9, marginTop: 13 }}>
-      <TouchableOpacity onPress={onRetry} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Retry Spotify loading" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#252529' }}>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Retry YouTube Music catalog" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#252529' }}>
         <Text style={{ color: 'white', fontSize: 12, fontWeight: '700' }}>Retry</Text>
       </TouchableOpacity>
-      {showReconnect ? (
-        <TouchableOpacity onPress={onReconnect} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Reconnect Spotify" style={{ minHeight: 37, borderRadius: 19, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: accent }}>
-          <Text style={{ color: 'white', fontSize: 12, fontWeight: '800' }}>Reconnect Spotify</Text>
-        </TouchableOpacity>
-      ) : null}
     </View>
   </View>
 );
@@ -694,21 +668,23 @@ export const HomeScreen = () => {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const { activeTrack, playTrack, togglePlayback } = usePlaybackActions();
   const { isDark, colors } = useAppearanceTheme();
-  const [spotifyHomeContent, setSpotifyHomeContent] = useState<SpotifyHomeContent>({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
-  const [spotifyConnected, setSpotifyConnected] = useState(false);
-  const [spotifyConnectionChecked, setSpotifyConnectionChecked] = useState(false);
-  const [spotifyLoading, setSpotifyLoading] = useState(true);
-  const [spotifyError, setSpotifyError] = useState('');
-  const spotifyRequestId = useRef(0);
-  const spotifyMadeForYouCards = useMemo<SpotifyMadeForYouCard[]>(() => (
-    spotifyHomeContent.madeForYou.length ? spotifyHomeContent.madeForYou : spotifyHomeContent.topTracks.map((track) => ({
-      id: track.id,
-      title: track.title,
-      subtitle: `${track.artist} · ${track.album}`,
-      artwork: track.artwork,
-      url: track.shareUrl || `https://open.spotify.com/track/${encodeURIComponent(track.providerId ?? '')}`,
-    }))
-  ), [spotifyHomeContent.madeForYou, spotifyHomeContent.topTracks]);
+  const [catalogSections, setCatalogSections] = useState<YouTubeMusicSection[]>([]);
+  const [chartSections, setChartSections] = useState<YouTubeMusicSection[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState('');
+  const [chartsError, setChartsError] = useState('');
+  const catalogRequestId = useRef(0);
+  const recommendationTracks = useMemo(() => {
+    const tracks = catalogSections.flatMap((section) => section.items.filter((item): item is YouTubeMusicTrack => 'videoId' in item));
+    return [...new Map(tracks.map((track) => [track.videoId, track])).values()];
+  }, [catalogSections]);
+  const chartTracks = useMemo(() => {
+    const tracks = chartSections.flatMap((section) => section.items.filter((item): item is YouTubeMusicTrack => 'videoId' in item));
+    return [...new Map(tracks.map((track) => [track.videoId, track])).values()];
+  }, [chartSections]);
+  const featuredPlaylists = useMemo(() => (
+    catalogSections.flatMap((section) => section.items.filter((item): item is YouTubeMusicCollection => item.kind === 'playlist'))
+  ), [catalogSections]);
   const [quranSurahs, setQuranSurahs] = useState<QuranSurah[]>([]);
   const [quranLoading, setQuranLoading] = useState(true);
   const [quranUnavailable, setQuranUnavailable] = useState(false);
@@ -775,40 +751,37 @@ export const HomeScreen = () => {
     return () => intro.stop();
   }, [introOpacity, introY]);
 
-  const loadSpotifyHome = useCallback(async () => {
-    const requestId = ++spotifyRequestId.current;
-    setSpotifyLoading(true);
-    setSpotifyError('');
-    try {
-      const connected = await SpotifyAccountAuthService.hasHomeAccess();
-      if (spotifyRequestId.current !== requestId) return;
-      setSpotifyConnected(connected);
-      setSpotifyConnectionChecked(true);
-      if (!connected) {
-        setSpotifyHomeContent({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
-        return;
-      }
-      const content = await SpotifyCatalogService.getHomeContent();
-      if (spotifyRequestId.current !== requestId) return;
-      setSpotifyHomeContent(content);
-      setSpotifyError(content.playlistsError ?? '');
-    } catch (error) {
-      if (spotifyRequestId.current !== requestId) return;
-      const stillConnected = await SpotifyAccountAuthService.hasHomeAccess().catch(() => false);
-      if (spotifyRequestId.current !== requestId) return;
-      setSpotifyConnected(stillConnected);
-      setSpotifyConnectionChecked(true);
-      if (!stillConnected) setSpotifyHomeContent({ playlists: [], topTracks: [], madeForYouTitle: '', madeForYou: [], topMixesTitle: '', topMixes: [] });
-      setSpotifyError(error instanceof Error ? error.message : 'Spotify music could not be loaded.');
-    } finally {
-      if (spotifyRequestId.current === requestId) setSpotifyLoading(false);
+  const loadYouTubeMusicCatalog = useCallback(async () => {
+    const requestId = ++catalogRequestId.current;
+    setCatalogLoading(true);
+    setCatalogError('');
+    setChartsError('');
+    const [recommendationsResult, chartsResult] = await Promise.allSettled([
+      YouTubeMusicCatalogService.getRecommendations(),
+      YouTubeMusicCatalogService.getCharts(),
+    ]);
+    if (catalogRequestId.current !== requestId) return;
+    if (recommendationsResult.status === 'fulfilled') setCatalogSections(recommendationsResult.value);
+    else {
+      setCatalogSections([]);
+      setCatalogError(recommendationsResult.reason instanceof Error
+        ? recommendationsResult.reason.message
+        : 'YouTube Music guest recommendations are unavailable.');
     }
+    if (chartsResult.status === 'fulfilled') setChartSections(chartsResult.value);
+    else {
+      setChartSections([]);
+      setChartsError(chartsResult.reason instanceof Error
+        ? chartsResult.reason.message
+        : 'YouTube Music charts are unavailable.');
+    }
+    setCatalogLoading(false);
   }, []);
 
   useFocusEffect(useCallback(() => {
-    void loadSpotifyHome();
-    return () => { spotifyRequestId.current += 1; };
-  }, [loadSpotifyHome]));
+    void loadYouTubeMusicCatalog();
+    return () => { catalogRequestId.current += 1; };
+  }, [loadYouTubeMusicCatalog]));
 
   useEffect(() => {
     let mounted = true;
@@ -990,8 +963,8 @@ export const HomeScreen = () => {
     setRadioUnavailable(false);
     retryQuranCatalog();
     setRefreshKey((current) => current + 1);
-    void loadSpotifyHome();
-  }, [loadSpotifyHome, retryQuranCatalog]);
+    void loadYouTubeMusicCatalog();
+  }, [loadYouTubeMusicCatalog, retryQuranCatalog]);
 
   const playQuranSurah = useCallback((reciter: QuranReciter, startingSurahNumber = 1) => {
     if (quranLoading) return;
@@ -1021,34 +994,20 @@ export const HomeScreen = () => {
     else playTrack(selectedTrack, queue);
   }, [activeTrack?.id, playTrack, quranLoading, quranSurahs, quranUnavailable, retryQuranCatalog, togglePlayback]);
 
-  const connectSpotify = useCallback(async () => {
-    try {
-      await SpotifyAccountAuthService.connectAndSave();
-      await loadSpotifyHome();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Spotify sign-in could not be completed.';
-      if (!/cancelled/i.test(message)) Alert.alert('Could not connect Spotify', message);
-    }
-  }, [loadSpotifyHome]);
-
-  const playSpotifyContext = useCallback((item: SpotifyMadeForYouCard | SpotifyPlaylist) => {
-    const contextUri = item.id.startsWith('spotify:') ? item.id : `spotify:playlist:${item.id}`;
-    const track: Track = {
-      id: `spotify-context:${contextUri}`,
-      provider: 'spotify',
-      spotifyContextUri: contextUri,
-      title: 'title' in item ? item.title : item.name,
-      artist: 'subtitle' in item ? item.subtitle : item.owner,
-      album: '',
-      duration: '—',
-      durationSeconds: 0,
-      artwork: item.artwork,
-      shareUrl: item.url,
-      downloadUrl: null,
-      downloadAllowed: false,
-    };
-    playTrack(track, [track]);
-  }, [playTrack]);
+  const openYouTubeMusicPlaylist = useCallback((playlist: YouTubeMusicCollection) => {
+    const playlistId = playlist.playlistId;
+    if (!playlistId) return;
+    navigation.navigate('Library', {
+      screen: 'PlaylistTracks',
+      params: {
+        playlistId: playlist.id,
+        title: playlist.title,
+        youtubeMusicPlaylistId: playlistId,
+        youtubeMusicArtwork: playlist.artwork,
+        youtubeMusicOwner: playlist.owner ?? playlist.subtitle,
+      },
+    });
+  }, [navigation]);
 
   const playStation = useCallback((station: RadioStation) => {
     const track = toStationTrack(station);
@@ -1088,7 +1047,7 @@ export const HomeScreen = () => {
         <Animated.ScrollView
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={spotifyLoading || radioLoading || quranLoading} onRefresh={refreshDiscovery} tintColor="#FA5265" colors={['#FA5265']} />}
+          refreshControl={<RefreshControl refreshing={catalogLoading || radioLoading || quranLoading} onRefresh={refreshDiscovery} tintColor="#FA5265" colors={['#FA5265']} />}
           onScroll={homeScrollHandler}
           scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12 + topInsetCompensation, paddingBottom: 190 }}
@@ -1111,47 +1070,38 @@ export const HomeScreen = () => {
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15 }}>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>{spotifyHomeContent.madeForYouTitle || 'Made for you'}</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
-                  {spotifyConnected ? (spotifyHomeContent.madeForYou.length ? 'Personalized Spotify mixes and picks' : 'Based on your Spotify listening') : 'Personalized Spotify picks, ready when you connect'}
-                </Text>
+                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>YouTube Music picks</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>Guest catalog · no sign-in</Text>
               </View>
-              {spotifyConnected ? (spotifyLoading ? <ActivityIndicator color="#FA5265" size="small" /> : (
-                <TouchableOpacity onPress={() => void loadSpotifyHome()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh Spotify recommendations" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
+              {catalogLoading ? <ActivityIndicator color="#C6A6E8" size="small" /> : (
+                <TouchableOpacity onPress={() => void loadYouTubeMusicCatalog()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh YouTube Music guest catalog" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
                   <Ionicons name="refresh" size={17} color="#B7B7BC" />
                 </TouchableOpacity>
-              )) : null}
+              )}
             </View>
 
-            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyMadeForYouCards.length === 0) ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
-            ) : !spotifyConnected ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
-            ) : spotifyHomeContent.homeError ? (
-              <SpotifyShelfError
-                message={spotifyHomeContent.homeError}
-                accent="#FA243C"
-                onRetry={() => void loadSpotifyHome()}
-                onReconnect={connectSpotify}
-                showReconnect={!/client\/request not allowed/i.test(spotifyHomeContent.homeError)}
-              />
-            ) : spotifyMadeForYouCards.length ? (
+            {catalogLoading && recommendationTracks.length === 0 ? (
+              <CatalogShelfSkeleton width={cardWidth} />
+            ) : catalogError && recommendationTracks.length === 0 ? (
+              <CatalogShelfError message={catalogError} onRetry={() => void loadYouTubeMusicCatalog()} />
+            ) : recommendationTracks.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
-                {spotifyMadeForYouCards.map((card) => (
-                  <SpotifyShelfCard
-                    key={card.id}
-                    title={card.title}
-                    subtitle={card.subtitle}
-                    artwork={card.artwork}
+                {recommendationTracks.slice(0, 12).map((track) => (
+                  <CatalogShelfCard
+                    key={track.id}
+                    title={track.title}
+                    subtitle={track.artist}
+                    artwork={track.artwork}
                     width={cardWidth}
-                    onPress={() => playSpotifyContext(card)}
+                    kind="song"
+                    onPress={() => Alert.alert(track.title, 'YouTube Music guest catalog provides metadata. In-app playback needs a supported audio source.')}
                   />
                 ))}
               </ScrollView>
             ) : (
               <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
-                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>Your picks are still taking shape</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>Listen to more music on Spotify and your personalized picks will appear here.</Text>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>No guest recommendations available</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>Search the public catalog or refresh to try again.</Text>
               </View>
             )}
 
@@ -1196,96 +1146,67 @@ export const HomeScreen = () => {
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 37, marginBottom: 15 }}>
               <View style={{ width: 37, height: 37, borderRadius: 19, backgroundColor: '#211925', alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
-                <FontAwesome name="spotify" size={17} color="#1ED760" />
+                <Ionicons name="trending-up" size={19} color="#C6A6E8" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>{spotifyHomeContent.topMixesTitle || 'Your top mixes'}</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>
-                  {spotifyConnected ? 'Daily mixes and personalized genre mixes from Spotify' : 'Your personalized Spotify mixes, ready when you connect'}
-                </Text>
+                <Text style={{ color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>YouTube Music charts</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, fontWeight: '500', marginTop: 3 }}>Public guest catalog trends</Text>
               </View>
-              {spotifyConnected ? (spotifyLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : (
-                <TouchableOpacity onPress={() => void loadSpotifyHome()} hitSlop={10} accessibilityRole="button" accessibilityLabel="Refresh Spotify top mixes" style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#171719', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="refresh" size={17} color="#B7B7BC" />
-                </TouchableOpacity>
-              )) : null}
+              {catalogLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : null}
             </View>
 
-            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyHomeContent.topMixes.length === 0) ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} />
-            ) : !spotifyConnected ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked />
-            ) : spotifyHomeContent.homeError ? (
-              <SpotifyShelfError
-                message={spotifyHomeContent.homeError}
-                accent="#FA243C"
-                onRetry={() => void loadSpotifyHome()}
-                onReconnect={connectSpotify}
-                showReconnect={!/client\/request not allowed/i.test(spotifyHomeContent.homeError)}
-              />
-            ) : spotifyHomeContent.topMixes.length ? (
+            {catalogLoading && chartTracks.length === 0 ? (
+              <CatalogShelfSkeleton width={cardWidth} />
+            ) : chartsError && chartTracks.length === 0 ? (
+              <CatalogShelfError message={chartsError} onRetry={() => void loadYouTubeMusicCatalog()} />
+            ) : chartTracks.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
-                {spotifyHomeContent.topMixes.map((mix) => (
-                  <SpotifyShelfCard
-                    key={mix.id}
-                    title={mix.title}
-                    subtitle={mix.subtitle}
-                    artwork={mix.artwork}
+                {chartTracks.slice(0, 12).map((track) => (
+                  <CatalogShelfCard
+                    key={track.id}
+                    title={track.title}
+                    subtitle={track.artist}
+                    artwork={track.artwork}
                     width={cardWidth}
-                    onPress={() => playSpotifyContext(mix)}
+                    kind="song"
+                    onPress={() => Alert.alert(track.title, 'YouTube Music guest catalog provides metadata. In-app playback needs a supported audio source.')}
                   />
                 ))}
               </ScrollView>
             ) : (
               <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
-                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>Your mixes are still taking shape</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>Spotify will show your Daily Mixes and genre mixes here when they’re available.</Text>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>No chart tracks available</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>The guest catalog did not return chart items.</Text>
               </View>
             )}
 
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 37, marginBottom: 15 }}>
-              <Text style={{ flex: 1, color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Your Spotify Playlists</Text>
-              {spotifyConnected && spotifyLoading ? <ActivityIndicator color="#D4B2E4" size="small" /> : null}
+              <Text style={{ flex: 1, color: 'white', fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: -0.45 }}>Featured playlists</Text>
+              {catalogLoading && featuredPlaylists.length === 0 ? <ActivityIndicator color="#D4B2E4" size="small" /> : null}
             </View>
 
-            {!spotifyConnectionChecked || (spotifyConnected && spotifyLoading && spotifyHomeContent.playlists.length === 0) ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked={!spotifyConnected} showConnect={false} />
-            ) : !spotifyConnected ? (
-              <SpotifyShelfSkeleton width={cardWidth} onConnect={connectSpotify} locked showConnect={false} />
-            ) : spotifyError && spotifyHomeContent.playlists.length === 0 ? (
-              <SpotifyShelfError
-                message={spotifyError}
-                accent="#FA243C"
-                onRetry={() => void loadSpotifyHome()}
-                onReconnect={connectSpotify}
-                showReconnect={!/client\/request not allowed/i.test(spotifyError)}
-              />
-            ) : spotifyHomeContent.playlists.length ? (
+            {catalogLoading && featuredPlaylists.length === 0 ? (
+              <CatalogShelfSkeleton width={cardWidth} />
+            ) : catalogError && featuredPlaylists.length === 0 ? (
+              <CatalogShelfError message={catalogError} onRetry={() => void loadYouTubeMusicCatalog()} />
+            ) : featuredPlaylists.length ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingRight: 7, paddingBottom: 2 }}>
-                {spotifyHomeContent.playlists.map((playlist: SpotifyPlaylist) => (
-                  <SpotifyShelfCard
+                {featuredPlaylists.slice(0, 12).map((playlist) => (
+                  <CatalogShelfCard
                     key={playlist.id}
-                    title={playlist.name}
-                    subtitle={playlist.owner}
+                    title={playlist.title}
+                    subtitle={playlist.owner || playlist.subtitle || 'YouTube Music'}
                     artwork={playlist.artwork}
                     width={cardWidth}
-                    onPress={() => navigation.navigate('Library', {
-                      screen: 'PlaylistTracks',
-                      params: {
-                        playlistId: `spotify:${playlist.id}`,
-                        title: playlist.name,
-                        spotifyPlaylistId: playlist.id,
-                        spotifyArtwork: playlist.artwork,
-                        spotifyOwner: playlist.owner,
-                      },
-                    })}
+                    kind="playlist"
+                    onPress={() => openYouTubeMusicPlaylist(playlist)}
                   />
                 ))}
               </ScrollView>
             ) : (
               <View style={{ minHeight: 104, borderRadius: 20, backgroundColor: '#121214', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 }}>
-                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>No playlists to show</Text>
-                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5 }}>Follow or create playlists in Spotify.</Text>
+                <Text style={{ color: 'white', fontSize: 15, fontWeight: '700' }}>No featured playlists available</Text>
+                <Text style={{ color: '#8E8E93', fontSize: 12, marginTop: 5, textAlign: 'center' }}>The guest catalog did not return playlists.</Text>
               </View>
             )}
 

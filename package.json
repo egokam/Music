@@ -1,6 +1,7 @@
 {
   "name": "musiqapp",
   "version": "3.3.9",
+  "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "https://github.com/egokam/MusicLocal.git"
@@ -20,7 +21,6 @@
     "expo-app-intents": "~0.5.24",
     "expo-asset": "~58.0.20",
     "expo-audio": "~58.0.11",
-    "expo-auth-session": "~58.0.21",
     "expo-awesome-app-icon": "^2.2.1",
     "expo-background-task": "~58.0.12",
     "expo-blur": "~58.0.5",
@@ -47,7 +47,6 @@
     "expo-modules-core": "~58.0.30",
     "jpeg-js": "^0.4.4",
     "music-metadata": "^10.5.1",
-    "musiq-spotify-native": "file:modules/musiq-spotify-native",
     "nativewind": "^2.0.11",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
@@ -79,8 +78,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "lint": "expo lint",
-    "eas-build-pre-install": "bash modules/musiq-spotify-native/scripts/eas-build-pre-install.sh"
+    "lint": "expo lint"
   },
   "react-native-audio-api": {
     "enableFFmpeg": true

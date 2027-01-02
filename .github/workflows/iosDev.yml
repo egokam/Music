@@ -32,7 +32,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm ci
 
-      - name: Set up Rust for Mystify Spotify playback
+      - name: Set up Rust for YouTube Music playback
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios

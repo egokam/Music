@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentClass } from 'react';
 import type { ReactNode } from 'react';
 import { Alert, Animated, AppState, Easing, NativeModules, StatusBar } from 'react-native';
 import { NavigationContainer, useFocusEffect } from '@react-navigation/native';
@@ -7,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSharedValue, withSpring } from 'react-native-reanimated';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlaylist, useAudioPlaylistStatus, type AudioLockScreenOptions, type AudioMetadata, type AudioPlaylist, type AudioSource } from 'expo-audio';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { Image as ExpoImage } from 'expo-image';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -29,19 +31,19 @@ import { LibraryScreen } from './src/screens/LibraryScreen';
 import { RadioScreen } from './src/screens/RadioScreen';
 import { SearchScreen } from './src/screens/SearchScreen';
 import { MusicCatalogService, getMusicApiHeaders, parseLyrics, parseTtmlLyrics, type TrackEditChanges } from './src/services/MusicCatalogService';
+import { YouTubeGuestEngine } from './modules/musiq-youtube-guest-engine/src';
+import { createYouTubePoTokenWatchScript, YOUTUBE_PO_TOKEN_BOOTSTRAP } from './modules/musiq-youtube-guest-engine/src/YouTubePoTokenBridge';
 import { LrcCheckerService } from './src/services/LrcCheckerService';
 import { OfflineMusicService } from './src/services/OfflineMusicService';
 import { Id3SynchronizedLyricsService } from './src/services/Id3SynchronizedLyricsService';
 import { PlaylistStorageService } from './src/services/PlaylistStorageService';
-import { SpotifyCatalogService } from './src/services/SpotifyCatalogService';
-import { SpotifyAccountAuthService } from './src/services/SpotifyAccountAuthService';
-import { SpotifyNativePlaybackService, type SpotifyNativeTrack } from 'musiq-spotify-native';
 import type { PlaylistCoverDesignId, PlaylistCoverSelection, PlaylistSummary, Track } from './src/types';
 import './styles.css';
 
 type SystemVolumeManager = typeof import('react-native-volume-manager').VolumeManager;
 
 const Tab = createBottomTabNavigator();
+const CompatibleWebView = WebView as unknown as ComponentClass<any>;
 const playbackCountsFile = new File(Paths.document, 'musiqapp-play-counts.json');
 const lineSyncedWordWavePreferenceKey = 'musiqapp-line-synced-word-wave-enabled';
 const lyricCascadeEnabledPreferenceKey = 'musiqapp-lyric-cascade-enabled';
@@ -220,32 +222,6 @@ const getNativePlaylistEntries = (queue: Track[], downloadedTracks: Track[]): Na
   });
 };
 
-const mapNativeSpotifyTrack = (track: SpotifyNativeTrack): Track => {
-  const id = track.uri.replace(/^spotify:track:/, '');
-  const durationSeconds = Math.max(0, track.durationMs / 1_000);
-  return {
-    id: `spotify:${id}`,
-    provider: 'spotify',
-    providerId: id,
-    title: track.title,
-    artist: track.artist || 'Unknown artist',
-    album: track.album || 'Spotify',
-    durationSeconds,
-    duration: durationSeconds > 0
-      ? `${Math.floor(durationSeconds / 60)}:${String(Math.floor(durationSeconds % 60)).padStart(2, '0')}`
-      : '—',
-    artwork: track.artwork,
-    shareUrl: `https://open.spotify.com/track/${encodeURIComponent(id)}`,
-    downloadUrl: null,
-    downloadAllowed: false,
-  };
-};
-
-const isMystifySpotifyTrack = (track: Track | null | undefined): boolean => (
-  track?.provider === 'spotify'
-  && Boolean(track.localUri?.includes('musiq-rust-player/'))
-);
-
 const getNativePlaylistLoopMode = (
   activeTrack: Track | null,
   repeatMode: RepeatMode,
@@ -258,7 +234,6 @@ const getNativePlaylistLoopMode = (
   if (activeTrack?.provider === 'radio' || activeTrack?.provider === 'audius') {
     return nativeQueueMatches ? 'all' : 'none';
   }
-  if (isMystifySpotifyTrack(activeTrack)) return 'single';
   if (repeatMode === 'one') return 'single';
   return repeatMode === 'all' && nativeQueueMatches ? 'all' : 'none';
 };
@@ -317,6 +292,177 @@ const PlayerStatusBridge = ({
   return null;
 };
 
+const YouTubeGuestStatusBridge = ({
+  enabled,
+  trackId,
+  onStatus,
+}: {
+  enabled: boolean;
+  trackId: string | null;
+  onStatus: (status: PlayerPlaybackStatus) => void;
+}) => {
+  useEffect(() => {
+    if (!enabled || !trackId) return;
+    let cancelled = false;
+    let hasFinishBaseline = false;
+    let lastFinishSequence = 0;
+    let lastReportedError: string | null = null;
+
+    const refresh = async () => {
+      try {
+        const status = await YouTubeGuestEngine.status();
+        if (cancelled) return;
+        if (status.error && status.error !== lastReportedError) {
+          lastReportedError = status.error;
+          Alert.alert('YouTube Music playback stopped', status.error);
+        } else if (!status.error) {
+          lastReportedError = null;
+        }
+        if (!hasFinishBaseline) {
+          hasFinishBaseline = true;
+          lastFinishSequence = status.finishSequence;
+        }
+        const didJustFinish = status.finishSequence > lastFinishSequence;
+        if (didJustFinish) lastFinishSequence = status.finishSequence;
+        const nextStatus: PlayerPlaybackStatus = {
+          trackId,
+          currentTime: status.currentTimeSeconds,
+          duration: status.durationSeconds,
+          playing: status.playing,
+          didJustFinish,
+          playbackRate: 1,
+        };
+        publishPlayerPlaybackStatus(nextStatus);
+        onStatus(nextStatus);
+      } catch {
+        // Keep the shared player UI alive if the native engine is restarting.
+      }
+    };
+
+    void refresh();
+    const timer = setInterval(() => void refresh(), PLAYER_STATUS_UPDATE_INTERVAL_MS);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refresh();
+    });
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      appStateSubscription.remove();
+    };
+  }, [enabled, onStatus, trackId]);
+
+  return null;
+};
+
+const YouTubeGuestPoTokenBridge = ({ enabled }: { enabled: boolean }) => {
+  const webViewRef = useRef<WebView>(null);
+  const [initialBinding, setInitialBinding] = useState<string | null>(null);
+  const currentBindingRef = useRef<string | null>(null);
+  const firstBindingRef = useRef<string | null>(null);
+  const browserReadyRef = useRef(false);
+  const requestInFlightRef = useRef(false);
+
+  const injectTokenRequest = useCallback((binding: string, shouldMint: boolean) => {
+    webViewRef.current?.injectJavaScript(createYouTubePoTokenWatchScript(binding, shouldMint));
+  }, []);
+
+  const failCurrentRequest = useCallback(() => {
+    const binding = currentBindingRef.current;
+    if (!binding) return;
+    currentBindingRef.current = null;
+    requestInFlightRef.current = false;
+    void YouTubeGuestEngine.provideToken(binding, null).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      browserReadyRef.current = false;
+      requestInFlightRef.current = false;
+      currentBindingRef.current = null;
+      firstBindingRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const pollForRequest = async () => {
+      if (!requestInFlightRef.current) {
+        try {
+          const binding = await YouTubeGuestEngine.nextTokenRequest();
+          if (!cancelled && binding) {
+            requestInFlightRef.current = true;
+            currentBindingRef.current = binding;
+            if (!browserReadyRef.current) {
+              firstBindingRef.current = binding;
+              setInitialBinding(binding);
+            } else {
+              injectTokenRequest(binding, true);
+            }
+          }
+        } catch {
+          // The engine may be shutting down as the active track changes.
+        }
+      }
+      if (!cancelled) timer = setTimeout(() => void pollForRequest(), 200);
+    };
+
+    void pollForRequest();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      failCurrentRequest();
+    };
+  }, [enabled, failCurrentRequest, injectTokenRequest]);
+
+  const onMessage = useCallback((event: WebViewMessageEvent) => {
+    let message: { binding?: unknown; token?: unknown };
+    try {
+      message = JSON.parse(event.nativeEvent.data) as { binding?: unknown; token?: unknown };
+    } catch {
+      return;
+    }
+    const binding = currentBindingRef.current;
+    if (!binding || message.binding !== binding) return;
+    const token = typeof message.token === 'string' ? message.token : null;
+    currentBindingRef.current = null;
+    requestInFlightRef.current = false;
+    void YouTubeGuestEngine.provideToken(binding, token).catch(() => undefined);
+  }, []);
+
+  if (!enabled || !initialBinding) return null;
+  return (
+    <CompatibleWebView
+      ref={webViewRef}
+      source={{ uri: `https://music.youtube.com/?binding=${encodeURIComponent(initialBinding)}` }}
+      injectedJavaScriptBeforeContentLoaded={YOUTUBE_PO_TOKEN_BOOTSTRAP}
+      javaScriptEnabled
+      domStorageEnabled
+      sharedCookiesEnabled
+      thirdPartyCookiesEnabled
+      originWhitelist={['https://*']}
+      onMessage={onMessage}
+      onLoadEnd={() => {
+        browserReadyRef.current = true;
+        const binding = currentBindingRef.current;
+        if (binding) {
+          if (binding === firstBindingRef.current) {
+            webViewRef.current?.injectJavaScript(
+              `if (typeof window.sonoraPoToken !== 'function') { ${YOUTUBE_PO_TOKEN_BOOTSTRAP} }; true;`,
+            );
+          }
+          injectTokenRequest(binding, true);
+        }
+      }}
+      onError={() => {
+        browserReadyRef.current = false;
+        failCurrentRequest();
+      }}
+      style={{ position: 'absolute', left: -2, top: -2, width: 1, height: 1, opacity: 0 }}
+      pointerEvents="none"
+    />
+  );
+};
+
 export default function App() {
   return (
     <AppearanceThemeProvider>
@@ -327,42 +473,34 @@ export default function App() {
 
 function AppContent() {
   const { colors, isDark } = useAppearanceTheme();
-  const activeTrackRef = useRef<Track | null>(null);
   const startupFadeOpacity = useRef(new Animated.Value(0)).current;
   const startupFadeStarted = useRef(false);
   const expoPlaylist = useAudioPlaylist({ updateInterval: PLAYER_STATUS_UPDATE_INTERVAL_MS });
+  const youtubeGuestActiveRef = useRef(false);
   const player = useMemo(() => ({
-    play: () => {
-      expoPlaylist.play();
-      if (isMystifySpotifyTrack(activeTrackRef.current)) {
-        void SpotifyNativePlaybackService.playerAction('play').catch(() => undefined);
-      }
-    },
-    pause: () => {
-      expoPlaylist.pause();
-      if (isMystifySpotifyTrack(activeTrackRef.current)) {
-        void SpotifyNativePlaybackService.playerAction('pause').catch(() => undefined);
-      }
-    },
-    seekTo: (seconds: number) => {
-      const safeSeconds = Math.max(0, seconds);
-      if (isMystifySpotifyTrack(activeTrackRef.current)) {
-        void SpotifyNativePlaybackService.playerAction('seek', String(safeSeconds)).catch(() => undefined);
-      }
-      return expoPlaylist.seekTo(safeSeconds);
-    },
+    play: () => youtubeGuestActiveRef.current
+      ? void YouTubeGuestEngine.play().catch(() => undefined)
+      : expoPlaylist.play(),
+    pause: () => youtubeGuestActiveRef.current
+      ? void YouTubeGuestEngine.pause().catch(() => undefined)
+      : expoPlaylist.pause(),
+    seekTo: (seconds: number) => youtubeGuestActiveRef.current
+      ? YouTubeGuestEngine.seek(seconds)
+      : expoPlaylist.seekTo(seconds),
     setVolume: (volume: number) => {
-      expoPlaylist.volume = volume;
-      if (isMystifySpotifyTrack(activeTrackRef.current)) {
-        void SpotifyNativePlaybackService.playerAction('volume', String(volume)).catch(() => undefined);
-      }
+      if (youtubeGuestActiveRef.current) void YouTubeGuestEngine.setGain(volume);
+      else expoPlaylist.volume = volume;
     },
-    setActiveForLockScreen: (active: boolean, metadata?: AudioMetadata, options?: AudioLockScreenOptions) => expoPlaylist.setActiveForLockScreen(active, metadata, options),
-    updateLockScreenMetadata: (metadata: AudioMetadata) => expoPlaylist.updateLockScreenMetadata(metadata),
+    setActiveForLockScreen: (active: boolean, metadata?: AudioMetadata, options?: AudioLockScreenOptions) => {
+      if (!youtubeGuestActiveRef.current) expoPlaylist.setActiveForLockScreen(active, metadata, options);
+    },
+    updateLockScreenMetadata: (metadata: AudioMetadata) => {
+      if (!youtubeGuestActiveRef.current) expoPlaylist.updateLockScreenMetadata(metadata);
+    },
     setPlaybackRate: (rate: number, _quality?: 'low' | 'medium' | 'high') => {
-      expoPlaylist.playbackRate = rate;
+      if (!youtubeGuestActiveRef.current) expoPlaylist.playbackRate = rate;
     },
-  }), [activeTrackRef, expoPlaylist]);
+  }), [expoPlaylist]);
   const [playerVolume, setPlayerVolumeState] = useState(1);
   const [playerIsPlaying, setPlayerIsPlaying] = useState(false);
   const [playerDuration, setPlayerDuration] = useState(0);
@@ -449,6 +587,9 @@ function AppContent() {
   const playCountsRef = useRef<PlaybackCounts>({});
   const favoriteStateLoaded = useRef(false);
   const queueRef = useRef<Track[]>([]);
+  const activeTrackRef = useRef<Track | null>(null);
+  const playbackStartRequestRef = useRef(0);
+  const youtubeGuestCommandsRef = useRef<Promise<void>>(Promise.resolve());
   const resolvedLyricsCacheRef = useRef(new Map<string, LyricsResolutionCacheEntry>());
   const lyricsResolutionRequestsRef = useRef(new Map<string, LyricsResolutionRequest>());
   const lyricsResolutionVersionsRef = useRef(new Map<string, number>());
@@ -464,9 +605,7 @@ function AppContent() {
   const getPlaylistTrackId = useCallback((index: number) => playlistTrackIdsRef.current[index] ?? null, []);
   const playlistTrackSourceKeysRef = useRef<string[]>([]);
   const pendingPlaylistTrackIdRef = useRef<string | null>(null);
-  const spotifyPrepareRequestRef = useRef(0);
   const rewindSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const fastForwardSeekIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const searchGeneration = useRef(0);
   const handledFinishedTrack = useRef<string | null>(null);
   const loadingAudiusMixPages = useRef(new Set<string>());
@@ -1043,126 +1182,57 @@ function AppContent() {
   }, [getLyricsResolutionVersion, incrementPlayCount, resolveTrackLyrics]);
 
   const playSelectedTrack = useCallback((track: Track, nextQueue: Track[]) => {
-    const requestId = ++spotifyPrepareRequestRef.current;
+    const startRequest = ++playbackStartRequestRef.current;
     const offlineTrack = downloadsRef.current.find((saved) => saved.id === track.id);
     const selectedTrack = offlineTrack ?? track;
     const queueWithSelectedTrack = nextQueue.some((item) => item.id === selectedTrack.id)
       ? nextQueue
       : [selectedTrack, ...nextQueue];
 
-    if ((selectedTrack.provider === 'spotify' && !selectedTrack.localUri) || isMystifySpotifyTrack(selectedTrack)) {
-      player.pause();
-      playerPlayingRef.current = false;
-      setPlayerIsPlaying(false);
-      void (async () => {
+    if (selectedTrack.provider === 'youtube-music' && !selectedTrack.localUri) {
+      if (!YouTubeGuestEngine.available) {
+        Alert.alert(
+          'YouTube Music needs a development build',
+          'Expo Go does not include the native Rust player. Use the Music development build to play YouTube Music tracks.',
+        );
+        return;
+      }
+      if (!youtubeGuestActiveRef.current) {
         try {
-          const credentials = await SpotifyAccountAuthService.getPlaybackCredentials();
-          if (!credentials) throw new Error('Connect Spotify again before playing this track.');
-
-          let spotifyQueue: Track[];
-          if (selectedTrack.spotifyContextUri) {
-            const context = selectedTrack.spotifyContextUri;
-            if (context.startsWith('spotify:playlist:')) {
-              const playlistTracks = await SpotifyNativePlaybackService.loadPlaylistTracks(
-                context,
-                credentials.accessToken,
-                credentials.refreshToken,
-                credentials.accessTokenExpiresAt,
-              );
-              spotifyQueue = playlistTracks.map(mapNativeSpotifyTrack);
-            } else if (context.startsWith('spotify:album:')) {
-              const id = context.slice('spotify:album:'.length);
-              spotifyQueue = await SpotifyCatalogService.getAlbumTracks({
-                id,
-                name: selectedTrack.title,
-                artist: selectedTrack.artist,
-                artwork: selectedTrack.artwork,
-                releaseDate: '',
-                trackCount: 0,
-                url: selectedTrack.shareUrl ?? '',
-              });
-            } else if (context.startsWith('spotify:artist:')) {
-              const id = context.slice('spotify:artist:'.length);
-              spotifyQueue = await SpotifyCatalogService.getArtistTracks({
-                id,
-                name: selectedTrack.title,
-                artwork: selectedTrack.artwork,
-                url: selectedTrack.shareUrl ?? '',
-              });
-            } else {
-              throw new Error('This Spotify collection cannot be played by the local player.');
-            }
-            if (spotifyQueue.length === 0) throw new Error('Spotify did not return playable tracks for this collection.');
-          } else {
-            spotifyQueue = queueWithSelectedTrack;
-          }
-
-          const firstTrack = selectedTrack.spotifyContextUri ? spotifyQueue[0] : selectedTrack;
-          const trackId = firstTrack.providerId || firstTrack.id.replace(/^spotify:/, '');
-          if (!trackId) throw new Error('Spotify did not provide a playable track ID.');
-          const nextPlaybackQueue = selectedTrack.spotifyContextUri
-            ? spotifyQueue
-            : queueWithSelectedTrack;
-          const keepAliveByDuration = new Map<number, Promise<string>>();
-          const queueWithPlayableTrack = await Promise.all(nextPlaybackQueue.map(async (queuedTrack) => {
-            if (queuedTrack.provider !== 'spotify') return queuedTrack;
-            const duration = Math.max(1, queuedTrack.durationSeconds ?? 1);
-            let keepAliveRequest = keepAliveByDuration.get(duration);
-            if (!keepAliveRequest) {
-              keepAliveRequest = SpotifyNativePlaybackService.prepareKeepAliveTrack(duration);
-              keepAliveByDuration.set(duration, keepAliveRequest);
-            }
-            const keepAliveUri = await keepAliveRequest;
-            return { ...queuedTrack, localUri: keepAliveUri };
-          }));
-          if (requestId !== spotifyPrepareRequestRef.current) return;
-          const playableTrack = queueWithPlayableTrack.find((queuedTrack) => queuedTrack.id === firstTrack.id)
-            ?? { ...firstTrack, localUri: await SpotifyNativePlaybackService.prepareKeepAliveTrack(firstTrack.durationSeconds ?? 1) };
-          const nativeStatus = await SpotifyNativePlaybackService.startTrack(
-            `spotify:track:${trackId}`,
-            credentials.accessToken,
-            credentials.refreshToken,
-            credentials.accessTokenExpiresAt,
-            firstTrack.durationSeconds ?? 0,
-          );
-          if (requestId !== spotifyPrepareRequestRef.current) return;
-
-          // Expo Audio carries the native lock-screen/media-session lifecycle in
-          // the background. This source is silent; the desktop Rust engine plays
-          // Mystify's GrowingReader through FileTrackSource and am_audio::Engine.
-          activateTrack(playableTrack);
-          updatePlaybackQueue(queueWithPlayableTrack);
-          rebuildNativeQueue(queueWithPlayableTrack, playableTrack.id, false);
-          playerCurrentTimeRef.current = 0;
-          playerDurationRef.current = playableTrack.durationSeconds ?? 0;
-          playerPlayingRef.current = true;
-          setPlayerDuration(playableTrack.durationSeconds ?? 0);
-          setPlayerIsPlaying(true);
-          player.setActiveForLockScreen(true, {
-            title: playableTrack.title,
-            artist: playableTrack.artist,
-            albumTitle: playableTrack.album,
-            ...(playableTrack.artwork ? { artworkUrl: playableTrack.artwork } : {}),
-          }, { showNextTrack: true, showPreviousTrack: true });
-          publishPlayerPlaybackStatus({
-            trackId: playableTrack.id,
-            currentTime: 0,
-            duration: playableTrack.durationSeconds ?? 0,
-            playing: true,
-            didJustFinish: false,
-            playbackRate: 1,
-          });
-          playerCurrentTimeRef.current = nativeStatus.currentTime;
-          player.play();
-        } catch (error) {
-          if (requestId !== spotifyPrepareRequestRef.current) return;
-          playerPlayingRef.current = false;
-          setPlayerIsPlaying(false);
-          Alert.alert('Spotify playback unavailable', error instanceof Error ? error.message : 'The Mystify audio engine could not prepare this Spotify track.');
+          void player.pause();
+          player.setActiveForLockScreen(false);
+        } catch {
+          // The old player may already be inactive while the Rust engine is starting.
         }
-      })();
+      }
+      youtubeGuestActiveRef.current = true;
+      activateTrack(selectedTrack);
+      updatePlaybackQueue(queueWithSelectedTrack);
+      rebuildNativeQueue(queueWithSelectedTrack, selectedTrack.id, false);
+      const command = youtubeGuestCommandsRef.current.catch(() => undefined).then(async () => {
+        if (startRequest !== playbackStartRequestRef.current) return;
+        await YouTubeGuestEngine.initialize();
+        await YouTubeGuestEngine.setGain(playerVolumeRef.current);
+        const engineTrackId = selectedTrack.providerId || selectedTrack.videoId;
+        if (!engineTrackId) throw new Error('This YouTube Music item has no playable track id.');
+        await YouTubeGuestEngine.load(engineTrackId);
+        if (startRequest !== playbackStartRequestRef.current) return;
+        await YouTubeGuestEngine.play();
+      });
+      youtubeGuestCommandsRef.current = command;
+      void command.catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : 'The YouTube Music engine could not start playback.';
+        Alert.alert('YouTube Music playback failed', message);
+      });
       return;
     }
+
+    if (youtubeGuestActiveRef.current) {
+      const command = youtubeGuestCommandsRef.current.catch(() => undefined).then(() => YouTubeGuestEngine.pause());
+      youtubeGuestCommandsRef.current = command.then(() => undefined, () => undefined);
+    }
+    youtubeGuestActiveRef.current = false;
+
 
     const audioUri = selectedTrack.localUri ?? selectedTrack.streamUrl;
     if (!audioUri) {
@@ -1170,9 +1240,6 @@ function AppContent() {
       return;
     }
 
-    if (isMystifySpotifyTrack(activeTrackRef.current)) {
-      void SpotifyNativePlaybackService.playerAction('stop').catch(() => undefined);
-    }
     activateTrack(selectedTrack);
     updatePlaybackQueue(queueWithSelectedTrack);
     rebuildNativeQueue(queueWithSelectedTrack, selectedTrack.id, false);
@@ -1354,10 +1421,6 @@ function AppContent() {
     const queueTrack = queueRef.current.find((track) => track.id === trackId);
     if (!queueTrack) return;
     const selectedTrack = downloadsRef.current.find((track) => track.id === trackId) ?? queueTrack;
-    if (isMystifySpotifyTrack(selectedTrack) && activeTrackRef.current?.id !== selectedTrack.id) {
-      playSelectedTrack(selectedTrack, queueRef.current);
-      return;
-    }
     if (activeTrackRef.current?.id !== trackId) activateTrack(selectedTrack);
     try {
       player.updateLockScreenMetadata({
@@ -1374,7 +1437,7 @@ function AppContent() {
       const queueIndex = queueRef.current.findIndex((track) => track.id === selectedTrack.id);
       if (queueIndex >= queueRef.current.length - 5) void loadMoreAudiusMixTracks(selectedTrack.mixId);
     }
-  }, [activateTrack, loadMoreAudiusMixTracks, playSelectedTrack, player, rebuildNativeQueue, updatePlaybackQueue]);
+  }, [activateTrack, loadMoreAudiusMixTracks, player, rebuildNativeQueue, updatePlaybackQueue]);
 
   const togglePlayback = useCallback(() => {
     if (playerPlayingRef.current) player.pause();
@@ -1390,28 +1453,14 @@ function AppContent() {
   }, []);
 
   const beginFastForward = useCallback(() => {
-    if (isMystifySpotifyTrack(activeTrackRef.current)) {
-      if (fastForwardSeekIntervalRef.current) clearInterval(fastForwardSeekIntervalRef.current);
-      fastForwardSeekIntervalRef.current = setInterval(() => {
-        const targetPosition = playerCurrentTimeRef.current + 0.2;
-        playerCurrentTimeRef.current = targetPosition;
-        void player.seekTo(targetPosition);
-      }, 100);
-      return;
-    }
     playerPlaybackRateRef.current = 2;
     player.setPlaybackRate(2, 'high');
-  }, [activeTrackRef, player]);
+  }, [player]);
 
   const endFastForward = useCallback(() => {
-    if (fastForwardSeekIntervalRef.current) {
-      clearInterval(fastForwardSeekIntervalRef.current);
-      fastForwardSeekIntervalRef.current = null;
-    }
-    if (isMystifySpotifyTrack(activeTrackRef.current)) return;
     playerPlaybackRateRef.current = 1;
     player.setPlaybackRate(1, 'high');
-  }, [activeTrackRef, player]);
+  }, [player]);
 
   const toggleQueueAutoplay = useCallback(() => {
     setAutoplayEnabled((enabled) => !enabled);
@@ -1530,17 +1579,7 @@ function AppContent() {
   }, [autoplayEnabled, loadMoreAudiusMixTracks, navigateNativeQueueToTrack, player, playSelectedTrack, repeatMode]);
 
   const handlePlayerStatus = useCallback((status: PlayerPlaybackStatus) => {
-    const active = activeTrackRef.current;
-    if (isMystifySpotifyTrack(active)) {
-      if (status.playing !== playerPlayingRef.current) {
-        void SpotifyNativePlaybackService.playerAction(status.playing ? 'play' : 'pause').catch(() => undefined);
-      }
-      if (Math.abs(status.currentTime - playerCurrentTimeRef.current) > 1.5) {
-        void SpotifyNativePlaybackService.playerAction('seek', String(status.currentTime)).catch(() => undefined);
-      }
-    }
     playerCurrentTimeRef.current = status.currentTime;
-    publishPlayerPlaybackStatus(status);
 
     if (playerPlayingRef.current !== status.playing) {
       playerPlayingRef.current = status.playing;
@@ -1560,48 +1599,6 @@ function AppContent() {
       advanceQueue(true);
     }
   }, [advanceQueue]);
-
-  useEffect(() => {
-    const active = activeTrack;
-    if (!active || !isMystifySpotifyTrack(active)) return;
-    let mounted = true;
-    let polling = false;
-    let lastError: string | null = null;
-    const poll = async () => {
-      if (polling || !mounted || activeTrackRef.current?.id !== active.id) return;
-      polling = true;
-      try {
-        const status = await SpotifyNativePlaybackService.playerAction('status');
-        if (!mounted || activeTrackRef.current?.id !== active.id) return;
-        handlePlayerStatus({
-          trackId: active.id,
-          currentTime: status.currentTime,
-          duration: status.duration,
-          playing: status.playing,
-          didJustFinish: status.didJustFinish,
-          playbackRate: playerPlaybackRateRef.current,
-        });
-        if (status.error && status.error !== lastError) {
-          lastError = status.error;
-          Alert.alert('Spotify playback stopped', status.error);
-        }
-      } catch {
-        // Track changes invalidate an in-flight status request; the next track owns playback state.
-      } finally {
-        polling = false;
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), PLAYER_STATUS_UPDATE_INTERVAL_MS);
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void poll();
-    });
-    return () => {
-      mounted = false;
-      clearInterval(timer);
-      appStateSubscription.remove();
-    };
-  }, [activeTrack?.id, activeTrack?.localUri, activeTrack?.provider, handlePlayerStatus]);
 
   const skipNext = useCallback(() => advanceQueue(false), [advanceQueue]);
 
@@ -1707,7 +1704,6 @@ function AppContent() {
 
   useEffect(() => () => {
     if (rewindSeekIntervalRef.current) clearInterval(rewindSeekIntervalRef.current);
-    if (fastForwardSeekIntervalRef.current) clearInterval(fastForwardSeekIntervalRef.current);
   }, []);
 
   // AudioPlayer.volume is its documented mutable API; Expo's hooks lint rule does not recognize it.
@@ -1716,6 +1712,7 @@ function AppContent() {
     const nextVolume = Math.max(0, Math.min(1, volume));
     playerVolumeRef.current = nextVolume;
     setPlayerVolumeState(nextVolume);
+    if (youtubeGuestActiveRef.current) void YouTubeGuestEngine.setGain(nextVolume);
 
     const manager = systemVolumeManager.current;
     if (manager) {
@@ -2534,10 +2531,18 @@ function AppContent() {
           <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} animated />
           <PlayerStatusBridge
             playlist={expoPlaylist}
-            enabled={activeTrack?.provider !== 'spotify' || Boolean(activeTrack.localUri)}
+            enabled={activeTrack?.provider !== 'youtube-music' || Boolean(activeTrack.localUri)}
             onStatus={handlePlayerStatus}
             onTrackIndexChange={handlePlaylistTrackIndexChange}
             getTrackIdForIndex={getPlaylistTrackId}
+          />
+          <YouTubeGuestStatusBridge
+            enabled={YouTubeGuestEngine.available && activeTrack?.provider === 'youtube-music' && !activeTrack.localUri}
+            trackId={activeTrack?.id ?? null}
+            onStatus={handlePlayerStatus}
+          />
+          <YouTubeGuestPoTokenBridge
+            enabled={YouTubeGuestEngine.available && activeTrack?.provider === 'youtube-music' && !activeTrack.localUri}
           />
           <AndroidUpdatePrompt />
           <PlaybackContext.Provider value={playbackActions}>

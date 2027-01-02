@@ -5,7 +5,6 @@ import NativePicker from '@expo/ui/community/picker';
 import { Button as SwiftUIButton, Host as SwiftUIHost, Picker as SwiftUIPicker, Text as SwiftUIText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled, labelStyle, pickerStyle, tag, lineLimit, truncationMode, frame, tint } from '@expo/ui/swift-ui/modifiers';
 import { BlurView } from 'expo-blur';
-import { FontAwesome } from '@expo/vector-icons';
 import { ThemedSafeAreaView as SafeAreaView, ThemedPressable as Pressable, ThemedScrollView as ScrollView, ThemedTouchableOpacity as TouchableOpacity, ThemedIcon as ThemedIonicons, ThemedActivityIndicator as ActivityIndicator, ThemedText as Text, ThemedTextInput as TextInput, ThemedView as View, useAppearanceTheme, type AppearanceMode } from '../contexts/AppearanceThemeContext';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from '@react-navigation/native';
@@ -31,8 +30,7 @@ import { getMusicApiHeaders } from '../services/MusicCatalogService';
 import { authClient, getTwoFactorSettings, updateTwoFactorSettings, type TwoFactorSettings, type TwoFactorSettingsAction } from '../services/AuthClient';
 import { OfflineMusicService } from '../services/OfflineMusicService';
 import { LYRICS_PROVIDER_DEFAULT_ORDER, LYRICS_PROVIDER_DEFINITIONS, LyricsProviderSettingsService, type LyricsProviderId, type LyricsProviderOrderId, type LyricsProviderSettings } from '../services/LyricsProviderSettingsService';
-import { SpotifyAccountAuthService } from '../services/SpotifyAccountAuthService';
-import { SpotifyNativePlaybackService, type SpotifyNativeTrack } from 'musiq-spotify-native';
+import { YouTubeMusicCatalogService } from '../services/YouTubeMusicCatalogService';
 import { DownloaderScreen } from './DownloaderScreen';
 import { LrcCheckerScreen } from './LrcCheckerScreen';
 import { LrcSynchronizerEditorScreen, LrcSynchronizerScreen } from './LrcSynchronizerScreen';
@@ -56,27 +54,6 @@ type PlaylistEditCoverOption = {
 
 const LOCAL_FAVORITES_PALETTE: ArtworkPalette = ['#461620', '#7B2034', '#321820'];
 
-const mapNativeSpotifyTrack = (track: SpotifyNativeTrack): Track => {
-  const providerId = track.uri.replace(/^spotify:track:/, '');
-  const durationSeconds = Math.max(0, track.durationMs / 1_000);
-  return {
-    id: `spotify:${providerId}`,
-    provider: 'spotify',
-    providerId,
-    title: track.title,
-    artist: track.artist || 'Unknown artist',
-    album: track.album || 'Spotify',
-    durationSeconds,
-    duration: durationSeconds > 0
-      ? `${Math.floor(durationSeconds / 60)}:${String(Math.floor(durationSeconds % 60)).padStart(2, '0')}`
-      : '—',
-    artwork: track.artwork,
-    shareUrl: `https://open.spotify.com/track/${encodeURIComponent(providerId)}`,
-    downloadUrl: null,
-    downloadAllowed: false,
-  };
-};
-
 type LibraryStackParamList = {
   LibraryHome: undefined;
   ProfileSettings: undefined;
@@ -97,9 +74,9 @@ type LibraryStackParamList = {
   PlaylistTracks: {
     playlistId: string;
     title: string;
-    spotifyPlaylistId?: string;
-    spotifyArtwork?: string;
-    spotifyOwner?: string;
+    youtubeMusicPlaylistId?: string;
+    youtubeMusicArtwork?: string;
+    youtubeMusicOwner?: string;
   };
   AddSongsToPlaylist: { playlistId: string; title: string };
   Downloader: undefined;
@@ -633,18 +610,11 @@ const SettingsContent = ({
   const [isEmptyingLibrary, setIsEmptyingLibrary] = useState(false);
   const [preferWordSyncedLyrics, setPreferWordSyncedLyrics] = useState(true);
   const [isSavingWordSyncPreference, setIsSavingWordSyncPreference] = useState(false);
-  const [spotifyConnected, setSpotifyConnected] = useState(false);
-  const [isConnectingSpotify, setIsConnectingSpotify] = useState(false);
   useFocusEffect(useCallback(() => {
     let active = true;
     void refreshAccountSession();
     void LyricsProviderSettingsService.get().then((settings) => {
       if (active) setPreferWordSyncedLyrics(settings.preferWordSynced);
-    });
-    void SpotifyAccountAuthService.hasHomeAccess().then((connected) => {
-      if (active) setSpotifyConnected(connected);
-    }).catch(() => {
-      if (active) setSpotifyConnected(false);
     });
     return () => { active = false; };
   }, [refreshAccountSession]));
@@ -659,23 +629,6 @@ const SettingsContent = ({
     () => Animated.event([{ nativeEvent: { contentOffset: { y: profileScrollY } } }], { useNativeDriver: true }),
     [profileScrollY],
   );
-
-  const connectSpotifyFromSettings = async () => {
-    if (isConnectingSpotify) return;
-    setIsConnectingSpotify(true);
-    try {
-      await SpotifyAccountAuthService.connectAndSave();
-      setSpotifyConnected(true);
-      Alert.alert('Spotify connected', 'Your top mixes and playlists are ready on Home.');
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Spotify sign-in could not be completed.';
-      if (!/cancelled/i.test(message)) {
-        Alert.alert('Could not connect Spotify', message);
-      }
-    } finally {
-      setIsConnectingSpotify(false);
-    }
-  };
 
   const appearanceOptions: { mode: AppearanceMode; title: string; icon: 'contrast-outline' | 'sunny-outline' | 'moon-outline' }[] = [
     { mode: 'automatic', title: 'Automatic', icon: 'contrast-outline' },
@@ -808,26 +761,15 @@ const SettingsContent = ({
               </View>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => void connectSpotifyFromSettings()}
-              disabled={isConnectingSpotify}
-              accessibilityRole="button"
-              accessibilityLabel={spotifyConnected ? 'Reconnect Spotify' : 'Connect Spotify'}
-              accessibilityState={{ disabled: isConnectingSpotify }}
-              activeOpacity={0.76}
-              style={{ minHeight: 62, borderRadius: 18, backgroundColor: settingSurface, paddingHorizontal: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: isConnectingSpotify ? 0.72 : 1 }}
-            >
-              <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: isDark ? '#173522' : '#E6F5EB', alignItems: 'center', justifyContent: 'center' }}>
-                <FontAwesome name="spotify" size={21} color="#1ED760" />
+            <View style={{ minHeight: 62, borderRadius: 18, backgroundColor: settingSurface, paddingHorizontal: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: isDark ? '#272033' : '#EEE8F5', alignItems: 'center', justifyContent: 'center' }}>
+                <ThemedIonicons name="musical-notes" size={21} color="#C6A6E8" />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700' }}>{spotifyConnected ? 'Reconnect Spotify' : 'Connect Spotify'}</Text>
-                <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 3 }}>
-                  {spotifyConnected ? 'Your top mixes and playlists are connected' : 'Show your top mixes and playlists on Home'}
-                </Text>
+                <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700' }}>YouTube Music guest catalog</Text>
+                <Text style={{ color: colors.secondaryText, fontSize: 11, lineHeight: 15, marginTop: 3 }}>Catalog search does not require Google sign-in.</Text>
               </View>
-              {isConnectingSpotify ? <ActivityIndicator color="#1ED760" size="small" /> : <ThemedIonicons name="chevron-forward" size={20} color={colors.text} />}
-            </TouchableOpacity>
+            </View>
 
             <Text style={{ color: colors.text, fontSize: 19, fontWeight: '700', marginTop: 26, marginBottom: 16 }}>
               Theme
@@ -1235,17 +1177,10 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
   const cardSurface = isDark ? '#0D0D0D' : colors.surface;
   const [settings, setSettings] = useState<LyricsProviderSettings | null>(null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [spotifyAccountConnected, setSpotifyAccountConnected] = useState(false);
-
   useFocusEffect(useCallback(() => {
     let active = true;
     void LyricsProviderSettingsService.get().then((saved) => {
       if (active) setSettings(saved);
-    });
-    void SpotifyAccountAuthService.hasHomeAccess().then((connected) => {
-      if (active) setSpotifyAccountConnected(connected);
-    }).catch(() => {
-      if (active) setSpotifyAccountConnected(false);
     });
     return () => { active = false; };
   }, []));
@@ -1297,9 +1232,7 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
     <AccountSubpageFrame onBack={navigation.goBack} title="Providers">
       <View style={{ marginTop: 30, borderRadius: 16, backgroundColor: cardSurface, paddingHorizontal: 14, overflow: 'hidden' }}>
         {orderedProviders.map((provider, index) => {
-          const isConfigured = provider.id === 'spotify'
-            ? spotifyAccountConnected
-            : true;
+          const isConfigured = true;
           const isEnabled = resolvedSettings.enabled[provider.id] && isConfigured;
           return (
             <View key={provider.id} style={{ minHeight: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}>
@@ -1349,7 +1282,7 @@ const ProvidersScreen = ({ navigation }: NativeStackScreenProps<LibraryStackPara
         })}
       </View>
       <Text style={{ color: colors.secondaryText, fontSize: 12, lineHeight: 17, marginTop: 12, marginHorizontal: 2 }}>
-        Spotify account sign-in is separate from lyric provider settings. Connect from Home or your profile settings, then enable Spotify here if you want it included in lyric searches.
+        The YouTube Music lyric source remains separate from guest catalog search and does not require account sign-in.
       </Text>
     </AccountSubpageFrame>
   );
@@ -3442,7 +3375,7 @@ const PlaylistTracksRoute = ({
   const actions = usePlaybackActions();
   const { apiConnected, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists } = actions;
   const isLocalFavoritesPlaylist = route.params.playlistId === LOCAL_FAVORITES_PLAYLIST_ID;
-  const isSpotifyPlaylist = Boolean(route.params.spotifyPlaylistId);
+  const isYouTubeMusicPlaylist = Boolean(route.params.youtubeMusicPlaylistId);
   const { colors, isDark } = useAppearanceTheme();
   const insets = useSafeAreaInsets();
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -3467,13 +3400,13 @@ const PlaylistTracksRoute = ({
         trackCount: actions.favoriteTracks.length,
         showOnProfileAndSearch: false,
       }
-    : isSpotifyPlaylist
+    : isYouTubeMusicPlaylist
       ? {
           id: route.params.playlistId,
           name: route.params.title,
-          description: route.params.spotifyOwner ? `Playlist by ${route.params.spotifyOwner}` : 'Spotify playlist',
+          description: route.params.youtubeMusicOwner ? `Playlist by ${route.params.youtubeMusicOwner}` : 'YouTube Music guest playlist',
           trackCount: tracks.length,
-          coverUrl: route.params.spotifyArtwork,
+          coverUrl: route.params.youtubeMusicArtwork,
           showOnProfileAndSearch: false,
         }
     : actions.playlists.find((item) => item.id === route.params.playlistId);
@@ -3506,11 +3439,11 @@ const PlaylistTracksRoute = ({
   useEffect(() => {
     if (isLocalFavoritesPlaylist) return;
     let mounted = true;
-    void getArtworkPalette(artworkUri, isSpotifyPlaylist ? {} : getMusicApiHeaders()).then((palette) => {
+    void getArtworkPalette(artworkUri, isYouTubeMusicPlaylist ? {} : getMusicApiHeaders()).then((palette) => {
       if (mounted) setLoadedArtworkPalette(palette);
     });
     return () => { mounted = false; };
-  }, [artworkUri, isLocalFavoritesPlaylist, isSpotifyPlaylist]);
+  }, [artworkUri, isLocalFavoritesPlaylist, isYouTubeMusicPlaylist]);
 
   useFocusEffect(useCallback(() => {
     let mounted = true;
@@ -3528,19 +3461,11 @@ const PlaylistTracksRoute = ({
         mounted = false;
       };
     }
-    if (isSpotifyPlaylist) {
-      void (async () => {
-        const credentials = await SpotifyAccountAuthService.getPlaybackCredentials();
-        if (!credentials) throw new Error('Connect Spotify again to load this playlist.');
-        const spotifyTracks = await SpotifyNativePlaybackService.loadPlaylistTracks(
-          `spotify:playlist:${route.params.spotifyPlaylistId}`,
-          credentials.accessToken,
-          credentials.refreshToken,
-          credentials.accessTokenExpiresAt,
-        );
-        if (mounted) setTracks(spotifyTracks.map(mapNativeSpotifyTrack));
-      })().catch((reason: unknown) => {
-        if (mounted) setError(reason instanceof Error ? reason.message : 'Could not load this Spotify playlist.');
+    if (isYouTubeMusicPlaylist) {
+      void YouTubeMusicCatalogService.getPlaylist(route.params.youtubeMusicPlaylistId ?? '').then(({ tracks: catalogTracks }) => {
+        if (mounted) setTracks(catalogTracks);
+      }).catch((reason: unknown) => {
+        if (mounted) setError(reason instanceof Error ? reason.message : 'Could not load this YouTube Music playlist.');
       }).finally(() => {
         if (mounted) setLoaded(true);
       });
@@ -3559,7 +3484,7 @@ const PlaylistTracksRoute = ({
     return () => {
       mounted = false;
     };
-  }, [isLocalFavoritesPlaylist, isSpotifyPlaylist, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists, route.params.playlistId, route.params.spotifyPlaylistId]));
+  }, [isLocalFavoritesPlaylist, isYouTubeMusicPlaylist, loadFavoriteTracks, loadPlaylistTracks, loadPlaylists, route.params.playlistId, route.params.youtubeMusicPlaylistId]));
 
   const beginEdit = async () => {
     let playlist = actions.playlists.find((item) => item.id === route.params.playlistId);
@@ -3722,7 +3647,7 @@ const PlaylistTracksRoute = ({
         tracks={tracks}
         apiConnected={apiConnected}
         apiInitializing={actions.apiInitializing}
-        isLoadingTracks={(isLocalFavoritesPlaylist || isSpotifyPlaylist || apiConnected) && !loaded && !error}
+        isLoadingTracks={(isLocalFavoritesPlaylist || isYouTubeMusicPlaylist || apiConnected) && !loaded && !error}
         loadError={error}
         onTrackUpdated={(updated) => setTracks((current) => isLocalFavoritesPlaylist && !updated.isFavorite
           ? current.filter((track) => track.id !== updated.id)
@@ -3737,13 +3662,13 @@ const PlaylistTracksRoute = ({
           designId: currentPlaylist?.coverDesign,
           palette: artworkPalette,
           isLocalFavorites: isLocalFavoritesPlaylist,
-          isSpotifyPlaylist,
+          isYouTubeMusicPlaylist,
         }}
-        offlineMode={isSpotifyPlaylist}
+        offlineMode={isYouTubeMusicPlaylist}
         emptyMessage={isLocalFavoritesPlaylist
           ? 'Star tracks with the heart button to add them here.'
-          : isSpotifyPlaylist ? 'This Spotify playlist has no playable tracks.' : 'This playlist is empty. Tap + to add songs.'}
-        headerMenuItems={isLocalFavoritesPlaylist || isSpotifyPlaylist ? [
+          : isYouTubeMusicPlaylist ? 'This YouTube Music playlist has no tracks.' : 'This playlist is empty. Tap + to add songs.'}
+        headerMenuItems={isLocalFavoritesPlaylist || isYouTubeMusicPlaylist ? [
           {
             label: 'Play next',
             icon: 'play-forward',
@@ -3772,7 +3697,7 @@ const PlaylistTracksRoute = ({
             onPress: () => actions.playNextTracks(tracks),
           },
         ]}
-        onRemoveFromPlaylist={!isSpotifyPlaylist ? async (track) => {
+        onRemoveFromPlaylist={!isYouTubeMusicPlaylist ? async (track) => {
           if (isLocalFavoritesPlaylist) {
             const updated = await actions.toggleFavorite(track);
             setTracks((current) => updated.isFavorite
@@ -3783,7 +3708,7 @@ const PlaylistTracksRoute = ({
           await actions.removeTrackFromPlaylist(route.params.playlistId, track);
           setTracks((current) => current.filter((item) => item.id !== track.id));
         } : undefined}
-        onOpenAddSongs={!isLocalFavoritesPlaylist && !isSpotifyPlaylist ? () => navigation.navigate('AddSongsToPlaylist', {
+        onOpenAddSongs={!isLocalFavoritesPlaylist && !isYouTubeMusicPlaylist ? () => navigation.navigate('AddSongsToPlaylist', {
           playlistId: route.params.playlistId,
           title: route.params.title,
         }) : undefined}
