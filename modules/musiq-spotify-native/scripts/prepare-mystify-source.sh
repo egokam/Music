@@ -32,3 +32,19 @@ if old in text:
 elif new not in text:
     raise SystemExit("Mystify reqwest manifest changed; update the mobile TLS compatibility patch.")
 PY
+
+python3 - "$SOURCE_ROOT/crates/am-output/src/shared.rs" <<'PY'
+# cpal 0.15's CoreAudio iOS backend rejects every Fixed buffer size. Let AVAudioUnit
+# choose its supported callback size on iOS, as we already do on Linux.
+import pathlib
+import sys
+
+source = pathlib.Path(sys.argv[1])
+text = source.read_text()
+old = 'if cfg!(target_os = "linux") {'
+new = 'if cfg!(any(target_os = "linux", target_os = "ios")) {'
+if old in text:
+    source.write_text(text.replace(old, new, 1))
+elif new not in text:
+    raise SystemExit("Mystify CPAL buffer-size code changed; update the iOS output compatibility patch.")
+PY
